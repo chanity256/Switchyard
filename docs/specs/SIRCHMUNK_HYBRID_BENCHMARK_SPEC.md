@@ -1,0 +1,321 @@
+<!-- 规格定位：Sirchmunk（Agentic FAST / DEEP，经 HTTP sidecar）与生产 Hybrid Search 的对比评测规格（SB 系列）。基线：S / SX / KE / AC / CER / RMU 系列均已收口冻结（frozen/ 现有最大编号 24）。只读旁路：独立门控评测脚本 + 离线单测，不改 `src/` 检索算法、不改 `config/settings.yaml` 默认值、不改 `EvalRunner` / `EvaluationService` / `scripts/evaluate.py`。姊妹规格：LONGDOC_HYBRID_BENCHMARK_SPEC（LB）。 -->
+
+# Sirchmunk 与 Hybrid Search 生产对比评测规格 (SIRCHMUNK_HYBRID_BENCHMARK)
+
+> 版本：0.1 — 立项版（2026-12-04）：由提案立项为可执行规格，并按立项复核修订（官方 benchmark 基线描述、适配器与后端接口、生成模型不一致、存储与白名单隔离、DEEP 对 PDF 证据恒空、统计口径、成本预估与预算门、复用既有 SX0.4 工具链、出处勘误）。勘误清单见 §1.3
+>
+> 起源与决策依据：提案存档 [sirchmunk-hybrid-benchmark_backlog_frozen.md](../frozen/sirchmunk-hybrid-benchmark_backlog_frozen.md)（该草案从未入库、不在 git 历史，且本规格对其多处事实与设计作了更正，故原文存档作对照；三问答案经修订并入 §1.2）。起源为会话调研（2026-12-04，官方 [modelscope/sirchmunk/benchmarks](https://github.com/modelscope/sirchmunk/tree/main/benchmarks) 拆解、本项目 Sirchmunk 集成与既有测试盘点、Hybrid 生产链路与评估框架盘点；非文件来源）。契约依据 [03_SIRCHMUNK_INTEGRATION_SPEC_frozen.md](../frozen/03_SIRCHMUNK_INTEGRATION_SPEC_frozen.md)（第 4 章进程隔离红线、S2.2 独立校准集纪律、S3 进度备注「真实 sidecar A/B 未执行」）、[05_SIRCHMUNK_EXTENSION_SPEC_frozen.md](../frozen/05_SIRCHMUNK_EXTENSION_SPEC_frozen.md)（SX0.4 基线、`zero_llm_path` 口径、SX5.3 流式线程泄漏）、[13_SIRCHMUNK_KNOWLEDGE_EVOLUTION_SPEC_frozen.md](../frozen/13_SIRCHMUNK_KNOWLEDGE_EVOLUTION_SPEC_frozen.md)（复用与演化默认关闭、上游钉 `b314e11`、`corpus_snapshot.sh`）、[18_AGENTIC_COLLECTION_ISOLATION_SPEC_frozen.md](../frozen/18_AGENTIC_COLLECTION_ISOLATION_SPEC_frozen.md)（collection 定界）、[24_RERANKER_MULTILINGUAL_UPGRADE_SPEC_frozen.md](../frozen/24_RERANKER_MULTILINGUAL_UPGRADE_SPEC_frozen.md)（Hybrid 精排新基线）
+>
+> 基线：`fork/main` `34245ca`；生产 Hybrid = Dense（`qwen3-embedding-8b`，2048 维）+ BM25 → RRF（`k=60`，`top_k_dense/sparse=20`，`top_k_final=10`）→ `BAAI/bge-reranker-v2-m3`（`top_m=10`，`max_length=1024`）；Sirchmunk sidecar 上游钉 `b314e11`，复用 / 演化关闭；frozen/ 现有最大编号 24
+>
+> 日期：2026-12-04
+>
+> 任务前缀：`SB`（取 `SIRCHMUNK_BENCHMARK` 首字母缩写；与既有 A–I / G / S / IR / V / MR / SX / KE / WC / LG / SD / WP / WS / SR / CMC / ERD / EJR / AR / RA / AC / TU / CER / OCR / PI / MS / RN / WR / RMU / AT / RR / LB 均不冲突）
+
+## 目录
+
+章节顺序对齐 [SPEC-TEMPLATE](../../.factory/skills/docs-governance/assets/SPEC-TEMPLATE.md)：
+
+- 1 项目概述（1.1 结论速览 / 1.2 决策依据 / 1.3 立项复核勘误 / 1.4 前置决策 / 1.5 已核实现状）
+- 2 核心目标与范围（2.1 In Scope / 2.2 Out of Scope）
+- 3 技术选型与模块设计（3.1 运行架构 / 3.2 对照组 / 3.3 隔离与公平性 / 3.4 测试集 / 3.5 指标口径 / 3.6 统计方法 / 3.7 运行协议 / 3.8 成本预估与预算门 / 3.9 复用的既有资产 / 3.10 已知代价与风险 / 3.11 选型理由）
+- 4 测试方案
+- 5 任务排期与进度（5.1 进度备注）
+- 6 验收清单
+- 7 实现合入后的回写清单
+- 8 隐私与许可证注记
+
+---
+
+## 1. 项目概述
+
+### 1.1 结论速览
+
+| 问题 | 结论 |
+|------|------|
+| 要解决什么问题？ | 项目同时交付了生产 Hybrid（含 `bge-reranker-v2-m3` 精排）与 Sirchmunk `FAST` / `DEEP`，但 S3 规划的真实 A/B 从未执行，MR 台账 #1 的三档对比也未执行；仅有的实测（SX0.4 等）跑在仓库自身 10 道题上、无 Hybrid 对照、单轮波动约 ±5/30。无法回答两者在召回、精确度、多跳、问答正确率、新鲜度与延迟 / token 上各差多少、边界在哪 |
+| 定位是什么？ | 只读旁路评测：独立门控脚本经 Chat 同源入口（`HybridChatRetriever` / `AgenticChatRetriever` + `AnswerGenerator`）装配各对照组，在隔离存储与冻结语料快照上跑；不替换、不改动任何生产链路 |
+| 实施范围 | 承诺：SB0 前置核验与决策、SB1 语料与题集、SB2 隔离摄取与一致性、SB3 运行器与离线单测、SB4 Suite A 实测、SB8 归档；门控：SB5 Suite D 性能与规模、SB6 Suite C 新鲜度与 TCO、SB7 Suite B HotpotQA 外部锚点 |
+| 主要代价 | 真实 token：仅 SB4 约 2,100 万 token 量级（§3.8，按 SX0.4 实测单次均值外推）；DEEP 单题十余秒、多 PDF 时可能超过生产 `timeout_s=30`；Judge 与人工抽检工作量 |
+
+### 1.2 决策依据（承接提案三问，经立项修订）
+
+1. **解决了哪个已经观察到的问题？**——两条检索体系都已上线，但没有任何同语料、同题、同生成模型口径下的量化对照：S3 只交付了离线框架（03 规格 S3 进度备注明确「真实 sidecar A/B 实验未执行」）；MR 台账 #1 的对比记表按用户决议延后；SX0.4 / SX3.2 / SX4.2 / KE2 都只在仓库自身 10 道题上测 Sirchmunk 单边。因此 `USAGE_GUIDE` 的选档建议、`auto` 默认化决策、AT 第三路的收益评估都缺少依据。
+2. **是否有更简单、改动更小的方案？**——有，且已采纳：不改 `EvalRunner` / `scripts/evaluate.py` / `EvaluationService`，沿用 SX0.4 / KE2 / RMU0 的做法写独立门控脚本，并直接复用 `scripts/sirchmunk/` 已有的 SX0.4 工具链（§3.9）。更小的「只把 `scripts/sirchmunk/compare.py` 换语料再跑一遍」不足以回答问题：它没有 Hybrid 对照、不做生成层评价、不隔离存储，也没有显著性检验。先跑 Suite A，拿到结论后再决定是否触发 Suite C / D / B 以及是否把指标回流 `evaluate.py`。
+3. **如何确认有效？**——指标、对齐、统计、盲审映射、成本拟合全部有零网络 fake 注入的离线单测并进 `pytest tests`；门控实测产出按题型分桶、带区间估计与预注册检验的报告（§3.5、§3.6）；全程走 Chat 同源入口，`scripts/check_redlines.py` 保持 0 违规。
+
+### 1.3 立项复核勘误（对原提案的更正）
+
+以下每条都经代码、本机配置或官方仓库原文核实（2026-12-04）：
+
+| # | 原提案表述 | 核实结果 | 本规格处理 |
+|---|------------|----------|------------|
+| 1 | 官方内置 `HybridRAGBaseline` 默认 `dense_backend="hash"`、`max_files=5000`、`max_chunks=80000` | 官方 `main`（最新 commit `dd66712`，2026-08-25）`benchmarks/baselines/` 只有 `lexical.py` 与 `external.py`：`lexical.py` 定义 `LocalBM25Baseline`（`max_files=20000`）与 `NaiveRAGBaseline`（`chunk_words=220`、`max_files=5000`、`max_chunks=50000`）；`external.py` 为 LightRAG / GraphRAG 预测导入。未找到 `HybridRAGBaseline` 与 `hash` 向量默认值 | 结论保留（官方基线远弱于本项目生产 Hybrid，不可作对照），具体描述按实际类名与参数更正；SB7 触发前按固定 commit 复核 |
+| 2 | 可直接对比官方结果 | 官方 benchmark 基于上游 `main`（2026-08 已含 DEEP rich 输出、rga 并发与熔断等改动），本机 sidecar 钉在 `b314e11`（KE0）。两者行为不同 | 官方数字只作口径不同的旁证；SB7 仅复用题目与语料，不复用其结果 |
+| 3 | `AgenticRouteAdapter.retrieve()`（`adapter.py:114`）硬编码 `mode="FAST"` | 适配器未传 `mode`，`AgenticSearchRequest.mode` 默认 `"FAST"`（`src/libs/agentic_search/base_agentic_search.py:69`）；配置 `agentic_search.mode` 不被该适配器读取。效果相同：`evaluate.py` 跑不了 DEEP | 表述更正；DEEP 走 `AgenticChatRetriever(mode="DEEP")`（§3.2） |
+| 4 | `SirchmunkHttpBackend(mode="DEEP", allow_deep=True)` | 构造签名为 `SirchmunkHttpBackend(config, *, transport=None)`（`http_backend.py:53`）；`mode` 是每次请求的 `AgenticSearchRequest.mode`；`allow_deep` 是 MCP 工具（`mcp_server/tools/agentic_search.py:273`）与 `AgenticChatRetriever`（`chat_retrievers.py:118`）层的门控，不是后端参数 | 对照组改为经 `AgenticChatRetriever` 装配，自动带 PathGuard、collection 定界与 `allow_deep` 门控 |
+| 5 | Hybrid 与 Sirchmunk 端到端「统一使用同一生成模型」 | 不成立：主 `llm` 为 OpenCode `deepseek-v4.1-flash`（`config/settings.yaml:6-8`），本机 `.env-sirchmunk` 为 DeepSeek 直连 `deepseek-v4-flash`。Sirchmunk 答案由 sidecar 内 LLM 生成，Chat 直通（`engine.py:373`），不经 `AnswerGenerator` | 列为决策 D3；报告必须写明两侧实际模型与端点 |
+| 6 | 「当前生产配置」 | 工作区 `config/settings.yaml` 有未提交改动：`chunk_refiner` / `metadata_enricher` 的 `use_llm`、`image_captioner`、`ingestion.ocr`、`mode_router`、`tree_search` 均被打开，仓库默认均为关闭。`use_llm` 会改写 chunk 文本，直接影响 Hybrid 召回与建库成本 | 基线口径列为 D2，与 LB 规格同口径；每次运行落配置快照 |
+| 7 | 未提存储隔离 | 摄取默认写生产 `data/db/`（Chroma、BM25、摄取历史、图片库）；collection 定界读摄取历史 `data/db/ingestion_history.db`（`file_integrity.py:41`）。直接摄取评测语料会污染用户数据，且与用户已有文档混在一起 | 隔离存储为 SB2 硬性验收（§3.3） |
+| 8 | 语料快照放 `cache/benchmarks/` 即可被两侧检索 | `agentic_search.allowed_roots` 只有 `./data/documents` 与 `./data/uploads`，PathGuard 会拒绝 `cache/` 下路径；`cache/` 与 `data/` 均被 `.gitignore` 忽略，sidecar 的 rg / rga 是否遍历忽略目录下的文件需实测 | 进程内覆盖白名单 + SB0 金丝雀探针（§3.3） |
+| 9 | 未提 DEEP 处理 PDF 的已知缺陷 | [pageindex-followups_backlog.md](../backlog/pageindex-followups_backlog.md) 2.2：`b314e11` 上 DEEP 检索 PDF 时 source snippet 恒空 | 预注册为已知缺陷：PDF 题 L1 单列，`evidences` 与 `evidences ∪ source_files` 两个口径分开报告（§3.5） |
+| 10 | `EvalRunner` 与 `scripts/evaluate.py:377` 绕过 Reranker | `eval_runner.py:135` 属实；`evaluate.py:377` 是 `hybrid+agentic` 分支，`hybrid` 分支经 `build_runner` 走 `EvalRunner`；另 `EvaluationService`（`evaluation_service.py:73`）同样裸构造 `HybridSearch` | 表述更正；三处都不改，评测脚本自行经 `QueryService` 装配 |
+| 11 | `RagasEvaluator` 恒抛 `ValueError` 被「静默隔离」 | `RagasEvaluator` 缺 `answer` 时确实抛 `ValueError`；`CompositeEvaluator` 把异常写成 error 字符串返回（LB 规格 §1.3 #12 已核实），并非完全静默 | 表述更正；本规格不用 RAGAS 作主指标 |
+| 12 | 「34 个离线单测文件（502 用例）+ 3 个集成测试文件（64 用例）」 | 未给出文件集合口径，无法复现 | 删去计数，改为列举相关测试文件（§4） |
+| 13 | `FAST` 单文件 ≤40k 字符 | 仓库文档与代码中无此数字的出处 | 列为 SB0 核验项（在 `b314e11` 源码确认 FAST 读取上限与 DEEP `top_k_files` 语义） |
+| 14 | 「DEV_SPEC §9.5 禁止在评估集调参」 | 主规格无 §9.5；[15_MODE_ROUTER_SPEC_frozen.md](../frozen/15_MODE_ROUTER_SPEC_frozen.md) 已勘误：该纪律的出处是 03 规格 S2.2（独立校准集，禁用 golden set 调参） | 引用改为 03 规格 S2.2 |
+| 15 | 未提可复用资产 | `scripts/sirchmunk/` 已有 `compare.py`（FAST/DEEP、telemetry、睡眠检测、泄题排除 `exclude_patterns`）、`aggregate_rounds.py`、`latency_report.py`、`rg_baseline.py`（G0 裸 rg 基线）、`corpus_snapshot.sh`、`ke2_experiment.py`（成对 bootstrap） | 复用而非重写（§3.9）；裸 rg 增为可选对照组 |
+| 16 | 未估算成本 | SX0.4 实测 FAST 30 次共 1,009,130 token（约 33.6K/次），DEEP 30 次共 1,373,800 token（约 45.8K/次） | 成本预估与预算门（§3.8，D5） |
+| 17 | 非确定性模式「至少 3 轮」即可做 McNemar | McNemar 需要每题一个二值结果，3 轮如何二值化未定义；Hybrid 检索确定但生成不确定，原提案只给 Hybrid 跑 1 轮精度 | 二值化与轮次口径写死（§3.6、§3.7） |
+
+### 1.4 前置决策
+
+| # | 决策点 | 结论 / 建议 | 状态 |
+|---|--------|-------------|------|
+| D1 | 任务前缀与流转 | `SB`；提案存档（原提案未入库且被大幅更正） | 已定 |
+| D2 | 基线配置口径 | **建议 a**（与 LB 规格 D2 一致）：以仓库已提交的 `config/settings.yaml` 默认值为基线，仅在进程内覆盖 `agentic_search.enabled=true`、`allowed_roots`（§3.3）与各对照组参数；工作区未提交改动不进基线。备选 b：以本机工作区配置为准（`use_llm` 等打开），报告逐项列出与默认值的差异，并把摄取 LLM 成本计入 TCO | SB0 终裁 |
+| D3 | 生成模型对齐 | **建议 a**：评测期间把 sidecar 的 `LLM_MODEL_NAME` 与主 `llm.model` 对齐到同一模型（端点可不同，须记录），L2 结论按「同模型」解读。备选 b：保持现状（`deepseek-v4-flash` vs `deepseek-v4.1-flash`），L2 结论只作「系统级」对比，并加一组 `Hybrid-Prod` 改用 sidecar 同款模型生成的对照 | SB0 终裁 |
+| D4 | Judge 模型与采信门槛 | Judge 须与两侧生成模型**不同家族**；确定性指标优先，Judge 只裁语义等价、忠实度与拒答；人工抽检 ≥ 15% 样本，判定一致率 ≥ 0.85（建议值）才采信，否则先修 rubric 再重判 | SB0 终裁模型 |
+| D5 | 预算确认门 | SB4–SB7 均花真实 token，执行前须用户确认，确认时附 §3.8 估算与 SB1 实测语料体量（PI0.4b / PI0.6 / KE2 先例） | 已定 |
+| D6 | Suite A 语料来源 | **建议 a**：只用可公开语料（本仓库文档与代码、公开 PDF / DOCX / XLSX、自建中英文样本），归档报告可附脱敏案例。备选 b：含本机私有文档，原文与逐题明细只留 `cache/`，归档只含聚合指标 | SB0 终裁 |
+| D7 | 实现入口 | 独立门控脚本，不改 `EvalRunner` / `evaluate.py` / `EvaluationService`（§1.2 第 2 问） | 已定 |
+
+### 1.5 已核实现状
+
+#### 1.5.1 官方 `modelscope/sirchmunk/benchmarks`
+
+- `benchmarks/framework/registry.py` 注册 6 个 benchmark：`hotpotqa`、`setup_cost`、`freshness`、`storage_overhead`、`source_fidelity`、`warm_reuse`。`hotpotqa` 是唯一完整 QA 套件；其余 5 个是机制探针（提案称每个只跑 1 条合成样本，SB7 触发前复核）。
+- 可借鉴的方法：动态增长语料与过期索引对照（Stale-Index Arm）、Closed-Book 记忆底线、证据有据性、分层抽样、bootstrap 区间与配对检验、确定性指标优先的 Judge 校准、含建库成本的生命周期总成本。
+- 不可直接照搬：harness 进程内 `import sirchmunk`，违反本项目 sidecar 隔离红线（03 规格第 4 章，`scripts/check_redlines.py`）；官方基线远弱于本项目生产 Hybrid（§1.3 #1）；单一英文纯文本语料；正式协议只跑 DEEP；上游版本与本机不同（§1.3 #2）。
+- 提案中引用的官方实测数字（如 `G_500` 上 ClosedBook EM 0.355、ReAct 单题 75.2 s / 32.2K token、全量 36.6 小时）本次未逐项复核，本规格不依赖这些数字。
+
+#### 1.5.2 本项目 Sirchmunk 既有实测
+
+- SX0.4（2026-10-13，`scripts/sirchmunk/sx04_baseline_results.md`，10 题 × 3 轮，复用关闭、每轮冷启动）：FAST 命中 13/30（多跳 0/6），耗时中位 3.5–11.5 s，token 中位 16.5K–41.1K；DEEP 23/30（多跳 3/6），耗时中位 5.7–19.2 s，token 中位 12.5K–95.0K。DEEP Q6 走 DocQA 直析，`llm_call_count=0` / token 0（遥测漏记，05 规格 SX1 `zero_llm_path` 口径）。
+- 题目只覆盖仓库自身 `.py` / `.md`（`tests/fixtures/agentic/golden_questions.json` 6 题 + `golden_questions_docs.json` 4 题），无 Hybrid 对照，无中文、PDF、表格、负样本。
+- 门控 e2e（`test_agentic_mcp.py`、`test_chat_agentic_real_integration.py`、`test_mode_router_real_integration.py`）只做连通性与结构冒烟；`QA_TEST_PLAN.md` 无 Agentic 用例。
+
+#### 1.5.3 Chat 同源链路
+
+- Hybrid：`HybridChatRetriever(QueryService)`（`chat_retrievers.py:59,232`）；`QueryService` = `HybridSearch` + 可选 `Reranker`，`rerank_enabled=False` 即不精排（`query_service.py:33,87`）。Chat 送入生成的上限是 `chat.max_context_chunks=8`，L1 按 `top_k_final=10` 评。
+- Sirchmunk：`AgenticChatRetriever(AgenticSearchTool, mode=FAST|DEEP)`（`chat_retrievers.py:77-215`），返回 `citations` + sidecar `answer` + `llm_call_count` / `total_llm_tokens` / `elapsed_ms`，`results` 为空；ChatEngine 对其答案直通，不调 `AnswerGenerator`。
+- 单轮对话不触发查询改写（`engine.py:504` 要求有历史），因此「检索 → `AnswerGenerator`」与 Chat 单轮 hybrid 等价。
+
+---
+
+## 2. 核心目标与范围
+
+### 2.1 In Scope
+
+| 模块 | 名称 | 优先级 | 一句话目标 |
+|------|------|--------|-----------|
+| P0 | 前置核验与决策 | 承诺（SB0） | 核验上游行为、隔离方案与金丝雀探针，D2–D4、D6 终裁 |
+| P0 | 语料快照与题集 | 承诺（SB1） | 冻结多格式中英文语料与 6 桶分层题集，Suite C 增量集 |
+| P0 | 隔离摄取与一致性 | 承诺（SB2） | 语料摄取到隔离存储，两侧文件集合完全一致，建库成本落盘 |
+| P0 | 运行器与离线单测 | 承诺（SB3） | 对照组装配、L1 / L2 指标、统计、盲审、遥测，离线单测全绿 |
+| P1 | Suite A 实测 | 承诺（SB4，D5 预算确认后） | 精召与问答质量的逐桶对照，带区间与预注册检验 |
+| P2 | Suite D 性能与规模 | 门控（SB5，SB4 后 + D5） | 延迟分位、规模斜率、并发排队、超时梯度 |
+| P2 | Suite C 新鲜度与 TCO | 门控（SB6，SB4 后 + D5） | Stale-Index 召回跌落、重摄取恢复耗时、盈亏平衡查询量 $Q^*$ |
+| P3 | Suite B HotpotQA 锚点 | 门控（SB7，用户显式批准外部数据与预算） | 公开多跳基准上的外部可复现对照 |
+| P0 | 结论归档 | 承诺（SB8） | 分析报告、选档建议、后续裁决 |
+
+### 2.2 Out of Scope
+
+- **不运行官方 `benchmarks/` 框架代码**：进程内 `import sirchmunk` 违反隔离红线；只借鉴方法、复用题目与语料。
+- **不把外部数据集或私有文档提交进 git**：语料、逐题明细、原始响应只落 gitignored `cache/benchmarks/`。
+- **不改 `src/` 检索算法、`config/settings.yaml` 默认值，不把第三路接入 Chat / MCP**：避免边测边调参污染基线；第三路接线与 `fallback` 阈值校准归 [agentic-third-route-chat-webui_backlog.md](../backlog/agentic-third-route-chat-webui_backlog.md)（AT）。
+- **不改 `EvalRunner` / `EvaluationService` / `scripts/evaluate.py` / Web UI Evaluation 页面**：是否回流由 SB8 裁决，另起提案。
+- **不把真实模型 / 真实 sidecar 评测加入默认 `pytest tests`**：CI 保持离线确定性。
+- **不重跑编译（SX3.2）与知识演化（KE2）实验**：复用与演化保持关闭，只测冷态检索。
+- **不修上游缺陷**：DEEP 对 PDF snippet 恒空、SX5.3 流式线程泄漏均按「不改上游」红线处理，只在报告中归因。
+- **不使用 `tests/fixtures/golden_test_set.json`、`tests/fixtures/agentic/golden_questions*.json`、`tests/fixtures/mode_router/labeled_set.jsonl` 作题源或调参**（03 规格 S2.2 纪律）；这些文件保持原样。
+
+---
+
+## 3. 技术选型与模块设计
+
+### 3.1 运行架构
+
+```
+scripts/benchmark_sirchmunk_vs_hybrid.py（主 venv；RAG_BENCHMARK_LIVE=1 才触网）
+  ├─ 配置：load_settings() → 进程内覆盖（D2）：隔离存储路径、allowed_roots=[快照根]、agentic_search.enabled
+  ├─ 对照组（§3.2）
+  │   ├─ Closed-Book ────────── 主 llm 直接回答
+  │   ├─ Hybrid-NoRerank ────── HybridChatRetriever(QueryService(rerank_enabled=False)) → AnswerGenerator
+  │   ├─ Hybrid-Prod ────────── HybridChatRetriever(QueryService())                     → AnswerGenerator
+  │   ├─ Sirchmunk-FAST ─────── AgenticChatRetriever(AgenticSearchTool, mode="FAST")   → sidecar answer 直通
+  │   ├─ Sirchmunk-DEEP ─────── AgenticChatRetriever(AgenticSearchTool, mode="DEEP")   → sidecar answer 直通
+  │   └─ （可选）rg-baseline ── scripts/sirchmunk/rg_baseline.py 口径，只评 L1
+  │                                    │ HTTP + Bearer（127.0.0.1:8584，同步端点）
+  │                                    ▼
+  │                        .venv-sirchmunk sidecar（b314e11，复用 / 演化关闭）
+  ├─ 指标：L1 检索层 / L2 问答层（§3.5）；统计（§3.6）；盲审导出与回收（D4）
+  └─ 输出：cache/benchmarks/sb/<run_id>/（JSONL 明细 + 汇总 Markdown + 配置快照 + 盲审表）
+```
+
+红线：主 venv 零 `import sirchmunk`，Sirchmunk 只经 `SirchmunkHttpBackend` HTTP 调用；评测走同步 `POST /api/v1/search`，不走 SSE（规避 SX5.3 线程泄漏）；sidecar 单进程，Suite A 查询严格串行。
+
+### 3.2 对照组
+
+| 对照组 | 装配 | L1 | L2 | 备注 |
+|--------|------|----|----|------|
+| Closed-Book | 主 `llm`，无检索，同一答案模板去掉上下文 | — | ✓ | 记忆底线，用于计算各组净增益 ΔAcc |
+| Hybrid-NoRerank | `QueryService(rerank_enabled=False)` | ✓ | ✓ | 精排消融 |
+| Hybrid-Prod | `QueryService()`（生产默认） | ✓ | ✓ | 主基线 |
+| Sirchmunk-FAST | `AgenticChatRetriever(mode="FAST")` + collection 定界 | ✓ | ✓ | sidecar 生成答案 |
+| Sirchmunk-DEEP | `AgenticChatRetriever(mode="DEEP")` + collection 定界，`allow_deep=true` | ✓ | ✓ | 同上；DocQA 0 token 单独标记 |
+| rg-baseline（可选） | 复用 `rg_baseline.py` 的关键词抽取与排序口径 | ✓ | — | G0 先例：裸 rg 曾严格优于 sidecar |
+| Hybrid+Agentic / Auto（可选） | 依赖 AT 校准阈值与 MR 路由，未就绪则不跑 | ✓ | ✓ | 回填 MR 台账 #1 |
+
+D3 选 b 时增加 `Hybrid-Prod@sidecar-model`：同一检索结果改用 sidecar 同款模型生成，分离「检索差异」与「生成模型差异」。
+
+### 3.3 隔离与公平性
+
+1. **存储隔离**：评测摄取写入 `cache/benchmarks/sb/stores/<snapshot_id>/`，不写生产 `data/db/`。候选机制二选一，SB0 实测后定：① `RAG_PROJECT_ROOT` 指向隔离根（16 规格 RA 锚点，覆盖全部相对数据路径与 collection 定界的相对 `source_path` 解析；须确认配置与 prompt 文件仍可读到）；② 进程内覆盖 `vector_store.persist_path`，并向 BM25 索引、摄取历史、图片库构造参数显式注入隔离路径。验收：全流程前后生产 `data/db/` 下文件哈希不变。
+2. **语料一致**：语料快照放在隔离根下，摄取进专用 collection `sb_<snapshot_id>`；Sirchmunk 经同一 collection 定界（18 规格 AC1，从隔离摄取历史推导）。评测前断言：Hybrid 侧 Chroma / BM25 的 `source_path` 集合 = 定界 `paths` 集合 = 快照清单，不一致即中止。
+3. **白名单**：进程内把 `agentic_search.allowed_roots` 覆盖为快照根，不改 `config/settings.yaml`；`denied_substrings` 保持默认（快照路径不得含 `.env` / `.git` / `data/db`）。
+4. **金丝雀探针（SB0）**：在快照中放一个含唯一标记串的文件，FAST 与 DEEP 都必须命中，用于确认 sidecar 的 rg / rga 不会因 `.gitignore` 跳过隔离目录；不命中则把快照移到仓库外目录再测。
+5. **来源归一**：两侧证据统一映射为相对快照根的 `source_path`（避免 basename 碰撞）。Hybrid 按 chunk 排序后首次出现去重；Sirchmunk 按 `citations` 顺序去重。
+6. **题面与泄题**：题集文件、参考答案、历史结果不得位于快照根内（`compare.py` 的 `exclude_patterns` 先例）。
+7. **极短查询**：Sirchmunk 对问候类极短输入会短路，题面最短长度在 SB1 schema 中校验。
+
+### 3.4 测试集
+
+| 套件 | 构成 | 目的 |
+|------|------|------|
+| **A：静态精召与问答** | 30–60 份中英多格式文档（`.md` / `.pdf` / `.docx` / `.xlsx` / `.py`，覆盖表格、代码、长文档）；6 桶每桶 12 题共 72 题：`exact_identifier`、`semantic_paraphrase`、`cross_lingual`、`multihop_cross_doc`、`long_doc_table_locate`、`unanswerable_negative` | 逐桶比较精确度、召回、排序、多跳完整度、问答正确率与拒答 |
+| **C（门控）：新鲜度与 TCO** | 增量 `D0 → D1`：新增 10 份 + 修改 5 份，配 20 道只能由 D1 内容回答的题 `ΔQ` | Stale-Index 召回跌落、重摄取恢复耗时、$Q^*$ |
+| **D（门控）：性能与规模** | 10 / 50 / 200 文件两组（纯文本组 vs PDF / DOCX 组）、冷 / 热态、并发 1 / 2 / 4、DEEP `timeout_s` 30 / 60 / 90 | 延迟分位、规模斜率、并发排队、超时与成本边界 |
+| **B（门控）：HotpotQA** | 官方 `fullwiki` validation 分层子集 50–125 题，题目与语料按官方清单准备（文件名与可用性 SB7 触发前核实） | 公开可复现的多跳外部锚点 |
+
+每题 schema：`id`、`bucket`、`lang`、`question`、`expected_sources`（相对快照根）、`evidence_anchors`（关键句或数值，可子串校验）、`reference_answer`、`answerable`、`source_format`。题集由用户逐条确认后冻结，冻结后不改（DEV_SPEC 4.3 评估纪律与 03 规格 S2.2）。
+
+### 3.5 指标口径
+
+| 层 | 指标 | 口径 |
+|----|------|------|
+| L1 精确度与排序 | Doc Precision@K（K=1/3/5）、MRR、NDCG@5 | 去重后的 `source_path` 序列；Precision@K 分母固定为 K，另报实际返回条数 |
+| L1 召回与证据 | Doc Recall@K（K=3/5/10）、All-Supporting Recall@K、Evidence Anchor Coverage | All-Supporting 要求多跳题全部目标文档同时进入前 K；Anchor Coverage 检查返回片段是否真的包含锚点 |
+| L1 Sirchmunk 口径 | A1 = `evidences`；A2 = `evidences ∪ source_files`（追加在后） | 两个口径分开报告；PDF 题因 DEEP snippet 恒空（§1.3 #9）只在 A2 下有意义，Anchor Coverage 对其单列 |
+| L2 问答 | Normalized EM / Token-F1、Judge Accuracy、ΔAcc vs Closed-Book、Grounded Accuracy、拒答准确率、误引用率 | 确定性指标优先；Judge 置信度不足或解析失败标 `indeterminate`，不计 0 分，单列条数；Grounded = 答对且引用中至少一条含锚点 |
+| 成本与延迟 | 端到端与分阶段耗时 P50 / P95 / P99、LLM 调用数与 token、超时率、DocQA 0-token 率 | Hybrid 从 trace 分阶段（含查询 embedding、精排、生成）；Sirchmunk 记 HTTP 往返与 sidecar telemetry；`time.perf_counter()` 计时，与墙钟差值超阈值标「睡眠疑似」（`compare.py` 先例） |
+
+`unanswerable_negative` 桶不计 L1，只计拒答准确率与误引用率。
+
+### 3.6 统计方法
+
+- **二值化**：每题每组的「正确」先按单轮判定；非确定性组（任何含 LLM 的 L2，以及 Sirchmunk 的 L1）每题跑 3 轮，以多数（≥ 2/3）作为该题的二值结果进入 McNemar，同时报告每轮均值 ± 标准差与三轮一致率。
+- **区间**：每个指标报 bootstrap 95% CI（按题重采样 1000 次，固定 seed）；两组之差报配对 bootstrap 差值 CI。
+- **预注册检验**：只对 6 个比较做 McNemar 并做 Holm 校正——{Hybrid-Prod vs FAST、Hybrid-Prod vs DEEP、FAST vs DEEP} × {L1 All-Supporting Recall@5、L2 Judge Accuracy}。分桶结果只作描述性报告（每桶 12 题，检验力不足），不做逐桶显著性结论。
+- **效应量**：两比例差同时报 Cohen's h。
+
+### 3.7 运行协议
+
+- Sirchmunk：复用与演化关闭（`.env-sirchmunk` 中 `SIRCHMUNK_ENABLE_CLUSTER_REUSE=false`），每轮前清空 `${SIRCHMUNK_WORK_PATH}/.cache/knowledge/` 并重启 sidecar（SX0.4 冷启动协议，`baseline_round.sh` 先例）；启动日志回显上游 commit。
+- Hybrid：检索确定，首轮结果缓存，第二轮对 10% 题目重跑断言结果一致；L2 生成每轮真实调用。
+- 超时：Suite A 用生产 `timeout_s=30`，超时计为失败并单列；梯度只在 Suite D 探索。
+- 防睡眠：长跑用 `caffeinate -i`。
+- 每次运行在 `cache/benchmarks/sb/<run_id>/` 落：配置快照及 SHA256、git commit、sidecar 上游 commit 与 `LLM_MODEL_NAME`、主 `llm.model`、Judge 模型、语料与题集清单 SHA256。密钥不落盘。
+
+### 3.8 成本预估与预算门
+
+按 SX0.4 实测单次均值外推（真实语料更大时可能偏高，SB1 后以实测体量回填）：
+
+| 项 | 估算 |
+|----|------|
+| Sirchmunk-FAST，72 题 × 3 轮 | 216 × 33.6K ≈ 7.3M token |
+| Sirchmunk-DEEP，72 题 × 3 轮 | 216 × 45.8K ≈ 9.9M token |
+| Hybrid 两组 L2 + Closed-Book，各 3 轮 | 约 2M token（8 个 chunk 上下文约 6K token/次） |
+| Judge（5 组 × 72 题 × 3 轮） | 约 2M token |
+| **SB4 合计** | **约 2,100 万 token**；查询 embedding 另计 |
+
+SB5 / SB6 / SB7 各自在触发前单独估算并经 D5 确认。
+
+### 3.9 复用的既有资产
+
+| 资产 | 复用方式 |
+|------|----------|
+| `scripts/sirchmunk/compare.py` | telemetry 解析（经主项目 `parse_search_context`）、睡眠检测、`exclude_patterns` 泄题排除 |
+| `scripts/sirchmunk/aggregate_rounds.py`、`latency_report.py` | 多轮聚合与延迟分位 |
+| `scripts/sirchmunk/rg_baseline.py` | 可选 rg-baseline 对照组 |
+| `scripts/sirchmunk/corpus_snapshot.sh` | 不可变语料快照（KE0） |
+| `scripts/sirchmunk/ke2_experiment.py` | 成对 bootstrap 区间实现参考 |
+| `scripts/sirchmunk/baseline_round.sh` | 冷启动轮次协议 |
+| LB 规格 LB2 / LB3 | 统计、盲审映射、配置快照为两份规格的共性纯函数：先落地的一方放进共享模块（建议 `scripts/benchmark_common.py`），后落地方 import 复用，不复制实现 |
+
+### 3.10 已知代价与风险
+
+| # | 风险 | 影响 | 处置 |
+|---|------|------|------|
+| R1 | 两侧生成模型不同 | L2 差异混入模型差异 | D3 |
+| R2 | DEEP 对 PDF snippet 恒空 | PDF 题 L1 被系统性压低 | A1 / A2 双口径 + PDF 单列（§3.5） |
+| R3 | DocQA 直析遥测漏记 token | DEEP 成本被低估 | 标记 `zero_llm_path`，成本表单列并注明下界 |
+| R4 | 多 PDF 时 DEEP 超过 30 s | 失败率上升 | Suite A 记为失败并单列；Suite D 探梯度 |
+| R5 | 题集偏向某一侧（如对着 chunk 写题偏 BM25） | 结论偏差 | 出题者不看任一侧检索结果；6 桶均衡；RMU0 先例记录出题偏差 |
+| R6 | 每桶 12 题检验力低 | 分桶结论不稳 | 分桶只描述，检验只做 6 个预注册比较（§3.6） |
+| R7 | 隔离失败污染生产库 | 用户数据受损 | SB2 前后哈希断言 |
+| R8 | Judge 偏向某组 | L2 偏差 | 盲审去标识（统一引用格式、去掉模式名与位置头差异）、不同家族 Judge、人工抽检 |
+
+### 3.11 选型理由
+
+1. **独立脚本 vs 改造 `EvalRunner`**：改造会改变既有测试语义（`test_eval_runner.py`、`test_evaluate_modes.py`），且 Web UI Evaluation 依赖其行为；独立脚本可在拿到结论后再决定是否回流。
+2. **Chat 同源入口 vs 直接调用 `HybridSearch` / `SirchmunkHttpBackend`**：直接调用会漏掉精排、PathGuard 过滤与 collection 定界，测到的不是用户实际得到的结果。
+3. **自建题集 vs 只用 HotpotQA**：HotpotQA 只有英文纯文本，覆盖不了本项目的中文、PDF、表格与代码场景；放在 SB7 作为外部锚点。
+
+---
+
+## 4. 测试方案
+
+- **离线确定性测试（进 `pytest tests`）**：新增 `tests/unit/test_benchmark_sirchmunk_vs_hybrid.py`（文件名 SB3 定稿），覆盖：来源归一与去重排序、L1 全部指标（含 A1 / A2 口径与 PDF 单列）、L2 规范化匹配与拒答判定、`indeterminate` 隔离、三轮多数二值化、bootstrap 与配对 McNemar（固定 seed 的已知答案用例）、Holm 校正、盲审去标识与还原、$Q^*$ 拟合、题集 schema 校验、语料一致性断言、配置快照不含密钥、主流程编排（注入 fake `QueryService` / `AgenticSearchTool` / `AnswerGenerator` / Judge，`httpx.MockTransport` 模拟 sidecar）。零网络、零真实模型、零外部语料。
+- **门控真实运行**：`RAG_BENCHMARK_LIVE=1` 且 `RAG_AGENTIC_INTEGRATION=1` 才触网；需本机 sidecar 已启动（`.venv-sirchmunk`，`127.0.0.1:8584` + Bearer）与有效密钥。门控运行不进 CI。
+- **红线与结构**：`scripts/check_redlines.py` 0 违规（主 venv 零 `import sirchmunk`）；本规格受 `tests/unit/test_spec_structure.py` 约束；docs 链接受 `tests/unit/test_docs_links.py` 约束。
+- **既有测试语义（不得破坏）**：`tests/unit/test_agentic_*.py`、`test_hybrid_agentic_route.py`、`test_query_agentic.py`、`test_evaluate_modes.py`、`test_evaluate_entry.py`、`test_eval_runner.py`、`test_evaluation_service.py`、`test_sirchmunk_compare_script.py`、`test_check_redlines.py`、`test_docs_links.py` 零回归；`tests/fixtures/golden_test_set.json` 与 `tests/fixtures/agentic/` 保持原样；全量禁网套件保持全绿（AGENTS.md 当前基线 3012 passed / 23 skipped / 1 xfailed）。
+
+---
+
+## 5. 任务排期与进度
+
+| 编号 | 任务 | 验收标准 | 状态 |
+|------|------|----------|------|
+| SB0 | 前置核验与决策 | 在 `b314e11` 源码确认 FAST 读取上限、DEEP `top_k_files` 语义与 DocQA 触发条件并记入 §5.1；选定存储隔离机制（§3.3 第 1 条）并演示生产 `data/db/` 哈希不变；金丝雀探针 FAST / DEEP 均命中；D2、D3、D4、D6 由用户终裁并回填 §1.4 | 未开始 |
+| SB1 | 语料快照与题集构建 | 快照清单含 SHA256、格式与语言分布；Suite A 72 题（6 桶 × 12）与 Suite C `ΔQ` 20 题按 §3.4 schema 落盘于 `cache/benchmarks/sb/`，schema 校验通过，与 §2.2 列出的既有题集无重叠；用户逐条确认后冻结；§3.8 按实测体量回填 | 未开始 |
+| SB2 | 隔离摄取与一致性校验 | 快照摄取到隔离存储与 collection `sb_<snapshot_id>`；一致性断言（Hybrid 文件集 = 定界 `paths` = 快照清单）通过；建库耗时、embedding token、摄取 LLM token（D2 为 b 时）、`index_bytes / raw_bytes` 落盘；生产 `data/db/` 前后哈希一致 | 未开始 |
+| SB3 | 运行器 `scripts/benchmark_sirchmunk_vs_hybrid.py` + 离线单测 | §3.2 对照组经 Chat 同源入口装配；§3.5 指标、§3.6 统计、D4 盲审导出 / 回收、§3.7 运行记录实现；§4 离线单测全绿并进 `pytest tests`；`check_redlines.py` 0 违规；全量禁网套件全绿 | 未开始 |
+| SB4 | Suite A 实测（D5 确认后） | 72 题 × 全部必跑组按 §3.7 跑完；L1 / L2 指标、CI、6 个预注册检验 p 值（Holm 后）全部有数；人工抽检 ≥ 15% 样本并报一致率；明细与汇总落 `cache/benchmarks/sb/<run_id>/` | 未开始 |
+| SB5（门控） | Suite D 性能、规模与并发 | 触发条件：SB4 完成且 D5 确认。10 / 50 / 200 文件两组的冷热 P50 / P95 / P99、规模斜率、并发 1 / 2 / 4 的排队延迟与吞吐、DEEP 超时梯度下的超时率与 token 落盘 | 未开始 |
+| SB6（门控） | Suite C 新鲜度与 TCO | 触发条件：SB4 完成且 D5 确认。`Hybrid-Stale` / `Hybrid-Reindexed` / FAST / DEEP 在 `ΔQ` 上的召回与正确率、增量重摄取耗时、$Q \in \{1, 10, 50, 100, 500, 1000\}$ 的总耗时与总 token 曲线及 $Q^*$ 落盘 | 未开始 |
+| SB7（门控） | Suite B HotpotQA 外部锚点 | 触发条件：用户显式批准外部数据准备与预算。按固定 commit 复核官方题目与语料清单；输出 EM / F1、supporting fact 召回、有据率与 McNemar；官方数字只作旁证 | 门控未触发 |
+| SB8 | 结论归档与后续裁决 | `docs/analysis/` 新增对比分析报告（逐桶差异矩阵、延迟与成本、已知缺陷归因、选档建议，仅含聚合指标与脱敏案例）并登记 MOC；`USAGE_GUIDE` 选档建议更新；裁决 MR 台账 #1 是否关闭、指标是否回流 `evaluate.py`（回流另起提案）；`test_docs_links.py` 全绿 | 未开始 |
+
+> 进度备注：交付后在各任务下回填状态与关键实测数据；全部收口后本规格移入 `docs/frozen/` 并更新 MOC.md。
+
+### 5.1 进度备注
+
+- 2026-12-04：立项（v0.1）。SB0 待启动。
+
+---
+
+## 6. 验收清单
+
+- [ ] 同一冻结快照上，Hybrid 两组与 Sirchmunk 两组检索的文件集合完全一致，生产 `data/db/` 未被写入
+- [ ] Suite A 报告给出 6 桶 × 全部必跑组的 L1 / L2 指标与 95% CI，以及 6 个预注册比较的 Holm 校正 p 值
+- [ ] 报告写明两侧实际生成模型与端点、sidecar 上游 commit、配置快照哈希
+- [ ] DEEP 的 PDF 题、DocQA 0-token 题、超时题分别单列，未混入主指标
+- [ ] Judge 人工抽检一致率达到 D4 门槛，`indeterminate` 条数单列
+- [ ] 离线单测全绿、`check_redlines.py` 0 违规、全量禁网 pytest 全绿
+- [ ] 回写完成（§7）
+
+## 7. 实现合入后的回写清单
+
+- `docs/analysis/`：新增对比分析报告并登记 `docs/MOC.md` 与根目录 README 导航表
+- `docs/reference/USAGE_GUIDE.md`：Agentic 与 Hybrid 选档建议按实测更新
+- [mode-router-followups_backlog.md](../backlog/mode-router-followups_backlog.md) #1：按 SB8 裁决关闭或更新
+- [agentic-third-route-chat-webui_backlog.md](../backlog/agentic-third-route-chat-webui_backlog.md)：提供第三路收益评估所需的基线引用
+- [03_SIRCHMUNK_INTEGRATION_SPEC_frozen.md](../frozen/03_SIRCHMUNK_INTEGRATION_SPEC_frozen.md) 为冻结文档，不回填；S3 A/B 实测结果以本规格与分析报告为准
+
+## 8. 隐私与许可证注记
+
+- **外发边界**：门控运行会把语料片段与题目发往两个外部端点：主项目 `llm` / embedding（OpenCode），以及 sidecar 配置的 LLM（本机为 DeepSeek 直连）。与生产 Chat / Agentic 的外发边界相同，但语料范围由 D6 决定。
+- **落盘**：原始文档、逐题 prompt 与回答、个人路径只落 gitignored `cache/benchmarks/sb/`；归档报告只含聚合指标与脱敏案例（RMU0 先例）。配置快照不含密钥。
+- **外部数据集**：HotpotQA 为 CC BY-SA 4.0；enwiki 语料体量大，均不进 git，只记录文件清单与抽样校验和。
+- **默认关闭**：未设置 `RAG_BENCHMARK_LIVE=1` 时脚本零网络调用。
