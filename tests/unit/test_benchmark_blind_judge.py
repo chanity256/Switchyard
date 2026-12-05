@@ -102,6 +102,29 @@ class TestAnswerMetrics:
 
 
 class TestJudgeCalls:
+    def test_judge_fn_retries_transient_errors(self):
+        """Judge 调用瞬时错误重试 3 次（退避后成功）。"""
+        calls = {"n": 0}
+
+        class _FlakyLLM:
+            def chat_stream(self, messages, **kwargs):
+                calls["n"] += 1
+                if calls["n"] < 3:
+                    raise ConnectionError("SSL EOF")
+                return iter(["ok"])
+
+        fn = bj._judge_fn(_FlakyLLM())
+        assert fn("prompt") == "ok"
+        assert calls["n"] == 3
+
+    def test_judge_fn_raises_after_retries(self):
+        class _DeadLLM:
+            def chat_stream(self, messages, **kwargs):
+                raise ConnectionError("down")
+
+        with pytest.raises(ConnectionError):
+            bj._judge_fn(_DeadLLM())("prompt")
+
     def test_judge_answer_and_citations(self):
         prompts: list[str] = []
 
