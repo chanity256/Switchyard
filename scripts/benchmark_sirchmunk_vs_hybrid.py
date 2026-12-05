@@ -239,13 +239,34 @@ def anchor_coverage(evidence_texts: Sequence[str], anchors: Sequence[str]) -> fl
     return hits / len(anchors)
 
 
+def relativize_to_project_root(path: Any) -> str:
+    """来源统一为相对项目根（= 快照根）的 POSIX 路径（§3.3 #5）。
+
+    sidecar 引用与 ``evidence_files`` 是绝对路径（rg 实测），Hybrid 的
+    chunk metadata 是摄取时的相对路径——两侧必须同一坐标系，否则 L1
+    永远 0（SB4 冒烟发现）。绝对路径按 ``resolve_project_root()`` 剥前缀，
+    已相对的按 :func:`normalize_source` 规范。
+    """
+    text = normalize_source(path)
+    if os.path.isabs(text):
+        try:
+            from core.project_root import resolve_project_root
+
+            root = str(Path(resolve_project_root()).resolve())
+            if text.startswith(root):
+                text = text[len(root):].lstrip("/")
+        except Exception:  # noqa: BLE001 归一失败时保留原值（caller 侧一致性断言兜底）
+            pass
+    return text
+
+
 def sirchmunk_sources_a1(citations: Sequence[Mapping[str, Any]]) -> list[str]:
     """A1 口径：citations（evidences）的来源序列，按引用顺序去重。"""
     out = []
     for c in citations:
         src = c.get("source") or c.get("source_path") or ""
         if src:
-            out.append(src)
+            out.append(relativize_to_project_root(src))
     return dedupe_sources(out)
 
 
@@ -260,7 +281,7 @@ def sirchmunk_sources_a2(
     seen = set(a1)
     out = list(a1)
     for f in evidence_files:
-        normalized = normalize_source(f)
+        normalized = relativize_to_project_root(f)
         if normalized and normalized not in seen:
             seen.add(normalized)
             out.append(normalized)
@@ -802,10 +823,15 @@ def aggregate(
     own = [
         r
         for r in records
-        if r["group"] == group and (bucket is None or r["bucket"] == bucket)
+        if r["group"] == group and (bucket is None or r["bucket"] == bucket) and not r.get("error")
     ]
+    errored = sum(
+        1
+        for r in records
+        if r["group"] == group and (bucket is None or r["bucket"] == bucket) and r.get("error")
+    )
     if not own:
-        return {"group": group, "bucket": bucket, "questions": 0}
+        return {"group": group, "bucket": bucket, "questions": 0, "errored": errored}
     metric_keys = list(_AGGREGATED_METRICS)
     if any("a1_precision@5" in rr for rec in own for rr in rec["rounds"]):
         metric_keys += list(_A1_METRICS)
@@ -847,6 +873,7 @@ def aggregate(
         "group": group,
         "bucket": bucket,
         "questions": len(own),
+        "errored": errored,
         "metrics": metrics,
         "refusal_rate": sum(1 for r in refusals if r) / len(refusals) if refusals else 0.0,
         "em_majority_rate": (
@@ -907,6 +934,8 @@ def _binary_series(
     """
     series: dict[str, bool] = {}
     for record in records:
+        if record.get("error"):
+            continue
         if record["group"] != group:
             continue
         if metric_key == "judge_accuracy":
@@ -1143,24 +1172,55 @@ def run_benchmark(
     groups: Sequence[str],
     collection: str,
     runs: int = RUNS_PER_QUESTION,
+    on_record: Callable[[Mapping[str, Any]], None] | None = None,
+    resume_keys: set[tuple[str, str]] | None = None,
 ) -> list[dict[str, Any]]:
-    """端到端：逐题逐组执行（Suite A 查询严格串行，§3.1 红线）。"""
+    """端到端：逐题逐组执行（Suite A 查询严格串行，§3.1 红线）。
+
+    长跑容错（LB 系列先例 d7e2b01 同语义）：单题单组失败重试 1 次后记为
+    ``status="error"`` 记录并继续（错误不进汇总与统计，单列条数）；
+    ``on_record`` 供增量落盘；``resume_keys`` 中的 ``(question_id, group)``
+    跳过（``--resume`` 续跑）。
+    """
     records: list[dict[str, Any]] = []
+    resume_keys = resume_keys or set()
     for question in questions:
         gold = {normalize_source(s) for s in question.get("expected_sources", [])}
         for group in groups:
             if group not in components:
                 continue
-            records.append(
-                run_question(
-                    group,
-                    question,
-                    components[group],
-                    collection=collection,
-                    runs=runs,
-                    gold_sources=gold,
-                )
-            )
+            if (str(question["id"]), group) in resume_keys:
+                continue
+            record: dict[str, Any] | None = None
+            last_error: BaseException | None = None
+            for attempt in (1, 2):  # 瞬时错误（SSL 断连 / 超时）重试一次
+                try:
+                    record = run_question(
+                        group,
+                        question,
+                        components[group],
+                        collection=collection,
+                        runs=runs,
+                        gold_sources=gold,
+                    )
+                    last_error = None
+                    break
+                except Exception as exc:  # noqa: BLE001 单题失败不中断批次
+                    last_error = exc
+            if record is None:
+                record = {
+                    "question_id": question["id"],
+                    "bucket": question["bucket"],
+                    "group": group,
+                    "rounds": [],
+                    "status": "error",
+                    "error": str(last_error),
+                }
+            else:
+                record["status"] = "ok"
+            records.append(record)
+            if on_record is not None:
+                on_record(record)
     return records
 
 
@@ -1170,8 +1230,17 @@ def run_benchmark(
 
 
 def _load_questions(path: Path) -> list[dict[str, Any]]:
-    data = json.loads(path.read_text(encoding="utf-8"))
-    questions = data["questions"] if isinstance(data, Mapping) else data
+    raw = path.read_text(encoding="utf-8")
+    try:
+        data: Any = json.loads(raw)
+    except json.JSONDecodeError:
+        data = None  # 多行 JSONL：走逐行解析。
+    if isinstance(data, Mapping) and "questions" in data:
+        questions = data["questions"]
+    elif isinstance(data, list):
+        questions = data
+    else:
+        questions = [json.loads(line) for line in raw.splitlines() if line.strip()]
     if not isinstance(questions, list):
         raise ValueError(f"question file must contain a list of questions: {path}")
     return questions
@@ -1188,6 +1257,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--runs", type=int, default=RUNS_PER_QUESTION, help="rounds per question")
     parser.add_argument(
         "--output-dir", type=Path, default=REPO_ROOT / "cache" / "benchmarks" / "sb", help="output root"
+    )
+    parser.add_argument("--run-id", default=None, help="stable run id (default: timestamp); enables --resume")
+    parser.add_argument(
+        "--resume",
+        action="store_true",
+        help="skip (question_id, group) pairs already in <output-dir>/<run-id>/records.jsonl",
     )
     args = parser.parse_args(argv)
 
@@ -1245,16 +1320,21 @@ def main(argv: Sequence[str] | None = None) -> int:
     questions_bytes = json.dumps(questions, ensure_ascii=False, sort_keys=True).encode("utf-8")
     questions_sha = hashlib.sha256(questions_bytes).hexdigest()
     started = time.perf_counter()
-    records = run_benchmark(
-        questions, components, groups=groups, collection=args.collection, runs=args.runs
-    )
-    summaries = [aggregate(records, group=group) for group in groups if any(r["group"] == group for r in records)]
-    tests = preregistered_tests(records)
-    elapsed_s = time.perf_counter() - started
 
-    run_id = time.strftime("%Y%m%d-%H%M%S")
+    run_id = args.run_id or time.strftime("%Y%m%d-%H%M%S")
     out_dir = args.output_dir / run_id
     out_dir.mkdir(parents=True, exist_ok=True)
+    records_path = out_dir / "records.jsonl"
+    records_loaded: list[dict[str, Any]] = []
+    resume_keys: set[tuple[str, str]] = set()
+    if args.resume and records_path.exists():
+        for line in records_path.read_text(encoding="utf-8").splitlines():
+            if not line.strip():
+                continue
+            record = json.loads(line)
+            records_loaded.append(record)
+            resume_keys.add((str(record["question_id"]), str(record["group"])))
+        print(f"resume: {len(records_loaded)} records loaded, skipping those pairs")
     snapshot = build_config_snapshot(
         None if args.dry_run else _snapshot_settings(components),
         collection=args.collection,
@@ -1262,10 +1342,30 @@ def main(argv: Sequence[str] | None = None) -> int:
         questions_sha256=questions_sha,
         extra=snapshot_extra,
     )
-    (out_dir / "records.jsonl").write_text(
-        "\n".join(json.dumps(r, ensure_ascii=False, default=str) for r in records) + "\n",
-        encoding="utf-8",
-    )
+    if not records_loaded:
+        (out_dir / "config_snapshot.json").write_text(
+            json.dumps(snapshot, ensure_ascii=False, indent=2, default=str), encoding="utf-8"
+        )
+    with records_path.open("a", encoding="utf-8") as records_fh:
+
+        def _on_record(record: Mapping[str, Any]) -> None:
+            records_fh.write(json.dumps(record, ensure_ascii=False, default=str) + "\n")
+            records_fh.flush()
+
+        new_records = run_benchmark(
+            questions,
+            components,
+            groups=groups,
+            collection=args.collection,
+            runs=args.runs,
+            on_record=_on_record,
+            resume_keys=resume_keys,
+        )
+    records = records_loaded + new_records
+    summaries = [aggregate(records, group=group) for group in groups if any(r["group"] == group for r in records)]
+    tests = preregistered_tests(records)
+    elapsed_s = time.perf_counter() - started
+
     (out_dir / "summary.json").write_text(
         json.dumps(
             {
@@ -1274,14 +1374,15 @@ def main(argv: Sequence[str] | None = None) -> int:
                 "elapsed_s": elapsed_s,
                 "questions": len(questions),
                 "question_file": str(args.questions) if args.questions else None,
+                "resume": {
+                    "resumed_records": len(records_loaded),
+                    "errored_records": sum(1 for r in records if r.get("error")),
+                },
             },
             ensure_ascii=False,
             indent=2,
         ),
         encoding="utf-8",
-    )
-    (out_dir / "config_snapshot.json").write_text(
-        json.dumps(snapshot, ensure_ascii=False, indent=2, default=str), encoding="utf-8"
     )
     blind_stats = export_blind_review(records, questions, out_dir)
     print(

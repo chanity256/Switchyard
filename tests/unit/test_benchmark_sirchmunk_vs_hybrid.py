@@ -396,6 +396,106 @@ class TestRunners:
         groups_seen = {r["group"] for r in records}
         assert groups_seen == set(sb.MANDATORY_GROUPS)
 
+    def test_run_benchmark_error_isolated_and_retried(self, monkeypatch):
+        """单题单组失败：重试 1 次后记 error 记录并继续，不中断批次。"""
+        components = sb.dry_run_components(
+            ["Closed-Book"], collection="sb_x", manifest=["a.md"]
+        )
+        calls: dict[str, int] = {"n": 0}
+
+        def flaky_run_closed_book(llm, question):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise RuntimeError("transient SSL EOF")
+            return {"answer": "ok", "sources": [], "evidence_texts": [], "elapsed_ms": 1.0, "llm_tokens": None}
+
+        monkeypatch.setattr(sb, "run_closed_book", flaky_run_closed_book)
+
+        def always_fails(llm, question):
+            raise ValueError("permanent backend down")
+
+        records = sb.run_benchmark(
+            [_question("q1"), _question("q2")], components, groups=["Closed-Book"], collection="sb_x", runs=1
+        )
+        assert len(records) == 2  # 批次未中断
+        assert all(r["status"] == "ok" and r["rounds"] for r in records)
+        assert calls["n"] == 3  # q1：失败 + 重试成功；q2：首试成功
+
+        monkeypatch.setattr(sb, "run_closed_book", always_fails)
+        records = sb.run_benchmark(
+            [_question("q3")], components, groups=["Closed-Book"], collection="sb_x", runs=1
+        )
+        assert len(records) == 1
+        assert records[0]["status"] == "error"
+        assert "permanent backend down" in records[0]["error"]
+        assert records[0]["rounds"] == []
+
+    def test_run_benchmark_resume_skips_recorded_pairs(self):
+        components = sb.dry_run_components(
+            ["Closed-Book"], collection="sb_x", manifest=["a.md"]
+        )
+        sink: list = []
+        sb.run_benchmark(
+            [_question("q1")],
+            components,
+            groups=["Closed-Book"],
+            collection="sb_x",
+            runs=1,
+            on_record=sink.append,
+        )
+        assert len(sink) == 1
+        records = sb.run_benchmark(
+            [_question("q1"), _question("q2")],
+            components,
+            groups=["Closed-Book"],
+            collection="sb_x",
+            runs=1,
+            on_record=sink.append,
+            resume_keys={(sink[0]["question_id"], "Closed-Book")},
+        )
+        assert [r["question_id"] for r in records] == ["q2"]
+
+    def test_aggregate_excludes_error_records(self):
+        good = _record("q1", sb.GROUP_CLOSED_BOOK, [_round()])
+        bad = {"question_id": "q2", "bucket": "multihop_cross_doc", "group": sb.GROUP_CLOSED_BOOK, "rounds": [], "status": "error", "error": "boom"}
+        summary = sb.aggregate([good, bad], group=sb.GROUP_CLOSED_BOOK)
+        assert summary["questions"] == 1
+        assert summary["errored"] == 1
+        # 空轮次错误记录若混入会 ZeroDivision / KeyError，这里确保只按 good 计算。
+        assert summary["metrics"]["token_f1"]["mean"] == 1.0
+
+    def test_binary_series_skips_error_records(self):
+        good = _record("q1", sb.GROUP_CLOSED_BOOK, [_round()])
+        bad = {"question_id": "q2", "bucket": "multihop_cross_doc", "group": sb.GROUP_CLOSED_BOOK, "rounds": [], "status": "error", "error": "boom"}
+        series = sb._binary_series([good, bad], sb.GROUP_CLOSED_BOOK, "all_supporting_recall@5")
+        assert series == {"q1": True}
+
+    def test_relativize_to_project_root(self, monkeypatch, tmp_path):
+        """SB4 冒烟发现：sidecar 引用是绝对路径，必须剥掉快照根前缀再进 L1。"""
+        store = tmp_path / "store"
+        (store / "samples" / "zh").mkdir(parents=True)
+        monkeypatch.setattr(
+            "core.project_root.resolve_project_root", lambda: str(store)
+        )
+        absolute = str(store / "samples" / "zh" / "q4_meeting_notes.md")
+        assert sb.relativize_to_project_root(absolute) == "samples/zh/q4_meeting_notes.md"
+        assert sb.relativize_to_project_root("./samples/a.md") == "samples/a.md"
+        # 项目根之外的绝对路径保留原样（一致性断言兜底）。
+        assert sb.relativize_to_project_root("/elsewhere/a.md") == "/elsewhere/a.md"
+
+    def test_sirchmunk_sources_relativized(self, monkeypatch, tmp_path):
+        store = tmp_path / "store"
+        store.mkdir()
+        monkeypatch.setattr(
+            "core.project_root.resolve_project_root", lambda: str(store)
+        )
+        citations = [{"source": str(store / "repo" / "AGENTS.md"), "text": "t"}]
+        assert sb.sirchmunk_sources_a1(citations) == ["repo/AGENTS.md"]
+        assert sb.sirchmunk_sources_a2(citations, [str(store / "repo" / "README.md")]) == [
+            "repo/AGENTS.md",
+            "repo/README.md",
+        ]
+
 
 # ---------------------------------------------------------------------------
 # 汇总与预注册检验
