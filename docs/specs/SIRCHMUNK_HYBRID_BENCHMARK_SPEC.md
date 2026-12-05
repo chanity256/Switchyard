@@ -67,6 +67,8 @@
 | 15 | 未提可复用资产 | `scripts/sirchmunk/` 已有 `compare.py`（FAST/DEEP、telemetry、睡眠检测、泄题排除 `exclude_patterns`）、`aggregate_rounds.py`、`latency_report.py`、`rg_baseline.py`（G0 裸 rg 基线）、`corpus_snapshot.sh`、`ke2_experiment.py`（成对 bootstrap） | 复用而非重写（§3.9）；裸 rg 增为可选对照组 |
 | 16 | 未估算成本 | SX0.4 实测 FAST 30 次共 1,009,130 token（约 33.6K/次），DEEP 30 次共 1,373,800 token（约 45.8K/次） | 成本预估与预算门（§3.8，D5） |
 | 17 | 非确定性模式「至少 3 轮」即可做 McNemar | McNemar 需要每题一个二值结果，3 轮如何二值化未定义；Hybrid 检索确定但生成不确定，原提案只给 Hybrid 跑 1 轮精度 | 二值化与轮次口径写死（§3.6、§3.7） |
+| 18 | 语料可含 `.py` 文件直摄 | 摄取管线按双登记约束只注册 `.docx/.html/.md/.pdf/.pptx/.xlsx`，`.py` / `.yaml` 无 loader（2026-12-05 SB2 实测） | 语料构建生成「代码围栏孪生 `.md`」（内容逐字节含原文），8 道题 `expected_sources` 机械加 `.md` 后缀（v2 冻结，用户确认） |
+| 19 | 大 md 含图片引用可正常摄取 | 正文散文提到 `` `[IMAGE: {image_id}]` `` / `` `![]()` `` 语法即触发：chunker 把散文当占位符派发空 `images` 列表，`_chroma_safe_value` 原样透传空列表，Chroma 拒收 → 整文件摄取失败（2026-12-05 SB2 实测；产品缺陷，非基准问题） | `src/libs/vector_store/chroma_store.py` 一行修复（空列表按不可存丢弃）+ 单测；已在 SB 分支附带提交，不影响检索行为与基准公平性 |
 
 ### 1.4 前置决策
 
@@ -278,8 +280,8 @@ SB5 / SB6 / SB7 各自在触发前单独估算并经 D5 确认。
 | 编号 | 任务 | 验收标准 | 状态 |
 |------|------|----------|------|
 | SB0 | 前置核验与决策 | 在 `b314e11` 源码确认 FAST 读取上限、DEEP `top_k_files` 语义与 DocQA 触发条件并记入 §5.1；选定存储隔离机制（§3.3 第 1 条）并演示生产 `data/db/` 哈希不变；金丝雀探针 FAST / DEEP 均命中；D2、D3、D4、D6 由用户终裁并回填 §1.4 | 已完成（2026-12-05：金丝雀探针 FAST / DEEP 均命中且隔离机制实证通过，`scripts/benchmark_canary_probe.py`；D2–D4、D6 已终裁回填 §1.4） |
-| SB1 | 语料快照与题集构建 | 快照清单含 SHA256、格式与语言分布；Suite A 72 题（6 桶 × 12）与 Suite C `ΔQ` 20 题按 §3.4 schema 落盘于 `cache/benchmarks/sb/`，schema 校验通过，与 §2.2 列出的既有题集无重叠；用户逐条确认后冻结；§3.8 按实测体量回填 | 待用户冻结（2026-12-05 草案完成：快照 `sb1-public-20261205`（D0 31 文件 / 1.34 MB + D1 增量 15 文件，manifest 含 SHA256 与分布）；72 + 20 题草案经 `scripts/benchmark_validate_sb_questions.py` 校验全绿，待用户逐条确认） |
-| SB2 | 隔离摄取与一致性校验 | 快照摄取到隔离存储与 collection `sb_<snapshot_id>`；一致性断言（Hybrid 文件集 = 定界 `paths` = 快照清单）通过；建库耗时、embedding token、摄取 LLM token（D2 为 b 时）、`index_bytes / raw_bytes` 落盘；生产 `data/db/` 前后哈希一致 | 未开始 |
+| SB1 | 语料快照与题集构建 | 快照清单含 SHA256、格式与语言分布；Suite A 72 题（6 桶 × 12）与 Suite C `ΔQ` 20 题按 §3.4 schema 落盘于 `cache/benchmarks/sb/`，schema 校验通过，与 §2.2 列出的既有题集无重叠；用户逐条确认后冻结；§3.8 按实测体量回填 | 已完成（2026-12-05：快照 `sb1-public-20261205` v2（31 个 D0 文件 / 1.34 MB，`.py`/`.yaml` 以代码围栏孪生入集，勘误 #18）；72 + 20 题经校验器全绿后 **v2 冻结**（8 题 `expected_sources` 加 `.md` 后缀，题面 / 锚点 / 参考答案逐字未动，`freeze_manifest.json` version=2）） |
+| SB2 | 隔离摄取与一致性校验 | 快照摄取到隔离存储与 collection `sb_<snapshot_id>`；一致性断言（Hybrid 文件集 = 定界 `paths` = 快照清单）通过；建库耗时、embedding token、摄取 LLM token（D2 为 b 时）、`index_bytes / raw_bytes` 落盘；生产 `data/db/` 前后哈希一致 | 已完成（2026-12-05：D0 31 文件 → collection `sb_sb1-public-20261205`，Chroma 1503 chunks / BM25 1481 docs，三方一致性断言通过；生产 `data/db` 前后聚合哈希一致（272 文件）；报告 `cache/benchmarks/sb/sb1-public-20261205/sb2_ingest_report.json`） |
 | SB3 | 运行器 `scripts/benchmark_sirchmunk_vs_hybrid.py` + 离线单测 | §3.2 对照组经 Chat 同源入口装配；§3.5 指标、§3.6 统计、D4 盲审导出 / 回收、§3.7 运行记录实现；§4 离线单测全绿并进 `pytest tests`；`check_redlines.py` 0 违规；全量禁网套件全绿 | 已完成（2026-12-05：53 例离线单测全绿、`check_redlines.py` 0 违规、全量禁网 3619 passed / 38 skipped / 1 xfailed） |
 | SB4 | Suite A 实测（D5 确认后） | 72 题 × 全部必跑组按 §3.7 跑完；L1 / L2 指标、CI、6 个预注册检验 p 值（Holm 后）全部有数；人工抽检 ≥ 15% 样本并报一致率；明细与汇总落 `cache/benchmarks/sb/<run_id>/` | 未开始 |
 | SB5（门控） | Suite D 性能、规模与并发 | 触发条件：SB4 完成且 D5 确认。10 / 50 / 200 文件两组的冷热 P50 / P95 / P99、规模斜率、并发 1 / 2 / 4 的排队延迟与吞吐、DEEP 超时梯度下的超时率与 token 落盘 | 未开始 |
@@ -312,6 +314,9 @@ SB5 / SB6 / SB7 各自在触发前单独估算并经 D5 确认。
 - 2026-12-05（夜，续）：**SB1 草案完成（待用户冻结）**。语料快照 `cache/benchmarks/sb/stores/sb1-public-20261205/` 由 `scripts/benchmark_build_sb_corpus.py` 确定性生成：`repo/`（17 份仓库文档 + 6 份源码 + 配置样例，含长规格与表格）、`samples/`（自建中英文 md ×4、xlsx 比价表（供应商 / 缓存指标两工作表）、docx 手册（textutil）、pdf 外勤手册（cupsfilter））、`d1_delta/`（SB6 门控的 Suite C 增量：10 新增 + 5 修改副本，D0 摄取时排除）。manifest.json 逐文件 SHA256；D0 = 31 文件 / 1,367,880 B ≈ 1.34 MB。
   - 题集草案：`cache/benchmarks/sb/questions/sb1_suite_a_draft.jsonl`（72 题，6 桶 × 12）+ `sb1_suite_c_dq_draft.jsonl`（ΔQ 20 题，`suite: "C"` 标注，expected_sources 全部含 `d1_delta/` 路径保证 D1-only）。`scripts/benchmark_validate_sb_questions.py` 校验全绿：schema / id 唯一 / 与既有 fixtures 题面零重叠 / 锚点逐题在快照源文件中子串实证（docx / pdf 经 MarkItDown 抽取）/ 桶计数 / ΔQ 的 D1-only 约束。DocQA 直析类题面（总结 / 提取）本卷未使用——A 卷全部为定位 / 比对 / 计算类问法，规避 R2/R3 双重口径（§1.3 #9）。
   - §3.8 回填：D0 语料 1.34 MB（31 文件），远小于 SX0.4 实测语料，FAST / DEEP 单次 token 均值预计低于外推值（40K 字符证据预算内多为单文件命中），SB4 后以实测回填成本表。
+- 2026-12-05（夜，续二）：**SB1 v2 冻结 + SB2 完成**。
+  - **两个实测发现（§1.3 勘误 #18 / #19）**：① 摄取管线不支持 `.py` / `.yaml`（双登记约束未注册）→ 语料以「代码围栏孪生 `.md`」入集，8 道题 `expected_sources` 机械加 `.md` 后缀，用户确认后 **v2 重新冻结**（题面 / 锚点 / 参考答案逐字未动）；② 正文散文提到占位符语法即触发 chunker 派发空 `images` 列表、Chroma 拒收 → **产品缺陷**，`_chroma_safe_value` 一行修复 + `tests/unit/test_chroma_store_metadata.py` 8 例（合计 33 例含既有 roundtrip 全绿）。
+  - **SB2 实测**：D0 31 文件 → 隔离 collection `sb_sb1-public-20261205`（`RAG_PROJECT_ROOT` 锚定快照 store，配置副本内 `vector_store.collection` 指到评测 collection——chroma 集合名来自 `vs_config.collection`，`pipeline.run(collection=…)` 只作用于摄取历史 / agentic 定界）。一致性断言：Hybrid（Chroma metadata `source_path`）= 定界 `paths`（AC1 resolver × 摄取历史）= manifest，**三方完全一致**。建库：Chroma 1503 chunks / BM25 1481 docs（22 个空 chunk 不进倒排），耗时 384 s（含 1 次瞬时 SSL 断连重试，幂等补摄 1 文件）+ 增量复核 103 s；`index_bytes` 74.2 MB / `raw_bytes` 1.37 MB（≈ 54×）。生产 `data/db` 全程前后聚合哈希一致（272 文件，`9e03b1b9…`）。embedding token 客户端不可见（OpenCode 端点计费），报告记录下界估算口径。
 
 ---
 

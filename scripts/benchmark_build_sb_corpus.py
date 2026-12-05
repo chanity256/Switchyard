@@ -32,6 +32,11 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_SNAPSHOT_ID = "sb1-public-20261205"
 
+# 代码 / 配置文件以「代码围栏孪生 .md」进入快照（SB2 勘误 #19：摄取管线按
+# 双登记约束不支持 .py / .yaml；孪生内容逐字节含原文，expected_sources 与
+# 摄取 metadata 均指向孪生路径，两侧文件集合对称）。原文件不进快照。
+CODE_TWIN_EXTENSIONS = {".py", ".yaml", ".yml"}
+
 REPO_FILES: list[str] = [
     "AGENTS.md",
     "README.md",
@@ -383,9 +388,21 @@ def build_snapshot(snapshot_id: str, skip_office: bool) -> Path:
         if not src.exists():
             print(f"skip missing repo file: {rel}", file=sys.stderr)
             continue
-        dest = root / "repo" / rel
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(src, dest)
+        if Path(rel).suffix.lower() in CODE_TWIN_EXTENSIONS:
+            text = src.read_text(encoding="utf-8")
+            lang = Path(rel).suffix.lstrip(".")
+            dest = root / "repo" / f"{rel}.md"
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_text(
+                f"# Source twin: `{rel}`\n\n"
+                f"Verbatim copy of `{rel}` (ingested as markdown; see SB2 erratum #19).\n\n"
+                f"```{lang}\n{text}```\n",
+                encoding="utf-8",
+            )
+        else:
+            dest = root / "repo" / rel
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dest)
         entries.append(dest.relative_to(root).as_posix())
 
     for made in build_samples(root / "samples", skip_office):
