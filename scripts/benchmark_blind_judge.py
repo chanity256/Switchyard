@@ -526,6 +526,22 @@ def _dry_run_judge() -> Callable[[str], str]:
     return judge
 
 
+def _judge_fn(llm: Any) -> Callable[[str], str]:
+    """带瞬时错误重试的 Judge 调用（SSL EOF / 限流，与 runner 生成侧重试同策略）。"""
+
+    def judge(prompt: str) -> str:
+        for attempt in range(3):
+            try:
+                return "".join(llm.chat_stream([{"role": "user", "content": prompt}]))
+            except Exception:
+                if attempt == 2:
+                    raise
+                time.sleep(10.0 * (attempt + 1))
+        raise RuntimeError("unreachable")  # pragma: no cover
+
+    return judge
+
+
 def _live_judge(settings: Any, model: str) -> Callable[[str], str]:
     """真实 Judge（D4：GLM 家族，与生成器不同族；进程内覆盖 llm.model）。"""
     from libs.llm.llm_factory import LLMFactory
@@ -534,10 +550,7 @@ def _live_judge(settings: Any, model: str) -> Callable[[str], str]:
     judge_settings.llm.model = model
     llm = LLMFactory.create(judge_settings)
 
-    def judge(prompt: str) -> str:
-        return "".join(llm.chat_stream([{"role": "user", "content": prompt}]))
-
-    return judge
+    return _judge_fn(llm)
 
 
 def _parse_pairs(pairs: list[str]) -> list[tuple[str, str]]:
