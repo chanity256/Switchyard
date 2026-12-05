@@ -50,7 +50,7 @@
 
 | # | 原提案表述 | 核实结果 | 本规格处理 |
 |---|------------|----------|------------|
-| 1 | 官方内置 `HybridRAGBaseline` 默认 `dense_backend="hash"`、`max_files=5000`、`max_chunks=80000` | 官方 `main`（最新 commit `dd66712`，2026-08-25）`benchmarks/baselines/` 只有 `lexical.py` 与 `external.py`：`lexical.py` 定义 `LocalBM25Baseline`（`max_files=20000`）与 `NaiveRAGBaseline`（`chunk_words=220`、`max_files=5000`、`max_chunks=50000`）；`external.py` 为 LightRAG / GraphRAG 预测导入。未找到 `HybridRAGBaseline` 与 `hash` 向量默认值 | 结论保留（官方基线远弱于本项目生产 Hybrid，不可作对照），具体描述按实际类名与参数更正；SB7 触发前按固定 commit 复核 |
+| 1 | 官方内置 `HybridRAGBaseline` 默认 `dense_backend="hash"`、`max_files=5000`、`max_chunks=80000` | **原提案表述属实（2026-12-05 再核验更正立项复核）**：本地 `b314e11` checkout 即含 `benchmarks/baselines/hybrid_rag.py:42` 的 `HybridRAGBaseline`，默认 `dense_backend="hash"`（`HYBRID_RAG_DENSE_BACKEND` 可覆盖）、`dense_dim=256`、`chunk_words=220` / `overlap=40`、`bm25/dense_top_k=20`、`final_top_k=5`、`rrf_k=60`、`max_files=5000`、`max_file_chars=300_000`、`max_chunks=80_000`；`dense_index.py` 的 `LightweightDenseIndex` 支持真实 embedding 后端但默认不用。立项复核时仅查到 `lexical.py` / `external.py`，漏了 `hybrid_rag.py` | 结论不变（hash 随机投影不是真实 embedding，官方 `hybrid_rag` 基线仍远弱于本项目生产 Hybrid：真实 2048 维 embedding + 精排，不可作对照）；事实描述恢复原提案口径并补全参数；SB7 触发前按固定 commit 复核 |
 | 2 | 可直接对比官方结果 | 官方 benchmark 基于上游 `main`（2026-08 已含 DEEP rich 输出、rga 并发与熔断等改动），本机 sidecar 钉在 `b314e11`（KE0）。两者行为不同 | 官方数字只作口径不同的旁证；SB7 仅复用题目与语料，不复用其结果 |
 | 3 | `AgenticRouteAdapter.retrieve()`（`adapter.py:114`）硬编码 `mode="FAST"` | 适配器未传 `mode`，`AgenticSearchRequest.mode` 默认 `"FAST"`（`src/libs/agentic_search/base_agentic_search.py:69`）；配置 `agentic_search.mode` 不被该适配器读取。效果相同：`evaluate.py` 跑不了 DEEP | 表述更正；DEEP 走 `AgenticChatRetriever(mode="DEEP")`（§3.2） |
 | 4 | `SirchmunkHttpBackend(mode="DEEP", allow_deep=True)` | 构造签名为 `SirchmunkHttpBackend(config, *, transport=None)`（`http_backend.py:53`）；`mode` 是每次请求的 `AgenticSearchRequest.mode`；`allow_deep` 是 MCP 工具（`mcp_server/tools/agentic_search.py:273`）与 `AgenticChatRetriever`（`chat_retrievers.py:118`）层的门控，不是后端参数 | 对照组改为经 `AgenticChatRetriever` 装配，自动带 PathGuard、collection 定界与 `allow_deep` 门控 |
@@ -73,11 +73,11 @@
 | # | 决策点 | 结论 / 建议 | 状态 |
 |---|--------|-------------|------|
 | D1 | 任务前缀与流转 | `SB`；提案存档（原提案未入库且被大幅更正） | 已定 |
-| D2 | 基线配置口径 | **建议 a**（与 LB 规格 D2 一致）：以仓库已提交的 `config/settings.yaml` 默认值为基线，仅在进程内覆盖 `agentic_search.enabled=true`、`allowed_roots`（§3.3）与各对照组参数；工作区未提交改动不进基线。备选 b：以本机工作区配置为准（`use_llm` 等打开），报告逐项列出与默认值的差异，并把摄取 LLM 成本计入 TCO | SB0 终裁 |
-| D3 | 生成模型对齐 | **建议 a**：评测期间把 sidecar 的 `LLM_MODEL_NAME` 与主 `llm.model` 对齐到同一模型（端点可不同，须记录），L2 结论按「同模型」解读。备选 b：保持现状（`deepseek-v4-flash` vs `deepseek-v4.1-flash`），L2 结论只作「系统级」对比，并加一组 `Hybrid-Prod` 改用 sidecar 同款模型生成的对照 | SB0 终裁 |
-| D4 | Judge 模型与采信门槛 | Judge 须与两侧生成模型**不同家族**；确定性指标优先，Judge 只裁语义等价、忠实度与拒答；人工抽检 ≥ 15% 样本，判定一致率 ≥ 0.85（建议值）才采信，否则先修 rubric 再重判 | SB0 终裁模型 |
+| D2 | 基线配置口径 | **建议 a**（与 LB 规格 D2 一致）：以仓库已提交的 `config/settings.yaml` 默认值为基线，仅在进程内覆盖 `agentic_search.enabled=true`、`allowed_roots`（§3.3）与各对照组参数；工作区未提交改动不进基线。备选 b：以本机工作区配置为准（`use_llm` 等打开），报告逐项列出与默认值的差异，并把摄取 LLM 成本计入 TCO | 已定（2026-12-05 终裁：a） |
+| D3 | 生成模型对齐 | **已定（2026-12-05 终裁：a）**：评测期间把 sidecar 的 `LLM_MODEL_NAME` 与主 `llm.model` 对齐到同一模型（端点可不同，须记录），L2 结论按「同模型」解读。备选 b（未采纳）：保持现状（`deepseek-v4-flash` vs `deepseek-v4.1-flash`），L2 结论只作「系统级」对比，并加一组 `Hybrid-Prod` 改用 sidecar 同款模型生成的对照 | 已定 |
+| D4 | Judge 模型与采信门槛 | **已定（2026-12-05 终裁）**：Judge 采用 OpenCode `custom:glm-5.3-Flash-2`（与两侧 DeepSeek 系生成模型异家族）；确定性指标优先，Judge 只裁语义等价、忠实度与拒答；人工抽检 ≥ 15% 样本，判定一致率 ≥ 0.85 才采信，否则先修 rubric 再重判 | 已定 |
 | D5 | 预算确认门 | SB4–SB7 均花真实 token，执行前须用户确认，确认时附 §3.8 估算与 SB1 实测语料体量（PI0.4b / PI0.6 / KE2 先例） | 已定 |
-| D6 | Suite A 语料来源 | **建议 a**：只用可公开语料（本仓库文档与代码、公开 PDF / DOCX / XLSX、自建中英文样本），归档报告可附脱敏案例。备选 b：含本机私有文档，原文与逐题明细只留 `cache/`，归档只含聚合指标 | SB0 终裁 |
+| D6 | Suite A 语料来源 | **建议 a**：只用可公开语料（本仓库文档与代码、公开 PDF / DOCX / XLSX、自建中英文样本），归档报告可附脱敏案例。备选 b：含本机私有文档，原文与逐题明细只留 `cache/`，归档只含聚合指标 | SB0 终裁中（2026-12-05 用户追问官方 benchmark 语料可用性；核验结论见 §5.1——官方不附带任何语料数据，Suite A 仍须自建公开语料，待用户确认） |
 | D7 | 实现入口 | 独立门控脚本，不改 `EvalRunner` / `evaluate.py` / `EvaluationService`（§1.2 第 2 问） | 已定 |
 
 ### 1.5 已核实现状
@@ -292,6 +292,18 @@ SB5 / SB6 / SB7 各自在触发前单独估算并经 D5 确认。
 ### 5.1 进度备注
 
 - 2026-12-04：立项（v0.1）。SB0 待启动。
+- 2026-12-05：SB0 源码核验完成（上游 checkout `/Job-Search/sirchmunk` @ `b314e11` 实证）：
+  - **FAST 上限勘误**：`_FAST_MAX_EVIDENCE_CHARS = 40_000`（`search.py:3575`）是 FAST 单次检索的**证据总字符预算**，不是单文件上限；工具单文件读上限为 `FileReadTool(max_chars_per_file=30_000)`（`search.py:2120`），`_FAST_SMALL_FILE_THRESHOLD = 100_000` 以下整读。原提案「单文件 ≤40k 字符」按此更正。
+  - **DEEP `top_k_files`**：默认 5（`search.py:2305`），语义为证据提取 / 文件选择的最大文件数（无 LLM 贪婪路径在 `top_k_files` 处早期终止，`search.py:2340`），不是检索候选总数上限。
+  - **DocQA 触发条件**（`_try_direct_doc_analysis`，`search.py:3313`）：paths 内存在可加载文档（扩展名 + 单文件大小门控，`doc_qa.py:100` 起的 `collect_doc_files`）→ LLM 意图分类判定为整文档操作（summarize / summary / extract 走分块摘要）→ 且不被计算 / 比较类正则排除（ratio / growth rate / calculate / which best 等，`search.py:3341`）。直析绕过关键词 / dir-scan / 证据管线，故该类题 `evidences` 为空，L1 只在 A2 口径下有意义；题集设计须把「总结 / 提取类」题面单独标注（影响 §3.4 Suite A 分桶口径，SB1 落实）。
+  - **隔离机制①（`RAG_PROJECT_ROOT`）核验可行**：`resolve_project_root()` 调用期读环境变量（`project_root.py:31`），RA D2-b 全量相对数据路径与 AC collection 相对 `source_path` 解析均经 `resolve_data_path`；注意 `load_settings()` 缺省配置路径同样按项目根锚定（`settings.py:1475`），重定向后必须**显式传配置路径**（或向隔离根放置配置副本）。选定机制①，SB2 以「生产 `data/db/` 前后哈希不变」为验收。
+  - 金丝雀探针（rg / rga 是否跳过 `.gitignore` 目录）需 live sidecar，待 SB1 语料就绪后随 `RAG_AGENTIC_INTEGRATION` 门控冒烟执行。
+  - D2 / D3 / D4 / D6 已提交用户终裁（结论回填 §1.4）。
+- 2026-12-05（下午）：D2 / D3 / D4 用户终裁回填 §1.4（仓库默认值 / 对齐同一模型 / OpenCode GLM）。用户追问官方 benchmark 语料可用性，核验结论：
+  - **官方 `benchmarks/` 不附带任何语料数据**，只跟踪协议、代码与 `.env` 模板；连生成的 golden-set artifact 都被移出 git 跟踪（commit `3c95e617`）。数据全部由使用者自备：HotpotQA fullwiki 数据集（validation 总体 7,405 题）经 `HOTPOT_DATASET_DIR` 配置；raw wiki 模式需自备 `enwiki-20171001-pages-meta-current-withlinks-abstracts` dump（15,517 shards）；freshness / update-readiness 的增量目录同为用户自备路径。
+  - `--context-corpus-mode sample` 会把 parquet 的 context 字段物化成 `.txt` 作 smoke 语料，但 academic validator 将 `sample_context_corpus` / `evaluation_set_context_index` 定为 error，论文口径无效；官方协议因此强制 raw wiki / 动态 `G_n/D_n` 快照。
+  - **对 SB 的影响**：Suite A（中文 / 多格式 / 表格 / 代码）官方无可复用语料，D6-a「公开语料自建」路径不变；Suite B（SB7）的题目与语料同样须自行下载（这正是其「用户显式批准外部数据准备与预算」门控的原因），可复用的是官方协议资产（冻结 sample-ID + checksum、分层抽样、`corpus_index.py` 语料同步门思路）。
+  - **勘误 #1 再更正**：本地 `b314e11` checkout 实证 `benchmarks/baselines/hybrid_rag.py` 存在 `HybridRAGBaseline`，默认 `dense_backend="hash"`——原提案该条表述属实，立项复核漏检，§1.3 #1 已改写（结论不变：hash 随机投影基线不可与生产 Hybrid 对照）。
 
 ---
 

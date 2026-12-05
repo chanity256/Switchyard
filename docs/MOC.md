@@ -127,7 +127,7 @@ docs/ 文档分两类：
 | [dashboard-api-migration_backlog_frozen.md](frozen/dashboard-api-migration_backlog_frozen.md) | Dashboard 前后端分离迁移提案（**已立项并入** [frozen/06_WEBUI_CHAT_SPEC_frozen.md](frozen/06_WEBUI_CHAT_SPEC_frozen.md) WC 系列并收口冻结；原 Vue 3 选型被其 D1 推翻，保留作决策依据与 P1 拆解；backlog 提案冻结后保留 `_backlog` 后缀追加 `_frozen`） |
 | [ci-pipeline_backlog_frozen.md](frozen/ci-pipeline_backlog_frozen.md) | CI 持续集成管线提案（**已立项并入** [specs/AI_NATIVE_SDLC_SPEC.md](specs/AI_NATIVE_SDLC_SPEC.md) SD1：CI-1~CI-4 → SD1.2/1.3/1.4/1.8；保留作决策依据，其 Out of Scope 继承为规格 §2.2） |
 | [sirchmunk-capability-completion_backlog_frozen.md](frozen/sirchmunk-capability-completion_backlog_frozen.md) | Sirchmunk 剩余能力补齐提案（已立项并收口冻结为 SX 系列，保留作决策依据：telemetry/compile/复用/SSE/参数透传，源码复核证据） |
-| [sirchmunk-hybrid-benchmark_backlog_frozen.md](frozen/sirchmunk-hybrid-benchmark_backlog_frozen.md) | Sirchmunk 与 Hybrid Search 生产对比评测提案（**已立项**为 [specs/SIRCHMUNK_HYBRID_BENCHMARK_SPEC.md](specs/SIRCHMUNK_HYBRID_BENCHMARK_SPEC.md) SB 系列，2026-12-04；规格勘误了其中「官方含 `HybridRAGBaseline` / `hash` 向量基线」「适配器硬编码 `mode=\"FAST\"`」「DEV_SPEC §9.5 纪律」等事实，并把 SB0–SB5 扩为 SB0–SB8；保留作决策依据与对照，只读） |
+| [sirchmunk-hybrid-benchmark_backlog_frozen.md](frozen/sirchmunk-hybrid-benchmark_backlog_frozen.md) | Sirchmunk 与 Hybrid Search 生产对比评测提案（**已立项**为 [specs/SIRCHMUNK_HYBRID_BENCHMARK_SPEC.md](specs/SIRCHMUNK_HYBRID_BENCHMARK_SPEC.md) SB 系列，2026-12-04；规格更正了其中「适配器硬编码 `mode="FAST"`」「`DEV_SPEC §9.5` 纪律出处」「FAST 单文件 ≤40k 字符」等事实（§1.3 #1 关于官方 `HybridRAGBaseline` 的表述经 2026-12-05 再核验确认属实），并把 SB0–SB5 扩为 SB0–SB8；保留作决策依据与对照，只读） |
 
 ## analysis/ — 分析与规划
 
