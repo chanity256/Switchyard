@@ -278,7 +278,7 @@ SB5 / SB6 / SB7 各自在触发前单独估算并经 D5 确认。
 | 编号 | 任务 | 验收标准 | 状态 |
 |------|------|----------|------|
 | SB0 | 前置核验与决策 | 在 `b314e11` 源码确认 FAST 读取上限、DEEP `top_k_files` 语义与 DocQA 触发条件并记入 §5.1；选定存储隔离机制（§3.3 第 1 条）并演示生产 `data/db/` 哈希不变；金丝雀探针 FAST / DEEP 均命中；D2、D3、D4、D6 由用户终裁并回填 §1.4 | 已完成（2026-12-05：金丝雀探针 FAST / DEEP 均命中且隔离机制实证通过，`scripts/benchmark_canary_probe.py`；D2–D4、D6 已终裁回填 §1.4） |
-| SB1 | 语料快照与题集构建 | 快照清单含 SHA256、格式与语言分布；Suite A 72 题（6 桶 × 12）与 Suite C `ΔQ` 20 题按 §3.4 schema 落盘于 `cache/benchmarks/sb/`，schema 校验通过，与 §2.2 列出的既有题集无重叠；用户逐条确认后冻结；§3.8 按实测体量回填 | 未开始 |
+| SB1 | 语料快照与题集构建 | 快照清单含 SHA256、格式与语言分布；Suite A 72 题（6 桶 × 12）与 Suite C `ΔQ` 20 题按 §3.4 schema 落盘于 `cache/benchmarks/sb/`，schema 校验通过，与 §2.2 列出的既有题集无重叠；用户逐条确认后冻结；§3.8 按实测体量回填 | 待用户冻结（2026-12-05 草案完成：快照 `sb1-public-20261205`（D0 31 文件 / 1.34 MB + D1 增量 15 文件，manifest 含 SHA256 与分布）；72 + 20 题草案经 `scripts/benchmark_validate_sb_questions.py` 校验全绿，待用户逐条确认） |
 | SB2 | 隔离摄取与一致性校验 | 快照摄取到隔离存储与 collection `sb_<snapshot_id>`；一致性断言（Hybrid 文件集 = 定界 `paths` = 快照清单）通过；建库耗时、embedding token、摄取 LLM token（D2 为 b 时）、`index_bytes / raw_bytes` 落盘；生产 `data/db/` 前后哈希一致 | 未开始 |
 | SB3 | 运行器 `scripts/benchmark_sirchmunk_vs_hybrid.py` + 离线单测 | §3.2 对照组经 Chat 同源入口装配；§3.5 指标、§3.6 统计、D4 盲审导出 / 回收、§3.7 运行记录实现；§4 离线单测全绿并进 `pytest tests`；`check_redlines.py` 0 违规；全量禁网套件全绿 | 已完成（2026-12-05：53 例离线单测全绿、`check_redlines.py` 0 违规、全量禁网 3619 passed / 38 skipped / 1 xfailed） |
 | SB4 | Suite A 实测（D5 确认后） | 72 题 × 全部必跑组按 §3.7 跑完；L1 / L2 指标、CI、6 个预注册检验 p 值（Holm 后）全部有数；人工抽检 ≥ 15% 样本并报一致率；明细与汇总落 `cache/benchmarks/sb/<run_id>/` | 未开始 |
@@ -309,6 +309,9 @@ SB5 / SB6 / SB7 各自在触发前单独估算并经 D5 确认。
   - **命中判据通过**：FAST 2.8s / 2423 tokens、DEEP 3.9s / 3608 tokens，A1/A2 来源均唯一指向标记文件，答案内容正确（飞行编号 42、雷克雅未克）→ sidecar 的 rg / rga **不会**因 `.gitignore` 跳过 `cache/` 下的隔离目录（勘误 #8 疑虑排除，快照可留在仓库内）。
   - **隔离机制实证**：共享 sidecar（8584）会把 spec 编译缓存与 knowledge parquet 写进生产 `data/db/sirchmunk/`（实测复现）；改用独立实例（8595 端口 + `SIRCHMUNK_WORK_PATH` 指向隔离目录 + 与客户端同源 token）后，全部落盘（spec 缓存 / knowledge / chat_history / audit）均进隔离目录，生产 `data/db/sirchmunk` 前后聚合哈希一致（37 文件），探针运行前后 SB 工作树 `data/db` 指纹不变。§3.3 机制①已按此扩展。
   - **运维口径**：sidecar 强制 Bearer（无 token → 500 包裹 401），token 取 `scripts/sirchmunk/.env-sirchmunk`（客户端 `load_settings` 的 `${SIRCHMUNK_API_TOKEN}` 同源解析）；后台常驻进程须经环境显式拉起，随会话 shell 退出会被回收。
+- 2026-12-05（夜，续）：**SB1 草案完成（待用户冻结）**。语料快照 `cache/benchmarks/sb/stores/sb1-public-20261205/` 由 `scripts/benchmark_build_sb_corpus.py` 确定性生成：`repo/`（17 份仓库文档 + 6 份源码 + 配置样例，含长规格与表格）、`samples/`（自建中英文 md ×4、xlsx 比价表（供应商 / 缓存指标两工作表）、docx 手册（textutil）、pdf 外勤手册（cupsfilter））、`d1_delta/`（SB6 门控的 Suite C 增量：10 新增 + 5 修改副本，D0 摄取时排除）。manifest.json 逐文件 SHA256；D0 = 31 文件 / 1,367,880 B ≈ 1.34 MB。
+  - 题集草案：`cache/benchmarks/sb/questions/sb1_suite_a_draft.jsonl`（72 题，6 桶 × 12）+ `sb1_suite_c_dq_draft.jsonl`（ΔQ 20 题，`suite: "C"` 标注，expected_sources 全部含 `d1_delta/` 路径保证 D1-only）。`scripts/benchmark_validate_sb_questions.py` 校验全绿：schema / id 唯一 / 与既有 fixtures 题面零重叠 / 锚点逐题在快照源文件中子串实证（docx / pdf 经 MarkItDown 抽取）/ 桶计数 / ΔQ 的 D1-only 约束。DocQA 直析类题面（总结 / 提取）本卷未使用——A 卷全部为定位 / 比对 / 计算类问法，规避 R2/R3 双重口径（§1.3 #9）。
+  - §3.8 回填：D0 语料 1.34 MB（31 文件），远小于 SX0.4 实测语料，FAST / DEEP 单次 token 均值预计低于外推值（40K 字符证据预算内多为单文件命中），SB4 后以实测回填成本表。
 
 ---
 
