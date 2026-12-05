@@ -1333,7 +1333,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                 continue
             record = json.loads(line)
             records_loaded.append(record)
-            resume_keys.add((str(record["question_id"]), str(record["group"])))
+            # 只跳过成功单元；error 记录（如夜间断网批次）在续跑时自动补跑。
+            if record.get("status") != "error":
+                resume_keys.add((str(record["question_id"]), str(record["group"])))
         print(f"resume: {len(records_loaded)} records loaded, skipping those pairs")
     snapshot = build_config_snapshot(
         None if args.dry_run else _snapshot_settings(components),

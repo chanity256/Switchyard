@@ -455,6 +455,49 @@ class TestRunners:
         )
         assert [r["question_id"] for r in records] == ["q2"]
 
+    def test_main_resume_reruns_error_records(self, tmp_path, monkeypatch):
+        """断网补救路径：--resume 只跳过成功记录，error 单元重新执行。"""
+        out_dir = tmp_path / "run"
+        out_dir.mkdir()
+        records_path = out_dir / "records.jsonl"
+        error_record = {
+            "question_id": "q1",
+            "bucket": "exact_identifier",
+            "group": "Closed-Book",
+            "rounds": [],
+            "status": "error",
+            "error": "network gone",
+        }
+        records_path.write_text(json.dumps(error_record) + "\n", encoding="utf-8")
+        questions_path = tmp_path / "qs.json"
+        questions_path.write_text(
+            json.dumps([_question("q1")], ensure_ascii=False), encoding="utf-8"
+        )
+        components = sb.dry_run_components(["Closed-Book"], collection="sb_x", manifest=["a.md"])
+        captured: dict = {}
+
+        def fake_run_benchmark(questions, comps, **kwargs):
+            captured["resume_keys"] = kwargs.get("resume_keys")
+            return []
+
+        monkeypatch.setattr(sb, "run_benchmark", fake_run_benchmark)
+        monkeypatch.setattr(sb, "validate_question_set", lambda *a, **k: [])
+        monkeypatch.setattr(sb, "load_fixture_questions", lambda *a, **k: [])
+        exit_code = sb.main(
+            [
+                "--dry-run",
+                "--questions",
+                str(questions_path),
+                "--run-id",
+                "nightly",
+                "--output-dir",
+                str(tmp_path),
+                "--resume",
+            ]
+        )
+        assert exit_code == 0
+        assert captured["resume_keys"] == set()  # error 单元不在跳过集合里
+
     def test_aggregate_excludes_error_records(self):
         good = _record("q1", sb.GROUP_CLOSED_BOOK, [_round()])
         bad = {"question_id": "q2", "bucket": "multihop_cross_doc", "group": sb.GROUP_CLOSED_BOOK, "rounds": [], "status": "error", "error": "boom"}
