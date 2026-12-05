@@ -77,7 +77,7 @@
 | D3 | 生成模型对齐 | **已定（2026-12-05 终裁：a）**：评测期间把 sidecar 的 `LLM_MODEL_NAME` 与主 `llm.model` 对齐到同一模型（端点可不同，须记录），L2 结论按「同模型」解读。备选 b（未采纳）：保持现状（`deepseek-v4-flash` vs `deepseek-v4.1-flash`），L2 结论只作「系统级」对比，并加一组 `Hybrid-Prod` 改用 sidecar 同款模型生成的对照 | 已定 |
 | D4 | Judge 模型与采信门槛 | **已定（2026-12-05 终裁）**：Judge 采用 OpenCode `custom:glm-5.3-Flash-2`（与两侧 DeepSeek 系生成模型异家族）；确定性指标优先，Judge 只裁语义等价、忠实度与拒答；人工抽检 ≥ 15% 样本，判定一致率 ≥ 0.85 才采信，否则先修 rubric 再重判 | 已定 |
 | D5 | 预算确认门 | SB4–SB7 均花真实 token，执行前须用户确认，确认时附 §3.8 估算与 SB1 实测语料体量（PI0.4b / PI0.6 / KE2 先例） | 已定 |
-| D6 | Suite A 语料来源 | **建议 a**：只用可公开语料（本仓库文档与代码、公开 PDF / DOCX / XLSX、自建中英文样本），归档报告可附脱敏案例。备选 b：含本机私有文档，原文与逐题明细只留 `cache/`，归档只含聚合指标 | SB0 终裁中（2026-12-05 用户追问官方 benchmark 语料可用性；核验结论见 §5.1——官方不附带任何语料数据，Suite A 仍须自建公开语料，待用户确认） |
+| D6 | Suite A 语料来源 | **建议 a**：只用可公开语料（本仓库文档与代码、公开 PDF / DOCX / XLSX、自建中英文样本），归档报告可附脱敏案例。备选 b：含本机私有文档，原文与逐题明细只留 `cache/`，归档只含聚合指标 | 已定（2026-12-05 用户终裁：**a 只用公开语料**；官方 benchmark 核验结论见 §5.1——官方不附带任何语料数据，Suite A 仍须自建公开语料） |
 | D7 | 实现入口 | 独立门控脚本，不改 `EvalRunner` / `evaluate.py` / `EvaluationService`（§1.2 第 2 问） | 已定 |
 
 ### 1.5 已核实现状
@@ -171,7 +171,7 @@ D3 选 b 时增加 `Hybrid-Prod@sidecar-model`：同一检索结果改用 sideca
 
 ### 3.3 隔离与公平性
 
-1. **存储隔离**：评测摄取写入 `cache/benchmarks/sb/stores/<snapshot_id>/`，不写生产 `data/db/`。候选机制二选一，SB0 实测后定：① `RAG_PROJECT_ROOT` 指向隔离根（16 规格 RA 锚点，覆盖全部相对数据路径与 collection 定界的相对 `source_path` 解析；须确认配置与 prompt 文件仍可读到）；② 进程内覆盖 `vector_store.persist_path`，并向 BM25 索引、摄取历史、图片库构造参数显式注入隔离路径。验收：全流程前后生产 `data/db/` 下文件哈希不变。
+1. **存储隔离**：评测摄取写入 `cache/benchmarks/sb/stores/<snapshot_id>/`，不写生产 `data/db/`。SB0 实测结论（2026-12-05 金丝雀探针）：机制① + **评测专用 sidecar 实例**双管齐下——① `RAG_PROJECT_ROOT` 指向隔离根（16 规格 RA 锚点）隔离客户端全部相对数据路径与 collection 定界解析，进程内覆盖 `agentic_search.allowed_roots` 到快照目录（勘误 #8 修复路径）；② sidecar 进程自己的 `.cache/`（spec 编译缓存、knowledge_clusters.parquet、chat_history.db、audit.log）锚在其 `SIRCHMUNK_WORK_PATH`，共享实例会写进生产 `data/db/sirchmunk/`（探针实证），故 SB2/SB4 起评测一律用独立 sidecar 实例（独立端口 + `SIRCHMUNK_WORK_PATH` 指向隔离目录，与客户端同源 token），探针实证该实例全部落盘均进隔离目录。验收：全流程前后生产 `data/db/` 下文件哈希不变（探针实证 `data/db/sirchmunk` 前后哈希一致）。
 2. **语料一致**：语料快照放在隔离根下，摄取进专用 collection `sb_<snapshot_id>`；Sirchmunk 经同一 collection 定界（18 规格 AC1，从隔离摄取历史推导）。评测前断言：Hybrid 侧 Chroma / BM25 的 `source_path` 集合 = 定界 `paths` 集合 = 快照清单，不一致即中止。
 3. **白名单**：进程内把 `agentic_search.allowed_roots` 覆盖为快照根，不改 `config/settings.yaml`；`denied_substrings` 保持默认（快照路径不得含 `.env` / `.git` / `data/db`）。
 4. **金丝雀探针（SB0）**：在快照中放一个含唯一标记串的文件，FAST 与 DEEP 都必须命中，用于确认 sidecar 的 rg / rga 不会因 `.gitignore` 跳过隔离目录；不命中则把快照移到仓库外目录再测。
@@ -277,7 +277,7 @@ SB5 / SB6 / SB7 各自在触发前单独估算并经 D5 确认。
 
 | 编号 | 任务 | 验收标准 | 状态 |
 |------|------|----------|------|
-| SB0 | 前置核验与决策 | 在 `b314e11` 源码确认 FAST 读取上限、DEEP `top_k_files` 语义与 DocQA 触发条件并记入 §5.1；选定存储隔离机制（§3.3 第 1 条）并演示生产 `data/db/` 哈希不变；金丝雀探针 FAST / DEEP 均命中；D2、D3、D4、D6 由用户终裁并回填 §1.4 | 进行中（2026-12-05：源码核验、隔离机制选型与 D2–D4 终裁完成；金丝雀探针待 live sidecar 冒烟，D6 待用户终裁） |
+| SB0 | 前置核验与决策 | 在 `b314e11` 源码确认 FAST 读取上限、DEEP `top_k_files` 语义与 DocQA 触发条件并记入 §5.1；选定存储隔离机制（§3.3 第 1 条）并演示生产 `data/db/` 哈希不变；金丝雀探针 FAST / DEEP 均命中；D2、D3、D4、D6 由用户终裁并回填 §1.4 | 已完成（2026-12-05：金丝雀探针 FAST / DEEP 均命中且隔离机制实证通过，`scripts/benchmark_canary_probe.py`；D2–D4、D6 已终裁回填 §1.4） |
 | SB1 | 语料快照与题集构建 | 快照清单含 SHA256、格式与语言分布；Suite A 72 题（6 桶 × 12）与 Suite C `ΔQ` 20 题按 §3.4 schema 落盘于 `cache/benchmarks/sb/`，schema 校验通过，与 §2.2 列出的既有题集无重叠；用户逐条确认后冻结；§3.8 按实测体量回填 | 未开始 |
 | SB2 | 隔离摄取与一致性校验 | 快照摄取到隔离存储与 collection `sb_<snapshot_id>`；一致性断言（Hybrid 文件集 = 定界 `paths` = 快照清单）通过；建库耗时、embedding token、摄取 LLM token（D2 为 b 时）、`index_bytes / raw_bytes` 落盘；生产 `data/db/` 前后哈希一致 | 未开始 |
 | SB3 | 运行器 `scripts/benchmark_sirchmunk_vs_hybrid.py` + 离线单测 | §3.2 对照组经 Chat 同源入口装配；§3.5 指标、§3.6 统计、D4 盲审导出 / 回收、§3.7 运行记录实现；§4 离线单测全绿并进 `pytest tests`；`check_redlines.py` 0 违规；全量禁网套件全绿 | 已完成（2026-12-05：53 例离线单测全绿、`check_redlines.py` 0 违规、全量禁网 3619 passed / 38 skipped / 1 xfailed） |
@@ -305,6 +305,10 @@ SB5 / SB6 / SB7 各自在触发前单独估算并经 D5 确认。
   - **对 SB 的影响**：Suite A（中文 / 多格式 / 表格 / 代码）官方无可复用语料，D6-a「公开语料自建」路径不变；Suite B（SB7）的题目与语料同样须自行下载（这正是其「用户显式批准外部数据准备与预算」门控的原因），可复用的是官方协议资产（冻结 sample-ID + checksum、分层抽样、`corpus_index.py` 语料同步门思路）。
   - **勘误 #1 再更正**：本地 `b314e11` checkout 实证 `benchmarks/baselines/hybrid_rag.py` 存在 `HybridRAGBaseline`，默认 `dense_backend="hash"`——原提案该条表述属实，立项复核漏检，§1.3 #1 已改写（结论不变：hash 随机投影基线不可与生产 Hybrid 对照）。
 - 2026-12-05（晚）：SB3 交付（Fix-Rounds 1）。运行器 `scripts/benchmark_sirchmunk_vs_hybrid.py` 落地：对照组经 Chat 同源入口装配（Sirchmunk 组与 `build_chat_retrievers` 同参构造 `AgenticSearchTool`，解析层取完整 `structuredContent` 以获得 A2 口径 `evidence_files`）；L1 全指标 + A1/A2 双口径、L2 确定性指标与 Judge 注入（`indeterminate` 不计 0 分单列）、三轮多数二值化、bootstrap CI（固定 seed）、6 个预注册比较的精确 McNemar + Holm + Cohen's h、D4 盲审导出 / 映射回收（复用 LB `blind_assign`）、配置快照白名单（密钥不落盘）、`RAG_BENCHMARK_LIVE` 门控 + `--dry-run` fake 全链路。测试 `tests/unit/test_benchmark_sirchmunk_vs_hybrid.py` 53 例全绿；全量禁网套件 3619 passed / 38 skipped / 1 xfailed。SB0 余项：金丝雀探针（live sidecar）与 D6 终裁。
+- 2026-12-05（夜）：**SB0 收口**。D6 用户终裁 = a（只用公开语料）；金丝雀探针 `scripts/benchmark_canary_probe.py` 实测（快照 `cache/benchmarks/sb/stores/sb0-canary/`，标记文件 `canary_note.md`，唯一标记 `SB0-CANARY-20261205-K7QXZ2`）：
+  - **命中判据通过**：FAST 2.8s / 2423 tokens、DEEP 3.9s / 3608 tokens，A1/A2 来源均唯一指向标记文件，答案内容正确（飞行编号 42、雷克雅未克）→ sidecar 的 rg / rga **不会**因 `.gitignore` 跳过 `cache/` 下的隔离目录（勘误 #8 疑虑排除，快照可留在仓库内）。
+  - **隔离机制实证**：共享 sidecar（8584）会把 spec 编译缓存与 knowledge parquet 写进生产 `data/db/sirchmunk/`（实测复现）；改用独立实例（8595 端口 + `SIRCHMUNK_WORK_PATH` 指向隔离目录 + 与客户端同源 token）后，全部落盘（spec 缓存 / knowledge / chat_history / audit）均进隔离目录，生产 `data/db/sirchmunk` 前后聚合哈希一致（37 文件），探针运行前后 SB 工作树 `data/db` 指纹不变。§3.3 机制①已按此扩展。
+  - **运维口径**：sidecar 强制 Bearer（无 token → 500 包裹 401），token 取 `scripts/sirchmunk/.env-sirchmunk`（客户端 `load_settings` 的 `${SIRCHMUNK_API_TOKEN}` 同源解析）；后台常驻进程须经环境显式拉起，随会话 shell 退出会被回收。
 
 ---
 
