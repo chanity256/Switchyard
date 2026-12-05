@@ -277,10 +277,10 @@ SB5 / SB6 / SB7 各自在触发前单独估算并经 D5 确认。
 
 | 编号 | 任务 | 验收标准 | 状态 |
 |------|------|----------|------|
-| SB0 | 前置核验与决策 | 在 `b314e11` 源码确认 FAST 读取上限、DEEP `top_k_files` 语义与 DocQA 触发条件并记入 §5.1；选定存储隔离机制（§3.3 第 1 条）并演示生产 `data/db/` 哈希不变；金丝雀探针 FAST / DEEP 均命中；D2、D3、D4、D6 由用户终裁并回填 §1.4 | 未开始 |
+| SB0 | 前置核验与决策 | 在 `b314e11` 源码确认 FAST 读取上限、DEEP `top_k_files` 语义与 DocQA 触发条件并记入 §5.1；选定存储隔离机制（§3.3 第 1 条）并演示生产 `data/db/` 哈希不变；金丝雀探针 FAST / DEEP 均命中；D2、D3、D4、D6 由用户终裁并回填 §1.4 | 进行中（2026-12-05：源码核验、隔离机制选型与 D2–D4 终裁完成；金丝雀探针待 live sidecar 冒烟，D6 待用户终裁） |
 | SB1 | 语料快照与题集构建 | 快照清单含 SHA256、格式与语言分布；Suite A 72 题（6 桶 × 12）与 Suite C `ΔQ` 20 题按 §3.4 schema 落盘于 `cache/benchmarks/sb/`，schema 校验通过，与 §2.2 列出的既有题集无重叠；用户逐条确认后冻结；§3.8 按实测体量回填 | 未开始 |
 | SB2 | 隔离摄取与一致性校验 | 快照摄取到隔离存储与 collection `sb_<snapshot_id>`；一致性断言（Hybrid 文件集 = 定界 `paths` = 快照清单）通过；建库耗时、embedding token、摄取 LLM token（D2 为 b 时）、`index_bytes / raw_bytes` 落盘；生产 `data/db/` 前后哈希一致 | 未开始 |
-| SB3 | 运行器 `scripts/benchmark_sirchmunk_vs_hybrid.py` + 离线单测 | §3.2 对照组经 Chat 同源入口装配；§3.5 指标、§3.6 统计、D4 盲审导出 / 回收、§3.7 运行记录实现；§4 离线单测全绿并进 `pytest tests`；`check_redlines.py` 0 违规；全量禁网套件全绿 | 未开始 |
+| SB3 | 运行器 `scripts/benchmark_sirchmunk_vs_hybrid.py` + 离线单测 | §3.2 对照组经 Chat 同源入口装配；§3.5 指标、§3.6 统计、D4 盲审导出 / 回收、§3.7 运行记录实现；§4 离线单测全绿并进 `pytest tests`；`check_redlines.py` 0 违规；全量禁网套件全绿 | 已完成（2026-12-05：53 例离线单测全绿、`check_redlines.py` 0 违规、全量禁网 3619 passed / 38 skipped / 1 xfailed） |
 | SB4 | Suite A 实测（D5 确认后） | 72 题 × 全部必跑组按 §3.7 跑完；L1 / L2 指标、CI、6 个预注册检验 p 值（Holm 后）全部有数；人工抽检 ≥ 15% 样本并报一致率；明细与汇总落 `cache/benchmarks/sb/<run_id>/` | 未开始 |
 | SB5（门控） | Suite D 性能、规模与并发 | 触发条件：SB4 完成且 D5 确认。10 / 50 / 200 文件两组的冷热 P50 / P95 / P99、规模斜率、并发 1 / 2 / 4 的排队延迟与吞吐、DEEP 超时梯度下的超时率与 token 落盘 | 未开始 |
 | SB6（门控） | Suite C 新鲜度与 TCO | 触发条件：SB4 完成且 D5 确认。`Hybrid-Stale` / `Hybrid-Reindexed` / FAST / DEEP 在 `ΔQ` 上的召回与正确率、增量重摄取耗时、$Q \in \{1, 10, 50, 100, 500, 1000\}$ 的总耗时与总 token 曲线及 $Q^*$ 落盘 | 未开始 |
@@ -304,6 +304,7 @@ SB5 / SB6 / SB7 各自在触发前单独估算并经 D5 确认。
   - `--context-corpus-mode sample` 会把 parquet 的 context 字段物化成 `.txt` 作 smoke 语料，但 academic validator 将 `sample_context_corpus` / `evaluation_set_context_index` 定为 error，论文口径无效；官方协议因此强制 raw wiki / 动态 `G_n/D_n` 快照。
   - **对 SB 的影响**：Suite A（中文 / 多格式 / 表格 / 代码）官方无可复用语料，D6-a「公开语料自建」路径不变；Suite B（SB7）的题目与语料同样须自行下载（这正是其「用户显式批准外部数据准备与预算」门控的原因），可复用的是官方协议资产（冻结 sample-ID + checksum、分层抽样、`corpus_index.py` 语料同步门思路）。
   - **勘误 #1 再更正**：本地 `b314e11` checkout 实证 `benchmarks/baselines/hybrid_rag.py` 存在 `HybridRAGBaseline`，默认 `dense_backend="hash"`——原提案该条表述属实，立项复核漏检，§1.3 #1 已改写（结论不变：hash 随机投影基线不可与生产 Hybrid 对照）。
+- 2026-12-05（晚）：SB3 交付（Fix-Rounds 1）。运行器 `scripts/benchmark_sirchmunk_vs_hybrid.py` 落地：对照组经 Chat 同源入口装配（Sirchmunk 组与 `build_chat_retrievers` 同参构造 `AgenticSearchTool`，解析层取完整 `structuredContent` 以获得 A2 口径 `evidence_files`）；L1 全指标 + A1/A2 双口径、L2 确定性指标与 Judge 注入（`indeterminate` 不计 0 分单列）、三轮多数二值化、bootstrap CI（固定 seed）、6 个预注册比较的精确 McNemar + Holm + Cohen's h、D4 盲审导出 / 映射回收（复用 LB `blind_assign`）、配置快照白名单（密钥不落盘）、`RAG_BENCHMARK_LIVE` 门控 + `--dry-run` fake 全链路。测试 `tests/unit/test_benchmark_sirchmunk_vs_hybrid.py` 53 例全绿；全量禁网套件 3619 passed / 38 skipped / 1 xfailed。SB0 余项：金丝雀探针（live sidecar）与 D6 终裁。
 
 ---
 
