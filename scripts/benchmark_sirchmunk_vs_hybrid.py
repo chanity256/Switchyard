@@ -1363,7 +1363,12 @@ def main(argv: Sequence[str] | None = None) -> int:
             on_record=_on_record,
             resume_keys=resume_keys,
         )
-    records = records_loaded + new_records
+    # 历史 records 可能含同一 (question, group) 的多条记录（error 后补跑成功）；
+    # 合并新记录后按 pair last-wins 去重再进统计，防 questions/errored 计数虚增。
+    deduped: dict[tuple[str, str], Mapping[str, Any]] = {}
+    for record in [*records_loaded, *new_records]:
+        deduped[(str(record["question_id"]), str(record["group"]))] = record
+    records = list(deduped.values())
     summaries = [aggregate(records, group=group) for group in groups if any(r["group"] == group for r in records)]
     tests = preregistered_tests(records)
     elapsed_s = time.perf_counter() - started

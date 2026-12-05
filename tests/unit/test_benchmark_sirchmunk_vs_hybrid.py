@@ -457,7 +457,7 @@ class TestRunners:
 
     def test_main_resume_reruns_error_records(self, tmp_path, monkeypatch):
         """断网补救路径：--resume 只跳过成功记录，error 单元重新执行。"""
-        out_dir = tmp_path / "run"
+        out_dir = tmp_path / "nightly"
         out_dir.mkdir()
         records_path = out_dir / "records.jsonl"
         error_record = {
@@ -478,7 +478,16 @@ class TestRunners:
 
         def fake_run_benchmark(questions, comps, **kwargs):
             captured["resume_keys"] = kwargs.get("resume_keys")
-            return []
+            # 补跑 q1 成功：磁盘上同名 pair 的老 error 记录必须被 last-wins 去重。
+            return [
+                {
+                    "question_id": "q1",
+                    "bucket": "exact_identifier",
+                    "group": "Closed-Book",
+                    "rounds": [_round()],
+                    "status": "ok",
+                }
+            ]
 
         monkeypatch.setattr(sb, "run_benchmark", fake_run_benchmark)
         monkeypatch.setattr(sb, "validate_question_set", lambda *a, **k: [])
@@ -497,6 +506,9 @@ class TestRunners:
         )
         assert exit_code == 0
         assert captured["resume_keys"] == set()  # error 单元不在跳过集合里
+        summary = json.loads((tmp_path / "nightly" / "summary.json").read_text(encoding="utf-8"))
+        assert summary["groups"][0]["questions"] == 1  # 去重后不虚增
+        assert summary["groups"][0]["errored"] == 0  # 老 error 已被成功记录覆盖
 
     def test_aggregate_excludes_error_records(self):
         good = _record("q1", sb.GROUP_CLOSED_BOOK, [_round()])
