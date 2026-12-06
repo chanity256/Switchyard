@@ -38,9 +38,9 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SB_ROOT = REPO_ROOT / "cache" / "benchmarks" / "sb"
-#: SB5 共享隔离 store 根：6 个快照落其下（单一 RAG_PROJECT_ROOT + 单 sidecar
-#: 实例即可同时定界 6 个 collection；§3.3 机制①与 SB2/SB4 同款）。
-SB5_STORE_ROOT = SB_ROOT / "stores" / "sb5-store"
+#: 每快照独立 store 根（SB2 同款）：BM25 索引与摄取历史均按项目根落盘且无
+#: collection 作用域，共享根会互相覆盖；sidecar 单实例可服务多个根
+#: （rg 按 client 提供的绝对路径检索，collection 定界在客户端 AC1）。
 QUESTIONS_DIR = SB_ROOT / "questions"
 SCALES = (10, 50, 200)
 GROUPS = ("text", "docx")
@@ -315,7 +315,7 @@ def write_filler(group: str, root: Path, scale: int, skip_office: bool) -> None:
 
 def build_snapshot(group: str, scale: int, skip_office: bool) -> Path:
     snapshot_id = f"sb5-{group}-{scale}"
-    root = SB5_STORE_ROOT / snapshot_id
+    root = SB_ROOT / "stores" / snapshot_id
     if root.exists():
         shutil.rmtree(root)
     root.mkdir(parents=True)

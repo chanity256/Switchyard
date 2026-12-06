@@ -25,7 +25,6 @@ def _patch_roots(monkeypatch, tmp_path):
     stores.mkdir()
     questions.mkdir()
     monkeypatch.setattr(sb5, "SB_ROOT", tmp_path)
-    monkeypatch.setattr(sb5, "SB5_STORE_ROOT", stores / "sb5-store")
     monkeypatch.setattr(sb5, "QUESTIONS_DIR", questions)
     monkeypatch.setattr(
         sb5.subprocess,
@@ -39,7 +38,7 @@ class TestTextGroup:
     def test_build_text_10_core_only(self, monkeypatch, tmp_path):
         stores, questions = _patch_roots(monkeypatch, tmp_path)
         sb5.build_snapshot("text", 10, skip_office=False)
-        manifest = json.loads((stores / "sb5-store" / "sb5-text-10" / "manifest.json").read_text(encoding="utf-8"))
+        manifest = json.loads((stores / "sb5-text-10" / "manifest.json").read_text(encoding="utf-8"))
         assert manifest["total_files"] == 10
         assert len(manifest["core_files"]) == 10
         assert manifest["distribution"] == {"md": 10}
@@ -52,8 +51,8 @@ class TestTextGroup:
         sb5.build_snapshot("text", 50, skip_office=False)
         for rel in [f"core/core_text_{i:02d}_" for i in range(1, 11)]:
             pass  # 文件名含主题后缀，改用目录对比
-        core_10 = stores / "sb5-store" / "sb5-text-10" / "core"
-        core_50 = stores / "sb5-store" / "sb5-text-50" / "core"
+        core_10 = stores / "sb5-text-10" / "core"
+        core_50 = stores / "sb5-text-50" / "core"
         files_10 = sorted(p.name for p in core_10.iterdir())
         files_50 = sorted(p.name for p in core_50.iterdir())
         assert files_10 == files_50
@@ -76,7 +75,7 @@ class TestTextGroup:
         assert len(probes) == 5
         for q in probes:
             assert q["answerable"] is True
-            source = stores / "sb5-store" / "sb5-text-10" / q["expected_sources"][0]
+            source = stores / "sb5-text-10" / q["expected_sources"][0]
             assert source.exists(), q["expected_sources"]
             content = source.read_text(encoding="utf-8")
             assert q["evidence_anchors"][0] in content, q["id"]
@@ -87,13 +86,13 @@ class TestDocxGroup:
         """skip-office 档：docx/pdf 以 .md 孪生落盘，探针指向孪生路径。"""
         stores, questions = _patch_roots(monkeypatch, tmp_path)
         sb5.build_snapshot("docx", 10, skip_office=True)
-        manifest = json.loads((stores / "sb5-store" / "sb5-docx-10" / "manifest.json").read_text(encoding="utf-8"))
+        manifest = json.loads((stores / "sb5-docx-10" / "manifest.json").read_text(encoding="utf-8"))
         assert manifest["distribution"] == {"md": 10}
         probes = sb5.probe_questions("docx", skip_office=True)
         assert len(probes) == 5
         for q in probes:
             assert q["expected_sources"][0].endswith(".md")
-            source = stores / "sb5-store" / "sb5-docx-10" / q["expected_sources"][0]
+            source = stores / "sb5-docx-10" / q["expected_sources"][0]
             assert source.exists(), q["expected_sources"]
             assert q["evidence_anchors"][0] in source.read_text(encoding="utf-8"), q["id"]
 
@@ -101,8 +100,8 @@ class TestDocxGroup:
         stores, questions = _patch_roots(monkeypatch, tmp_path)
         exit_code = sb5.main(["--groups", "text", "--scales", "10,50", "--skip-office"])
         assert exit_code == 0
-        assert (stores / "sb5-store" / "sb5-text-10" / "manifest.json").exists()
-        assert (stores / "sb5-store" / "sb5-text-50" / "manifest.json").exists()
+        assert (stores / "sb5-text-10" / "manifest.json").exists()
+        assert (stores / "sb5-text-50" / "manifest.json").exists()
         probes_file = questions / "sb5_probes_text.jsonl"
         rows = [json.loads(line) for line in probes_file.read_text(encoding="utf-8").splitlines()]
         assert len(rows) == 5

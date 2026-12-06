@@ -1,6 +1,6 @@
 # Plan: [SB5] Suite D 性能、规模与并发
 
-Status: implemented
+Status: done (live run sb5-suite-d + sb5-suite-d2; spec backfilled 2026-12-06)
 
 ## Files
 
@@ -59,3 +59,4 @@ Status: implemented
    rate=0.5），经用户授权后修正为 2/5 题超时（rate=0.4）；实现侧无改动。
 3. 真实跑前的 ingestion 尚未执行（6 快照 × collection `sb_<snapshot_id>`，SB2 ingest
    脚本可复用）——属 D5 门后的第一步实测动作。
+4. Live-run addendum (2026-12-06): layout reverted to per-snapshot store roots (BM25/history have no per-collection scoping under a shared root); ingest script gained `--sidecar-url` + snapshot-root allowed_roots patch; `Hybrid-Retrieval` side and `sources_a1` key fixes in perf runner; upstream sirchmunk `confidence.py` one-line crash fix (owner-approved) + timeout-gradient rerun `sb5-suite-d2` (45/45 clean).

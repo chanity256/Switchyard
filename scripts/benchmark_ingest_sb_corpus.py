@@ -106,6 +106,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--snapshot-id", default="sb1-public-20261205")
     parser.add_argument("--collection", default=None, help="default: sb_<snapshot-id>")
     parser.add_argument("--force", action="store_true", help="re-ingest even if unchanged")
+    parser.add_argument(
+        "--sidecar-url", default=None,
+        help="把隔离 config 副本的 agentic_search.base_url 补丁到专用 sidecar（如 SB5 的 8597）；缺省不动",
+    )
     args = parser.parse_args(argv)
     collection = args.collection or f"sb_{args.snapshot_id}"
 
@@ -134,6 +138,29 @@ def main(argv: list[str] | None = None) -> int:
     config_text = config_text.replace(
         anchor, f"{anchor}\n  collection: {collection}   # SB2: benchmark-only collection"
     )
+    if args.sidecar_url:
+        sidecar_anchor = "base_url: http://127.0.0.1:8584"
+        if sidecar_anchor not in config_text:
+            print(f"sidecar anchor missing: {sidecar_anchor}", file=sys.stderr)
+            return 2
+        config_text = config_text.replace(
+            sidecar_anchor, f"base_url: {args.sidecar_url}   # SB5: dedicated benchmark sidecar"
+        )
+    # PathGuard 白名单 = 快照根（SB4 同款）：语料文件位于 store 根下而非
+    # data/documents；collection 定界由摄取历史收窄到该快照的实际文件集。
+    idx = config_text.index("agentic_search:")
+    segment = config_text[idx:]
+    seg_end = segment.index("\n  denied_substrings:")
+    segment_new = segment[:seg_end].replace(
+        "    - ./data/documents\n    - ./data/uploads",
+        "    - .   # SB: snapshot root (collection delimitation narrowed by ingestion history)",
+        1,
+    )
+    if segment_new == segment[:seg_end]:
+        if "allowed_roots:\n    - . " not in segment[:seg_end]:
+            print("agentic allowed_roots anchor missing", file=sys.stderr)
+            return 2
+    config_text = config_text[:idx] + segment_new + segment[seg_end:]
     config_dest.write_text(config_text, encoding="utf-8")
     os.environ["RAG_PROJECT_ROOT"] = str(store)
     os.chdir(store)

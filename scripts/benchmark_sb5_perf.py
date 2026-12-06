@@ -205,10 +205,10 @@ class SirchmunkPerfBackend:
         telemetry = outcome.get("telemetry") or {}
         return {
             "latency_ms": outcome["elapsed_ms"],
-            "tokens": telemetry.get("total_llm_tokens"),
+            "tokens": outcome.get("total_llm_tokens"),
             "timed_out": False,
-            "sources": outcome["sources"],
-            "zero_llm_path": bool(telemetry.get("total_llm_tokens") == 0 and outcome.get("answer")),
+            "sources": outcome.get("sources_a1") or [],
+            "zero_llm_path": bool(outcome.get("zero_llm_path")),
         }
 
 
@@ -218,6 +218,10 @@ def build_backend(
     files = int(snapshot_id.rsplit("-", 1)[-1])
     if dry_run:
         return DryRunBackend(side, files)
+    # 每快照独立 store 根（SB2 同款）：BM25 / 摄取历史 / Chroma persist 都按
+    # 项目根落盘，六个根互不覆盖；load_settings 与 resolve_project_root 均在
+    # 调用期读 env，切根后逐 backend 全新装配。
+    os.environ["RAG_PROJECT_ROOT"] = str(SB_ROOT / "stores" / snapshot_id)
     runner = _load_runner_module()
     from core.settings import load_settings
 
@@ -225,6 +229,9 @@ def build_backend(
     collection = f"sb_{snapshot_id}"
     if side == "Hybrid-Prod":
         return HybridPerfBackend(runner, settings, collection=collection, retrieval_only=retrieval_only)
+    if side == "Hybrid-Retrieval":
+        # 并发套件专用：零 LLM 纯检索（密集+BM25+精排），不含生成。
+        return HybridPerfBackend(runner, settings, collection=collection, retrieval_only=True)
     if side == "Sirchmunk-FAST":
         return SirchmunkPerfBackend(runner, settings, mode="FAST", collection=collection)
     if side == "Sirchmunk-DEEP":
@@ -442,9 +449,7 @@ def _stats(values: Sequence[float]) -> dict[str, float]:
 def load_corpus_specs(snapshot_ids: Sequence[str]) -> list[dict[str, Any]]:
     specs = []
     for snapshot_id in snapshot_ids:
-        manifest_path = (
-            SB_ROOT / "stores" / "sb5-store" / snapshot_id / "manifest.json"
-        )
+        manifest_path = SB_ROOT / "stores" / snapshot_id / "manifest.json"
         if not manifest_path.exists():
             raise FileNotFoundError(f"missing SB5 snapshot manifest: {manifest_path}")
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
