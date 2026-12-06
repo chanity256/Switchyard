@@ -82,6 +82,14 @@ class TestJudgeParsing:
         with pytest.raises(ValueError, match="no JSON"):
             bj.parse_judge_json("无法判定")
 
+    def test_parse_tolerates_trailing_extra_data(self):
+        # 模型输出 JSON 后跟解释性杂文本（真实运行出现的 Extra data 崩溃场景）
+        text = '{"verdicts": [{"index": 0, "verdict": "supported"}]} 以上就是全部判定结果。'
+        assert bj.parse_judge_json(text)["verdicts"][0]["verdict"] == "supported"
+        # 前置杂文本 + 双对象：取首个完整对象
+        text2 = '判定如下：{"citations": [{"marker": "C1", "supported": true}]}\n{"citations": []}'
+        assert bj.parse_judge_json(text2)["citations"][0]["marker"] == "C1"
+
 
 class TestAnswerMetrics:
     def test_full_coverage_is_strict_pass(self):
@@ -124,6 +132,27 @@ class TestJudgeCalls:
 
         with pytest.raises(ConnectionError):
             bj._judge_fn(_DeadLLM())("prompt")
+
+    def test_call_judge_parsed_retries_on_bad_output(self):
+        """Judge 输出 JSON 解析失败时整体重试（真实运行的 Extra data 场景）。"""
+        calls = {"n": 0}
+
+        def judge(prompt: str) -> str:
+            calls["n"] += 1
+            if calls["n"] < 2:
+                return "抱歉，我无法输出 JSON。"
+            return '{"verdicts": [{"index": 0, "verdict": "supported"}]} 补充说明。'
+
+        data = bj._call_judge_parsed(judge, "prompt")
+        assert data["verdicts"][0]["verdict"] == "supported"
+        assert calls["n"] == 2
+
+    def test_call_judge_parsed_raises_after_retries(self):
+        def judge(prompt: str) -> str:
+            return "始终不是 JSON"
+
+        with pytest.raises(ValueError, match="no JSON"):
+            bj._call_judge_parsed(judge, "prompt")
 
     def test_judge_answer_and_citations(self):
         prompts: list[str] = []
@@ -286,6 +315,28 @@ class TestRunJudging:
         with pytest.raises(ValueError, match="not found"):
             bj.run_judging(run_dir, {"S": suite}, judge=bj._dry_run_judge(),
                            groups=["LongDoc-Prod", "Hybrid-Prod"], permutations=10)
+
+    def test_resume_from_partial_skips_judged_records(self, tmp_path):
+        """断点续评：增量落盘的已完成判定不再调用 Judge（真实运行中断恢复）。"""
+        suite = _write_suite(tmp_path, [
+            {"id": "Q01", "type": "locate", "question": "q1?", "key_points": ["kp1"],
+             "reference_answer": "ref1", "gold_spans": []},
+        ])
+        run_dir = _make_run_dir(tmp_path, n_questions=1)
+        groups = ["LongDoc-Prod", "Hybrid-Prod"]
+        bj.run_judging(run_dir, {"S": suite}, judge=bj._dry_run_judge(), groups=groups,
+                       seed=42, audit_rate=0.15, permutations=10)
+        partial = [json.loads(l) for l in (run_dir / "judge_records_partial.jsonl").read_text(encoding="utf-8").splitlines()]
+        assert len(partial) == 4  # 1 题 × 2 组 × 2 轮
+
+        def _must_not_call(prompt: str) -> str:
+            raise AssertionError("resume must not re-judge completed records")
+
+        summary = bj.run_judging(run_dir, {"S": suite}, judge=_must_not_call, groups=groups,
+                                 seed=42, audit_rate=0.15, permutations=10)
+        judge_rows = [json.loads(l) for l in (run_dir / "judge_records.jsonl").read_text(encoding="utf-8").splitlines()]
+        assert len(judge_rows) == 4
+        assert set(summary["paired"]) == {"S|Hybrid-Prod"}
 
     def test_paired_p_reported_when_n_ge_10(self, tmp_path):
         qs = [{"id": f"Q{i:02d}", "type": "locate", "question": f"q{i}?", "key_points": ["kp"],

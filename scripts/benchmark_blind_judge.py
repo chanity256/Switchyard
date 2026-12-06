@@ -38,6 +38,9 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any, Callable, Sequence
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
+from libs.llm.base_llm import ChatMessage  # noqa: E402
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
 GROUP_LONGDOC_PROD = "LongDoc-Prod"
@@ -160,15 +163,32 @@ VALID_VERDICTS = ("supported", "contradicted", "not_addressed")
 
 
 def parse_judge_json(text: str) -> dict[str, Any]:
-    """解析 Judge 输出 JSON（容忍 ```json 围栏与前后杂文本）。"""
+    """解析 Judge 输出 JSON（容忍 ```json 围栏、前后杂文本与首个对象后的多余内容）。"""
     stripped = text.strip()
     if stripped.startswith("```"):
         stripped = re.sub(r"^```[a-zA-Z]*\s*", "", stripped)
         stripped = re.sub(r"\s*```$", "", stripped)
-    start, end = stripped.find("{"), stripped.rfind("}")
-    if start == -1 or end <= start:
+    start = stripped.find("{")
+    if start == -1:
         raise ValueError(f"judge output has no JSON object: {text[:120]!r}")
-    return json.loads(stripped[start : end + 1])
+    # raw_decode 取首个完整 JSON 对象、忽略其后杂文本（Extra data 容错）
+    obj, _ = json.JSONDecoder().raw_decode(stripped[start:])
+    if not isinstance(obj, dict):
+        raise ValueError(f"judge output is not a JSON object: {text[:120]!r}")
+    return obj
+
+
+def _call_judge_parsed(judge: Callable[[str], str], prompt: str) -> dict[str, Any]:
+    """调用 Judge 并解析，输出不合格（含 JSON 解析失败）时整体重试（瞬时输出抖动）。"""
+    last: Exception | None = None
+    for attempt in range(3):
+        try:
+            return parse_judge_json(judge(prompt))
+        except (ValueError, json.JSONDecodeError) as err:
+            last = err
+            time.sleep(2.0 * (attempt + 1))
+    assert last is not None  # pragma: no cover
+    raise last
 
 
 def judge_answer(
@@ -185,7 +205,7 @@ def judge_answer(
     prompt = _KEY_POINTS_PROMPT.format(
         question=question, reference=reference_answer, points=points, label=label, answer=answer_norm
     )
-    data = parse_judge_json(judge(prompt))
+    data = _call_judge_parsed(judge, prompt)
     verdicts = data.get("verdicts")
     if not isinstance(verdicts, list) or len(verdicts) != len(key_points):
         raise ValueError(f"judge returned {len(verdicts or [])} verdicts for {len(key_points)} key points")
@@ -210,7 +230,7 @@ def judge_citations(
         f"[C{i + 1}] {text}" for i, text in enumerate(evidences_norm)
     )
     prompt = _CITATION_PROMPT.format(question=question, evidence=evidence_block, answer=answer_norm)
-    data = parse_judge_json(judge(prompt))
+    data = _call_judge_parsed(judge, prompt)
     citations = data.get("citations")
     if not isinstance(citations, list) or not citations:
         raise ValueError("judge returned no citation verdicts")
@@ -286,6 +306,20 @@ def _question_index(suites: dict[str, Path]) -> dict[tuple[str, str], dict[str, 
     return index
 
 
+def _load_partial(run_dir: Path) -> dict[tuple[str, str, str, int], dict[str, Any]]:
+    """读增量落盘的已完成判定（断点续评；同一格重复出现时取最后一条）。"""
+    partial = run_dir / "judge_records_partial.jsonl"
+    done: dict[tuple[str, str, str, int], dict[str, Any]] = {}
+    if not partial.exists():
+        return done
+    for line in partial.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        r = json.loads(line)
+        done[(r["suite"], r["question_id"], r["group"], r["round"])] = r
+    return done
+
+
 def run_judging(
     run_dir: Path,
     suites: dict[str, Path],
@@ -308,6 +342,7 @@ def run_judging(
     forbidden = list(groups)
 
     mapping_path = run_dir / "blind_mapping.json"
+    done = _load_partial(run_dir)
     judge_records: list[dict[str, Any]] = []
     audit_pool: list[dict[str, Any]] = []
     for row in rows:
@@ -323,6 +358,26 @@ def run_judging(
         )
         if label is None:
             raise ValueError(f"group {row['group']} not in blind mapping for {row['question_id']}")
+        key = (row["suite"], row["question_id"], row["group"], row["round"])
+        if key in done:
+            record = done[key]
+            judge_records.append(record)
+            audit_pool.append(
+                {
+                    "suite": row["suite"],
+                    "question_id": row["question_id"],
+                    "blind_label": label,
+                    "round": row["round"],
+                    "question": q["question"],
+                    "reference_answer": q.get("reference_answer") or "",
+                    "key_points": q.get("key_points") or [],
+                    "answer_normalized": answer_norm,
+                    "judge_verdicts": record["verdicts"],
+                }
+            )
+            print(f"[judge] resume {len(judge_records)}/{len(rows)} {row['suite']}/{row['question_id']}/{row['group']}",
+                  flush=True)
+            continue
         verdicts = judge_answer(
             judge,
             question=q["question"],
@@ -347,6 +402,12 @@ def run_judging(
             **metrics,
         }
         judge_records.append(record)
+        # 增量落盘 + 进度（真实运行数小时，中途崩溃不丢已完成判定）
+        partial_path = run_dir / "judge_records_partial.jsonl"
+        with partial_path.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(record, ensure_ascii=False) + "\n")
+        print(f"[judge] {len(judge_records)}/{len(rows)} {row['suite']}/{row['question_id']}/{row['group']}",
+              flush=True)
         audit_pool.append(
             {
                 "suite": row["suite"],
@@ -532,7 +593,7 @@ def _judge_fn(llm: Any) -> Callable[[str], str]:
     def judge(prompt: str) -> str:
         for attempt in range(3):
             try:
-                return "".join(llm.chat_stream([{"role": "user", "content": prompt}]))
+                return "".join(llm.chat_stream([ChatMessage("user", prompt)]))
             except Exception:
                 if attempt == 2:
                     raise
@@ -548,7 +609,8 @@ def _live_judge(settings: Any, model: str) -> Callable[[str], str]:
 
     judge_settings = copy.deepcopy(settings)
     judge_settings.llm.model = model
-    llm = LLMFactory.create(judge_settings)
+    # 代理链路偶发流式挂死（SSL_read 无限等待）：超时转异常后由 _judge_fn 重试兜底
+    llm = LLMFactory.create(judge_settings, timeout=180.0)
 
     return _judge_fn(llm)
 
