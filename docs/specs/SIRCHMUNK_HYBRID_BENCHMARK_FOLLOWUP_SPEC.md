@@ -57,11 +57,11 @@
 | 编号 | 决策 | 选项与建议 | 状态 |
 |------|------|-----------|------|
 | D1 | Suite C 的 D1 应用方式 | a：`d1_delta/` 整目录追加进快照并增量摄取（与冻结题 `expected_sources` 一致）；b：3 份修改副本覆盖 D0 原路径（需改冻结题，违反冻结纪律） | 已定 a（由冻结题集约束） |
-| D2 | Suite C 中 Sirchmunk 的定界方式 | 建议：FAST / DEEP 用显式 `paths=[快照根]`（读盘即新鲜，对应上游「免索引」主张）+ 一组 `FAST@collection` 在 Hybrid 重摄取**前**跑（AC 规格的 collection 定界从摄取历史推导，预期也会陈旧——测出本项目集成里 Sirchmunk 新鲜度与摄取的耦合） | 待终裁（SBF0） |
-| D3 | Suite B 语料 | 建议：HotpotQA distractor validation（`hotpot_dev_distractor_v1.json`，与 fullwiki validation 同题），每题 10 段上下文按标题去重后各写成一份 `.md`，池化为一个快照；否掉方案：fullwiki + enwiki 全量（勘误 #4） | 待终裁（SBF0，随外部数据批准） |
-| D4 | Suite B 抽样 | 建议：固定 seed，bridge / comparison 两类各半分层；SBF4 先跑 25 题小样（纯描述，不下显著性结论），扩到 125 题另经 D5；冻结 sample-ID 清单 + 数据集 SHA256（上游 `run_sampling.py` 冻结协议思路） | 待终裁（SBF0） |
+| D2 | Suite C 中 Sirchmunk 的定界方式 | FAST / DEEP 用显式 `paths=[快照根]`（读盘即新鲜，对应上游「免索引」主张）+ 一组 `FAST@collection` 在 Hybrid 重摄取**前**跑（AC 规格的 collection 定界从摄取历史推导，测出本项目集成里 Sirchmunk 新鲜度与摄取的耦合） | **已定（2026-12-06）：双轨都跑** |
+| D3 | Suite B 语料 | HotpotQA distractor validation（`hotpot_dev_distractor_v1.json`，与 fullwiki validation 同题），每题 10 段上下文按标题去重后各写成一份 `.md`，池化为一个快照；否掉方案：fullwiki + enwiki 全量（勘误 #4） | **已定（2026-12-06）：distractor 池化** |
+| D4 | Suite B 抽样 | 固定 seed，bridge / comparison 两类各半分层；SBF4 先跑 25 题小样（纯描述，不下显著性结论），扩到 125 题另经 D5；冻结 sample-ID 清单 + 数据集 SHA256（上游 `run_sampling.py` 冻结协议思路） | **已定（2026-12-06）：分层 25 题小样先行** |
 | D5 | 预算确认门 | SBF2、SBF4 小样、SBF4 扩量各自执行前确认，确认时附 §3.6 估算 | 待确认（逐项） |
-| D6 | L2 judge | 沿用 SB4 已采信的 `glm-5.3-Flash-2` 盲判（D4 一致率 0.9481），不重新人工校准；Suite B 以官方 EM / F1 为主指标，judge 为辅 | 建议，SBF0 确认 |
+| D6 | L2 judge | 沿用 SB4 已采信的 `glm-5.3-Flash-2` 盲判（D4 一致率 0.9481），不重新人工校准；Suite B 以官方 EM / F1 为主指标，judge 为辅 | **已定（2026-12-06）：沿用，不重新校准** |
 
 ## 2. 核心目标与范围
 
@@ -206,10 +206,10 @@ $$C_H(Q) = B_H + n_u \cdot U_H + Q \cdot q_H, \qquad C_S(Q) = Q \cdot q_S$$
 
 | 编号 | 任务 | 验收标准 | 状态 |
 |------|------|----------|------|
-| SBF0 | 前置决策与复核 | D2–D4、D6 终裁记入 §1.4；§1.3 勘误经用户确认；SBF2 的 D5 估算交用户 | 未开始 |
-| SBF1 | Suite C 离线设施 | `scripts/benchmark_sbf_suite_c.py`（prepare / build-d0 / query-stale / ingest-d1 / query-fresh / tco 子命令，默认 dry-run）+ 运行器 `--sirchmunk-paths`；§4 列出的 Suite C 单测全绿；既有 benchmark 单测零回归；redlines 0 违规 | 未开始 |
+| SBF0 | 前置决策与复核 | D2–D4、D6 终裁记入 §1.4；§1.3 勘误经用户确认；SBF2 的 D5 估算交用户 | 已完成（2026-12-06：D2 双轨、D3 distractor 池化、D4 分层 25 题小样先行、D6 沿用不重新校准；§1.3 勘误经用户「继续」确认；D5 估算在 SBF1/SBF3 完成后交用户逐项确认） |
+| SBF1 | Suite C 离线设施 | `scripts/benchmark_sbf_suite_c.py`（prepare / build-d0 / query-stale / ingest-d1 / query-fresh / tco 子命令，默认 dry-run）+ 运行器 `--sirchmunk-paths`；§4 列出的 Suite C 单测全绿；既有 benchmark 单测零回归；redlines 0 违规 | 已完成（2026-12-06，Fix-Rounds: 1：`scripts/benchmark_sbf_suite_c.py` + `tests/unit/test_benchmark_sbf_suite_c.py` 22 例；运行器新增 `--sirchmunk-paths`（与 collection 线上互斥，AC D5）与 `--group-labels`（组标签改写，分发不变）；摄取脚本新增 `--store-root` / `--subset delta`（缺省与 SB2 行为逐字节一致）；TCO 纯函数 `break_even_q` / `tco_curve` 有解 / 无解 / n_u / 零负输入单测锁定；全量禁网 3682 passed / 38 skipped / 1 xfailed，redlines 0 违规） |
 | SBF2（门控） | Suite C 实测 | 触发条件：SBF1 完成且 D5 确认。5 组 × 20 题 × 3 轮零未处理错误；B_H / U_H 计时、预注册 6 项检验、`tco.json`（两维曲线 + $Q^*$）落盘 `cache/benchmarks/sbf/<run_id>/`；生产 `data/db` 前后哈希一致 | 未开始 |
-| SBF3 | Suite B 离线设施 | `scripts/benchmark_sbf_hotpotqa.py`（sample / build-corpus / to-questions）；§4 列出的 Suite B 单测全绿（内置 fixture，不下载数据） | 未开始 |
+| SBF3 | Suite B 离线设施 | `scripts/benchmark_sbf_hotpotqa.py`（sample / build-corpus / to-questions）；§4 列出的 Suite B 单测全绿（内置 fixture，不下载数据） | 已完成（2026-12-06，Fix-Rounds: 1：`scripts/benchmark_sbf_hotpotqa.py` + `tests/unit/test_benchmark_sbf_hotpotqa.py` 14 例；官方口径 EM / F1（SQuAD 规范化含去冠词）单测锁定；D4 分层抽样（各半 + 不足回补 + 固定 seed）+ sample-ID 冻结含数据集 SHA256；池化语料 slug 同标题恒同映射（修复跨题重复标题错位，经用户批准修正 2 处新建测试断言）；`QUESTION_BUCKETS` 追加 `bridge` / `comparison`（加法不改既有桶），转换题集过 SB 校验器含 fixtures 零重叠；全量禁网 3696 passed / 38 skipped / 1 xfailed，redlines 0 违规） |
 | SBF4（门控） | Suite B 实测 | 触发条件：用户批准外部数据下载 + D5 确认。数据集 SHA256 与 sample-ID 冻结；25 题 × 4 组 × 3 轮跑通，EM / F1 / 全支撑召回@5 / 有据率 / judge 落盘；扩量到 125 题另经 D5，扩量时出预注册检验 | 未开始 |
 | SBF5 | 归档与冻结 | SB8 报告追加 Suite C / Suite B 章节（版本号递增）；台账 #1/#2 回写结论；USAGE_GUIDE 选档建议如结论变化则更新；规格冻结（编号取 frozen/ 最大 +1）并同步 MOC / README；docs 守卫全绿 | 未开始 |
 
