@@ -16,6 +16,6 @@
 
 ### 3. 上游 `confidence.py` 兜底崩溃修复回馈
 
-- **现状**：`ConfidencePolicy.fuse()` 空决策兜底缺 `supporting_routes` 位置参数（DEEP 低置信路径 500）；上游含 origin/main（PR #186 之后）均未修，本机检出已一行修复（2026-12-06，SB5 超时梯度首跑 5/45 错误实证）。
-- **行动**：向上游（modelscope/sirchmunk）提 issue / PR；合入前本机检出保持修复，sidecar 重建时注意不要被上游版本覆盖丢失该修复。
-- **优先级**：高（一行改动 + 对外贡献），工作量极小。
+- **现状**：`ConfidencePolicy.fuse()` 空决策兜底缺 `supporting_routes` 位置参数（DEEP 低置信路径 500）；**已提上游 PR [modelscope/sirchmunk#188](https://github.com/modelscope/sirchmunk/pull/188)**（2026-12-06：一行修复 + `tests/test_confidence_fusion.py` 两条回归测试，红绿双向验证——`2a9b98e` 原版复现 `TypeError`，修复后通过；分支 `fix/confidence-empty-rrf-decision` 推自 fork `chanity256/sirchmunk`）。
+- **行动**：等上游 review / 合入；合入前本机检出保持修复，sidecar 重建时注意不要被上游版本覆盖丢失该修复。
+- **优先级**：高（已出 PR，剩上游合入跟踪）。
