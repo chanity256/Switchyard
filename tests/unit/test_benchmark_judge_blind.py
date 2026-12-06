@@ -81,6 +81,34 @@ class TestMergeScores:
 
 
 class TestSpotCheck:
+    def test_resume_key_is_per_question(self, tmp_path):
+        """回归：(label, round) 会在不同题间碰撞，续跑判重必须含 question_id。"""
+        from libs.llm.base_llm import ChatMessage
+
+        class FakeLLM:
+            def __init__(self):
+                self.calls = 0
+
+            def chat_stream(self, messages: list[ChatMessage]):
+                self.calls += 1
+                yield '{"correct": true}'
+
+        entries = [
+            {"label": "Response-A", "question_id": f"q{i}", "question": f"问题 {i}？", "round": 0, "answer": "60"}
+            for i in range(3)
+        ]
+        questions = {f"q{i}": _question(f"q{i}") for i in range(3)}
+        verdicts_path = tmp_path / "verdicts.jsonl"
+        # 第一轮只判了 q0
+        verdicts_path.write_text(
+            json.dumps({"label": "Response-A", "question_id": "q0", "round": 0, "judge_correct": True}) + "\n",
+            encoding="utf-8",
+        )
+        llm = FakeLLM()
+        counts = jb.run_judging(llm, entries, questions, verdicts_path, concurrency=1)
+        assert counts == {"total": 3, "already": 1, "judged": 2, "failed": 0}
+        assert llm.calls == 2  # q1/q2 不被 (label, round) 误判为已判
+
     def test_stratified_seeded_sample_respects_minimum(self, tmp_path):
         run_dir = tmp_path / "run"
         run_dir.mkdir()

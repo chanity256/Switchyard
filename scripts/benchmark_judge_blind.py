@@ -110,15 +110,17 @@ def run_judging(
     concurrency: int = 4,
 ) -> dict[str, int]:
     """盲判全部未判定条目，逐条 append+flush（断点续跑）。返回计数。"""
-    done: set[tuple[str, int]] = set()
+    done: set[tuple[str, str, int]] = set()
     if verdicts_path.exists():
         for line in verdicts_path.read_text(encoding="utf-8").splitlines():
             if not line.strip():
                 continue
             record = json.loads(line)
-            done.add((str(record["label"]), int(record["round"])))
+            done.add((str(record["label"]), str(record["question_id"]), int(record["round"])))
     pending = [
-        e for e in entries if (str(e["label"]), int(e["round"])) not in done
+        e
+        for e in entries
+        if (str(e["label"]), str(e["question_id"]), int(e["round"])) not in done
     ]
     counts = {"total": len(entries), "already": len(entries) - len(pending), "judged": 0, "failed": 0}
     if not pending:
@@ -204,11 +206,13 @@ def export_spot_check(run_dir: Path, sample_size: int) -> tuple[Path, Path]:
         if line.strip()
     ]
     verdicts = {
-        (str(json.loads(line)["label"]), int(json.loads(line)["round"]))
+        (str(json.loads(line)["label"]), str(json.loads(line)["question_id"]), int(json.loads(line)["round"]))
         for line in (run_dir / "judge_verdicts.jsonl").read_text(encoding="utf-8").splitlines()
         if line.strip()
     }
-    judged = [e for e in entries if (str(e["label"]), int(e["round"])) in verdicts]
+    judged = [
+        e for e in entries if (str(e["label"]), str(e["question_id"]), int(e["round"])) in verdicts
+    ]
     by_label: dict[str, list[Mapping[str, Any]]] = {}
     for entry in judged:
         by_label.setdefault(str(entry["label"]), []).append(entry)
