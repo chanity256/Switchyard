@@ -123,6 +123,9 @@ QUESTION_BUCKETS = (
     "multihop_cross_doc",
     "long_doc_table_locate",
     "unanswerable_negative",
+    # SBF Suite B（HotpotQA）：官方题型直接作 bucket（SBF 规格 §3.4）；追加不改既有桶。
+    "bridge",
+    "comparison",
 )
 
 L1_PRECISION_K = (1, 3, 5)
@@ -638,20 +641,31 @@ def run_hybrid(
 
 
 def run_sirchmunk(
-    tool: Any, question: str, *, mode: str, collection: str, top_k: int | None = None
+    tool: Any,
+    question: str,
+    *,
+    mode: str,
+    collection: str,
+    top_k: int | None = None,
+    paths: Sequence[str] | None = None,
 ) -> dict[str, Any]:
     """Sirchmunk 组：同 Chat 的 ``AgenticSearchTool`` 调用 + 完整结构化解析（§3.2 / §3.5）。
 
     返回 A1 / A2 双口径来源、sidecar 答案（直通）、telemetry
     （``llm_call_count`` / ``total_llm_tokens`` / ``elapsed_ms``；DocQA
     ``zero_llm_path`` 由调用方按 token==0 且 answer 存在标记）。
+
+    ``paths``（SBF Suite C，免索引新鲜度口径）：显式白名单定界；与
+    ``collection`` 互斥（AC 规格 D5 fail-closed），给出时优先于 collection。
     """
     from observability.dashboard.services.chat_retrievers import DeepDisabledError
 
     arguments: dict[str, Any] = {"query": question, "mode": mode}
     if top_k is not None:
         arguments["top_k"] = top_k
-    if collection and collection.strip():
+    if paths:
+        arguments["paths"] = [str(p) for p in paths]
+    elif collection and collection.strip():
         arguments["collection"] = collection.strip()
     started = time.perf_counter()
     result = tool.run(arguments)
@@ -695,6 +709,7 @@ def run_question(
     runs: int = RUNS_PER_QUESTION,
     gold_sources: set[str] | None = None,
     judge_fn: Callable[[str, str, str], Any] | None = None,
+    group_label: str | None = None,
 ) -> dict[str, Any]:
     """单题单组：跑 ``runs`` 轮，产出 L1 / L2 逐轮指标记录（§3.5 / §3.6）。
 
@@ -702,6 +717,9 @@ def run_question(
     ``{"correct": bool | None}``；``None`` 判定记 ``indeterminate``，不计 0 分、
     单列条数（D4）。Sirchmunk 组另记 A1 口径指标（``a1_*`` 前缀），主序列为
     A2（§3.5 双口径；PDF 题在 A2 下才有意义，§1.3 #9）。
+
+    ``group_label``（SBF Suite C）：仅改写记录里的 ``group`` 标签（如
+    ``Hybrid-Prod`` → ``Hybrid-Stale``），分发仍按 ``group`` 进行。
     """
     text = str(question["question"])
     anchors = list(question.get("evidence_anchors", []))
@@ -728,6 +746,7 @@ def run_question(
                 text,
                 mode=components["mode"],
                 collection=collection,
+                paths=components.get("sirchmunk_paths"),
             )
             sources = outcome["sources_a2"]
             sources_a1 = outcome["sources_a1"]
@@ -779,7 +798,7 @@ def run_question(
     return {
         "question_id": question["id"],
         "bucket": question["bucket"],
-        "group": group,
+        "group": group_label or group,
         "rounds": rounds,
     }
 
@@ -1198,16 +1217,19 @@ def run_benchmark(
     runs: int = RUNS_PER_QUESTION,
     on_record: Callable[[Mapping[str, Any]], None] | None = None,
     resume_keys: set[tuple[str, str]] | None = None,
+    group_labels: Mapping[str, str] | None = None,
 ) -> list[dict[str, Any]]:
     """端到端：逐题逐组执行（Suite A 查询严格串行，§3.1 红线）。
 
     长跑容错（LB 系列先例 d7e2b01 同语义）：单题单组失败重试 1 次后记为
     ``status="error"`` 记录并继续（错误不进汇总与统计，单列条数）；
     ``on_record`` 供增量落盘；``resume_keys`` 中的 ``(question_id, group)``
-    跳过（``--resume`` 续跑）。
+    跳过（``--resume`` 续跑）；``group_labels``（SBF Suite C）把组名映射为
+    记录标签（如 ``Hybrid-Prod`` → ``Hybrid-Stale``），分发不受影响。
     """
     records: list[dict[str, Any]] = []
     resume_keys = resume_keys or set()
+    labels = dict(group_labels or {})
     for question in questions:
         gold = {normalize_source(s) for s in question.get("expected_sources", [])}
         for group in groups:
@@ -1226,6 +1248,7 @@ def run_benchmark(
                         collection=collection,
                         runs=runs,
                         gold_sources=gold,
+                        group_label=labels.get(group),
                     )
                     last_error = None
                     break
@@ -1235,7 +1258,7 @@ def run_benchmark(
                 record = {
                     "question_id": question["id"],
                     "bucket": question["bucket"],
-                    "group": group,
+                    "group": labels.get(group, group),
                     "rounds": [],
                     "status": "error",
                     "error": str(last_error),
@@ -1295,6 +1318,18 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="judge_scores.jsonl (benchmark_judge_blind.py --merge): backfill judge_correct "
         "into loaded records, then recompute summary (post-hoc D4 L2 metrics)",
     )
+    parser.add_argument(
+        "--sirchmunk-paths",
+        default=None,
+        help="SBF Suite C: comma-separated explicit whitelist paths for Sirchmunk groups "
+        "(index-free freshness); mutually exclusive with per-call collection (AC D5)",
+    )
+    parser.add_argument(
+        "--group-labels",
+        default=None,
+        help="SBF Suite C: comma-separated group=label pairs rewriting record group labels "
+        "(e.g. Hybrid-Prod=Hybrid-Stale); dispatch unaffected",
+    )
     args = parser.parse_args(argv)
 
     live = os.environ.get("RAG_BENCHMARK_LIVE") == "1"
@@ -1341,6 +1376,28 @@ def main(argv: Sequence[str] | None = None) -> int:
             group: build_components(settings, group, collection=args.collection) for group in groups if group != GROUP_RG_BASELINE
         }
         snapshot_extra = {"mode": "live"}
+
+    # SBF Suite C：显式 paths 定界（免索引新鲜度）与组标签改写（旧参数语义不变）。
+    group_labels: dict[str, str] = {}
+    if args.group_labels:
+        for pair in args.group_labels.split(","):
+            if "=" not in pair:
+                print(f"invalid --group-labels pair (want old=new): {pair!r}", file=sys.stderr)
+                return 2
+            old, new = pair.split("=", 1)
+            if old not in groups:
+                print(f"--group-labels target not in --groups: {old!r}", file=sys.stderr)
+                return 2
+            group_labels[old] = new
+    if args.sirchmunk_paths:
+        path_list = [p.strip() for p in args.sirchmunk_paths.split(",") if p.strip()]
+        for group in groups:
+            component = components.get(group)
+            if component is not None and group in (GROUP_SIRCHMUNK_FAST, GROUP_SIRCHMUNK_DEEP):
+                component["sirchmunk_paths"] = path_list
+        snapshot_extra["sirchmunk_paths"] = path_list
+    if group_labels:
+        snapshot_extra["group_labels"] = dict(group_labels)
 
     errors = validate_question_set(questions, fixture_questions=load_fixture_questions())
     if errors:
@@ -1393,6 +1450,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             runs=args.runs,
             on_record=_on_record,
             resume_keys=resume_keys,
+            group_labels=group_labels or None,
         )
     # 历史 records 可能含同一 (question, group) 的多条记录（error 后补跑成功）；
     # 合并新记录后按 pair last-wins 去重再进统计，防 questions/errored 计数虚增。

@@ -23,6 +23,11 @@ result. Embedding calls go to the configured OpenCode endpoint (real tokens).
 
 Usage:
     python scripts/benchmark_ingest_sb_corpus.py [--snapshot-id ID] [--collection NAME] [--force]
+    [--sidecar-url URL] [--store-root PATH] [--subset {d0,delta}]
+
+SBF Suite C reuse (``--store-root`` / ``--subset``): point the store at
+``cache/benchmarks/sbf/stores/<id>`` and ingest only the ``d1_delta/`` files
+(``--subset delta``); defaults keep the SB2 behavior byte-identical.
 """
 
 from __future__ import annotations
@@ -110,18 +115,37 @@ def main(argv: list[str] | None = None) -> int:
         "--sidecar-url", default=None,
         help="把隔离 config 副本的 agentic_search.base_url 补丁到专用 sidecar（如 SB5 的 8597）；缺省不动",
     )
+    parser.add_argument(
+        "--store-root", default=None, type=Path,
+        help="SBF：快照 store 根覆盖（默认 cache/benchmarks/sb/stores/<snapshot-id>）；"
+        "报告写到 <store-root>/sb2_ingest_report.json",
+    )
+    parser.add_argument(
+        "--subset", default="d0", choices=["d0", "delta"],
+        help="SBF：d0 = 全量（排除 d1_delta/，默认，SB2 原语义）；delta = 只增量摄取 d1_delta/"
+        "（一致性断言对全量文件集）",
+    )
     args = parser.parse_args(argv)
     collection = args.collection or f"sb_{args.snapshot_id}"
 
     ensure_frozen_questions()
 
-    store = REPO_ROOT / "cache" / "benchmarks" / "sb" / "stores" / args.snapshot_id
+    store = (
+        Path(args.store_root).resolve()
+        if args.store_root
+        else REPO_ROOT / "cache" / "benchmarks" / "sb" / "stores" / args.snapshot_id
+    )
     manifest_path = store / "manifest.json"
     if not manifest_path.exists():
         print(f"snapshot missing: {store}", file=sys.stderr)
         return 2
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    d0_files = [f["path"] for f in manifest["files"] if not f["path"].startswith("d1_delta/")]
+    all_files = [f["path"] for f in manifest["files"]]
+    d0_files = [p for p in all_files if not p.startswith("d1_delta/")]
+    delta_files = [p for p in all_files if p.startswith("d1_delta/")]
+    ingest_files = delta_files if args.subset == "delta" else d0_files
+    # 一致性断言口径：d0 子集对 D0 文件集；delta 子集摄取后对最终全量（D0+D1）。
+    consistency_files = all_files if args.subset == "delta" else d0_files
 
     # 隔离锚点（§3.3 机制①）：项目根 = 快照 store；配置副本供 load_settings 解析，
     # 并把 vector_store.collection 指到评测专用 collection（chroma 的集合名来自
@@ -172,7 +196,7 @@ def main(argv: list[str] | None = None) -> int:
     from ingest import build_pipeline, run_ingest
 
     pipeline = build_pipeline(settings)
-    summary = run_ingest(pipeline, [Path(p) for p in d0_files], collection, force=args.force)
+    summary = run_ingest(pipeline, [Path(p) for p in ingest_files], collection, force=args.force)
     elapsed_s = time.perf_counter() - started
 
     # --- 一致性断言（§3.3 #2）---
@@ -203,7 +227,7 @@ def main(argv: list[str] | None = None) -> int:
         history = SQLiteIntegrityChecker()
     resolver = CollectionPathResolver(history, PathGuard([str(store)]), project_root=root)
     scoped_set = {_relativize(p, root) for p in resolver.resolve(collection)}
-    manifest_set = set(d0_files)
+    manifest_set = set(consistency_files)
 
     mismatches = bench.assert_corpus_consistency(hybrid_set, scoped_set, manifest_set)
 
@@ -217,16 +241,17 @@ def main(argv: list[str] | None = None) -> int:
         bm25_docs = int(payload.get("num_docs", 0))
 
     index_bytes = sum(f.stat().st_size for f in (root / "data").rglob("*") if f.is_file())
-    raw_bytes = sum(
-        f["bytes"] for f in manifest["files"] if not f["path"].startswith("d1_delta/")
-    )
+    bytes_by_path = {f["path"]: f["bytes"] for f in manifest["files"]}
+    raw_bytes = sum(bytes_by_path[p] for p in consistency_files)
 
     report = {
         "snapshot_id": args.snapshot_id,
+        "store_root": str(store),
+        "subset": args.subset,
         "collection": collection,
         "rag_project_root": str(root),
         "elapsed_s": round(elapsed_s, 1),
-        "files": len(d0_files),
+        "files": len(ingest_files),
         "summary": {
             "ingested": summary.ingested,
             "skipped": summary.skipped,
@@ -242,7 +267,10 @@ def main(argv: list[str] | None = None) -> int:
         "mismatches": mismatches,
         "embedding_llm_token_note": "embedding token 由 OpenCode 端点计费、客户端不可见；下界 ≈ raw_bytes/4 tokens；摄取侧 LLM token 不适用（D2=a，chunk_refiner/metadata_enricher use_llm=false）",
     }
-    report_path = REPO_ROOT / "cache" / "benchmarks" / "sb" / args.snapshot_id / "sb2_ingest_report.json"
+    if args.store_root:
+        report_path = store / "sb2_ingest_report.json"
+    else:
+        report_path = REPO_ROOT / "cache" / "benchmarks" / "sb" / args.snapshot_id / "sb2_ingest_report.json"
     report_path.parent.mkdir(parents=True, exist_ok=True)
     report_path.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(report, ensure_ascii=False, indent=2))
