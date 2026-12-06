@@ -37,6 +37,8 @@ def _chroma_safe_value(value: Any) -> Any | None:
     """把单个 metadata 值转换为 Chroma 可存储的形态（不可存返回 None 表示丢弃）。"""
     if isinstance(value, _PRIMITIVE):
         return value
+    if isinstance(value, list) and not value:
+        return None  # Chroma 拒收空列表（SB2 发现：文档元数据缺省项整文件拒收），丢弃该键
     if isinstance(value, list) and all(isinstance(v, _PRIMITIVE) for v in value):
         return value  # 同构原始类型列表 Chroma 原生支持
     if isinstance(value, (dict, list)):

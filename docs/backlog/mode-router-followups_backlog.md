@@ -13,6 +13,7 @@
 ### 1. 同一问题集合 auto 与人工三选一的质量 / 延迟 / 成本对比记表（MR5 验收遗留）
 
 - **现状**：MR5 门控冒烟已通过（2026-11-19：真实端点三类典型问题 3/3 合法定档，`clef-flash` zh-v2 单次决策 269–1316 ms；不可达 `base_url` 回退 `fallback_retrieval` 且 trace 记 `unreachable`），但「同一问题集合 auto 与人工三选一各跑一遍、对比质量 / 延迟 / 成本并记入规格任务表」一项按用户决议延后，未执行。
+- **SB 基准先验（2026-12-06，SB8 裁决：更新不关闭）**：[SIRCHMUNK_VS_HYBRID_BENCHMARK_REPORT.md](../analysis/SIRCHMUNK_VS_HYBRID_BENCHMARK_REPORT.md) 已实测三个人工档的质量 / 延迟 / 成本（72 题 × 5 组：hybrid 检索有据性显著优、agentic_fast 延迟/并发占优、agentic_deep 不拒答但引用脱钩），可作为 auto 定档策略的先验；**auto 路由本身的端到端对比（决策模型定档正确性对最终答案质量的影响）仍未实测**，事项保持开放。
 - **三问草案**：① 已观察问题 = 定档正确性（离线基线）已验证，但端到端「auto 答案质量是否与最佳人工选档相当」尚无实测记录，`default_retrieval: auto` 的默认化决策缺依据；② 更小方案 = 不做（保持 auto 为显式选项，已上线）；完整对比需真实 LLM + sidecar（agentic 两档）与人工判卷；③ 验证 = 对比表记入台账或后续规格（原规格已冻结，不再回填任务表）。
 - **执行口径建议**：标注集每档一题（共 3 题，即 MR5 门控同款）× 4 模式（auto / hybrid / agentic_fast / agentic_deep），记录每轮端到端延迟、LLM token、答案质量（用户判卷）；可扩至每档 3–5 题。凭据经 gitignored `.env-mode-router.local` 注入。
 - **优先级**：中（影响是否把 `chat.default_retrieval` 设为 `auto` 的使用决策，不阻塞任何已交付功能）。

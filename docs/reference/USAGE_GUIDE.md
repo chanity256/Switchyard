@@ -237,10 +237,14 @@ Sirchmunk 是 modelscope 开源的「**无索引 Agentic 检索**」引擎：用
 |------|------|
 | 新文件/未摄取的文件立即检索 | 无需 ingest，指定路径即可搜 |
 | 主链路未覆盖的格式（代码/配置等） | 主链路支持 PDF/Markdown 与 DOCX/PPTX/XLSX/HTML，代码与配置文件等 sirchmunk 覆盖更多格式且无需摄取 |
-| 精确标识符（错误码/函数名/配置键） | grep 精确匹配天然强项 |
-| 跨文件多跳问题 | ReAct 迭代探索弥补单轮 Top-K 上限 |
+| 精确标识符（错误码/函数名/配置键） | grep 精确匹配天然强项（SB 实测：exact_identifier 桶 FAST 0.583 vs Hybrid-Prod 0.917， grep 词法召回仍是其相对强项所在，但整体仍逊于 Hybrid） |
+| 跨文件多跳问题 | **实测修正（SB 2026-12-06）**：多跳是 Sirchmunk 最大缺口（FAST 全支撑召回@5 0.028），DEEP 的 ReAct 迭代部分弥补（0.444）但仍不及 Hybrid-Prod（0.667）；此场景请优先用 Hybrid |
 
 **代价**：FAST 模式约 2–5s，DEEP 模式数十秒；每次查询 2~N 次 LLM 调用（有 Token 成本）；结果非确定性。
+
+**实测选档建议（SB 系列基准，2026-12-06）**：72 题 × 5 组对照实测（详见 [SIRCHMUNK_VS_HYBRID_BENCHMARK_REPORT.md](../analysis/SIRCHMUNK_VS_HYBRID_BENCHMARK_REPORT.md)）修正了两条上表的先验：① 「跨文件多跳」实测是 Sirchmunk 最大缺口而非强项（多跳桶全支撑召回@5：FAST 0.028 / DEEP 0.444，均低于 Hybrid-Prod 0.667）——上表该行按实测修正，多跳请优先用 Hybrid；② Sirchmunk 的真实优势在**延迟与规模**（热 P50 1.2–3.0s、规模斜率 3.0 ms/文件 vs Hybrid 17.7 ms/文件、c=4 并发膨胀仅 1.30× vs Hybrid 3.27×）。**默认档选 Hybrid**（检索有据性显著更优，Holm 后 p<1e-4）；已知文件名 / 精确标识符定位或未摄取的新文件即时检索才选 Agentic；DEEP 在 200 文件 docx 语料上 30s 超时档 0% 超时（P50 9–12s），可放心使用但注意其从不拒答、引用与金标脱钩的行为模式。
+
+**SBF 系列增补（2026-12-06，新鲜度与 TCO）**：① **语料更新后立即重摄取**——实测陈旧窗口内 Hybrid 在新增内容问题上召回全灭（asr@5 0.000 vs 重摄取后 0.950），而增量重摄取仅约 38 s（15 文件），运维代价可忽略；② **collection 定界的 Agentic 不免索引**——`collection` 定界从摄取历史推导，摄取历史未更新时 Sirchmunk 同样检索不到新文件（实测 0.000），要享受「免索引读盘」的新鲜度必须用显式 `paths` 定界（FAST@paths 0.650 / DEEP@paths 0.850，仍低于重建后的 Hybrid 0.950）；③ **索引成本约 49 次查询摊平**（token 维度，建库 embedding 下界 34 万 vs 每查询省 0.7 万），时间维度 Hybrid 每查询慢于 FAST、从不摊平——低频查询的语料才值得权衡是否免索引。
 
 **当前状态**：主项目侧适配（S1）已完成并合入；sidecar 已在 2026-10-05 实际跑通并完成旁路对比，**闸门 G0 未通过**，`agentic_search` 保持 `enabled: false` 默认关闭。G0 终裁后经显式指令重启：S2（HybridSearch 可选第三路 + `--agentic` CLI）与 S3（source 级 A/B 评估框架 + Dashboard agentic 展示）均已交付（2026-10-06），但**默认关闭口径不变**，真实 sidecar A/B 实测数据未执行（受 `RAG_AGENTIC_INTEGRATION` 门控与 G0 结论约束）。结论与数据见 `03_SIRCHMUNK_INTEGRATION_SPEC_frozen.md` 第 7 章与 S3 阶段进度备注。
 
