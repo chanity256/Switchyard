@@ -154,10 +154,16 @@ class HybridPerfBackend:
                 "sources": self.runner.hybrid_sources(results),
                 "zero_llm_path": True,
             }
-        outcome = self.runner.run_hybrid(
-            self._components["retriever"], self._components["generator"],
-            question, collection=self._collection,
-        )
+        try:
+            outcome = self.runner.run_hybrid(
+                self._components["retriever"], self._components["generator"],
+                question, collection=self._collection,
+            )
+        except Exception as exc:  # noqa: BLE001 429/网络抖动记 error 剔除，不炸套件（SB4 同款隔离）
+            return {
+                "latency_ms": None, "tokens": None, "timed_out": False,
+                "sources": [], "zero_llm_path": False, "error": str(exc),
+            }
         return {
             "latency_ms": outcome["elapsed_ms"],
             "tokens": None,
@@ -472,12 +478,12 @@ def production_hash_snapshot() -> str:
 def write_summary(out_dir: Path, report: dict[str, Any]) -> None:
     lines = ["# SB5 Suite D 性能报告", ""]
     if "latency" in report:
-        lines += ["## 冷热延迟", "", "| corpus | side | hot P50 | hot P95 | hot P99 | cold P50 |",
-                  "|---|---|---|---|---|---|"]
+        lines += ["## 冷热延迟", "", "| corpus | side | hot P50 | hot P95 | hot P99 | cold P50 | errors |",
+                  "|---|---|---|---|---|---|---|"]
         for cell in report["latency"]["cells"]:
             lines.append(
                 f"| {cell['snapshot_id']} | {cell['side']} | {cell['hot']['p50']} | "
-                f"{cell['hot']['p95']} | {cell['hot']['p99']} | {cell['cold']['p50']} |"
+                f"{cell['hot']['p95']} | {cell['hot']['p99']} | {cell['cold']['p50']} | {cell['errors']} |"
             )
         lines += ["", "## 规模斜率（hot P50，ms/文件）", ""]
         for key, slope in report["latency"]["slopes"].items():
@@ -609,6 +615,20 @@ def main(argv: list[str] | None = None) -> int:
         json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
     )
     write_summary(out_dir, report)
+    # 高错误率告警：限流（429）/断网期间跑出的分位不可信，提醒改期补跑。
+    for name in ("latency", "concurrency", "timeout_gradient"):
+        for cell in report.get(name, {}).get("cells", []):
+            if "hot" in cell:
+                requests = cell["hot"]["n"] + cell["cold"]["n"] + cell["errors"]
+            else:
+                requests = cell.get("requests") or cell.get("completed", 0) + cell.get("errors", 0) + cell.get("timeouts", 0)
+            if requests and cell.get("errors", 0) / requests >= 0.2:
+                print(
+                    f"WARNING: high error rate in {name} ({cell.get('snapshot_id', '')}"
+                    f" {cell.get('side', '')} t={cell.get('timeout_s', '')}): "
+                    f"{cell['errors']}/{requests} - 限流/断网期间的分位不可信，建议改期补跑",
+                    file=sys.stderr,
+                )
     print(f"SB5 Suite D done: {out_dir} (production_unchanged={report['production_unchanged']})")
     return 0
 
