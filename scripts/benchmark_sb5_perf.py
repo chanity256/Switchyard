@@ -442,7 +442,9 @@ def _stats(values: Sequence[float]) -> dict[str, float]:
 def load_corpus_specs(snapshot_ids: Sequence[str]) -> list[dict[str, Any]]:
     specs = []
     for snapshot_id in snapshot_ids:
-        manifest_path = SB_ROOT / "stores" / snapshot_id / "manifest.json"
+        manifest_path = (
+            SB_ROOT / "stores" / "sb5-store" / snapshot_id / "manifest.json"
+        )
         if not manifest_path.exists():
             raise FileNotFoundError(f"missing SB5 snapshot manifest: {manifest_path}")
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))

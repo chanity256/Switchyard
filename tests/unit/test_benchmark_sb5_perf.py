@@ -177,8 +177,8 @@ class TestCli:
         for group, scales in (("text", (10, 50)), ("docx", (10, 50))):
             for scale in scales:
                 sid = f"sb5-{group}-{scale}"
-                (stores / sid).mkdir(parents=True)
-                (stores / sid / "manifest.json").write_text(
+                (stores / "sb5-store" / sid).mkdir(parents=True)
+                (stores / "sb5-store" / sid / "manifest.json").write_text(
                     json.dumps({"snapshot_id": sid, "group": group, "scale": scale,
                                 "total_files": scale}), encoding="utf-8"
                 )
