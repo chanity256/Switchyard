@@ -1,8 +1,8 @@
-# Sirchmunk vs Hybrid 检索基准报告（SB 系列）
+# Sirchmunk vs Hybrid 检索基准报告（SB / SBF 系列）
 
-> 起源：[SIRCHMUNK_HYBRID_BENCHMARK_SPEC_frozen.md](../frozen/SIRCHMUNK_HYBRID_BENCHMARK_SPEC_frozen.md)（SB 系列，SB8 交付物；SB6/SB7 门控未触发，见 [followups 台账](../backlog/sirchmunk-hybrid-benchmark-followups_backlog.md)）。
-> 数据：逐题明细 / judge / 抽检均落 gitignored `cache/benchmarks/sb/`（`sb4-suite-a`、`sb5-suite-d`、`sb5-suite-d2`）；本报告只含聚合指标与脱敏案例（§8 隐私纪律）。
-> 日期：2026-12-06（Suite A 于 2026-12-06 实测收口，Suite D 同日）。
+> 起源：[SIRCHMUNK_HYBRID_BENCHMARK_SPEC_frozen.md](../frozen/SIRCHMUNK_HYBRID_BENCHMARK_SPEC_frozen.md)（SB 系列，SB8 交付物）与 [25_SIRCHMUNK_HYBRID_BENCHMARK_FOLLOWUP_SPEC_frozen.md](../frozen/25_SIRCHMUNK_HYBRID_BENCHMARK_FOLLOWUP_SPEC_frozen.md)（SBF 系列，SBF5 交付物；原 SB6/SB7 经拆分移交承接）。
+> 数据：逐题明细 / judge / 抽检均落 gitignored `cache/benchmarks/sb/`（`sb4-suite-a`、`sb5-suite-d`、`sb5-suite-d2`）与 `cache/benchmarks/sbf/`（`sbf-c-20261206`、`sbf-b-25`）；本报告只含聚合指标与脱敏案例（§8 隐私纪律）。
+> 日期：2026-12-06（Suite A / D 于 2026-12-06 实测收口；v0.2 同日按 SBF 系列更新：追加 §12 Suite C、§13 Suite B，§11 局限与 §9 归因表相应更新）。
 
 ## 1. 结论速览（选档建议）
 
@@ -12,6 +12,8 @@
 | 极致延迟 / 大规模语料扫描 | Sirchmunk-FAST | 热 P50 1.2–3.0s 且规模斜率仅 3.0 ms/文件（Hybrid 17.7 ms/文件）；并发近线性（c=4 膨胀 1.30×） |
 | 深探索（多跳/低置信） | Sirchmunk-DEEP（慎用） | 0% 超时（30/60/90s 梯度，200 文件 docx 语料），但 L1 不优于 FAST（n.s.）且拒绝率 0 意味着「没有金标也敢答」 |
 | 不建议 | Closed-Book | 无检索支撑，61% 拒答 + judge 0.517，仅作记忆底线基线 |
+| 语料更新后的运维纪律（SBF §12） | **更新后立即重摄取** | 陈旧窗口内 Hybrid 召回近乎全失（ΔQ 上 asr@5 0.000 vs 重摄后 0.950，p_holm 2.3e-5）；增量重摄取仅 38 s，代价极小 |
+| 索引成本的摊薄点（SBF §12） | 低频查询语料可考虑免索引 | 建库成本（200 s + 34 万 embedding token 下界）约 49 次查询在 token 维度摊平；时间维度 Hybrid 每查询慢于 FAST，$Q^*$ 不存在 |
 
 **核心一句话**：在这套 1.34 MB / 31 文件的自建多格式语料上，生产 Hybrid（真实 embedding + cross-encoder 精排）在**检索有据性**上以 28:1、28:4 的配对胜负比显著优于 Sirchmunk 两档；Sirchmunk 的价值在延迟与规模斜率，而非检索质量；其 judge 高分（FAST 0.750）与 L1 低分（r@5 0.387）的背离由「未命中金标仍作答且常被判对」解释（§6），引用可靠性不能只看答案流畅度。
 
@@ -129,6 +131,7 @@ recall@5：
 | DocQA 直析遥测漏记 token（R3） | 上游行为，`zero_llm_path` 标记单列，成本表注明下界 |
 | 上游 `confidence.py` 空决策兜底缺 `supporting_routes` 参数 | DEEP 低置信路径 500（Suite D 首跑 5/45）；上游含 origin/main 均未修，本机一行修复（owner 批准），重跑后 45/45 全绿；**待上游 PR** |
 | OpenCode 端点间歇 429 / TLS 抖动 | Hybrid 生成路径受影响；runner 已有逐题容错 + 1 次重试 + `--resume` 幂等补跑，实测清零 |
+| 生成式答案冗长 → 官方 EM 口径判 0（SBF §13） | Hybrid-Prod 整句 + 引用标记的答案在 HotpotQA 官方字符串 EM/F1 下全灭（EM 0.000）而 judge 0.760、asr@5 0.880——官方口径只适配短答案抽取式作答，公平比较需先做短答案抽取 |
 
 ## 10. 后续裁决记录（2026-12-06 用户裁决）
 
@@ -137,6 +140,60 @@ recall@5：
 
 ## 11. 局限
 
-- Suite C（新鲜度/TCO，SB6）与 Suite B（HotpotQA 外部锚点，SB7）为门控任务，本轮未执行：TCO 曲线与 $Q^*$、外部多跳基准对照缺失；本报告结论限于单语料快照与自建题集。
+- Suite C / Suite B 已由 SBF 系列补测（§12 / §13）；本报告结论仍限于单语料快照与自建题集（Suite A），HotpotQA 为 distractor 池化语料而非 fullwiki（§13）。
 - Judge 与人工抽检均为「答案表面正确」口径；引用有据性的严格人工审计未做（L1 指标部分覆盖）。
 - Suite D 并发侧 Hybrid 仅测纯检索（零 LLM），端到端生成并发受 OpenCode 限流影响未建模。
+- Suite C 的 ΔQ 仅 20 题，显著性检验以预注册 6 项为限；TCO 曲线为线性外推（仅单价实测），未含 sidecar 启动与缓存预热。
+- Suite B 有据率代理（句级锚点对 chunk 级证据的子串匹配）受切分断句影响全组为 0，系度量伪影，不作为结论（§13）。
+
+## 12. Suite C：新鲜度与 TCO（SBF2，2026-12-06）
+
+**设置**：run `sbf-c-20261206`（sidecar 8598 专用实例 + 独立 store），SB1 冻结语料 D0（31 文件）→ 增量 `d1_delta/`（15 文件）→ 冻结 ΔQ 20 题 × 3 轮，5 组对照（D2 双轨），judge 沿用 D4 采信口径；120/120 记录 0 错误；生产 `data/db` 前后聚合哈希一致。
+
+| 组 | 时点 / 定界 | asr@5 | r@5 | MRR | judge | 拒答 | ms/次 | tok/次 |
+|---|---|---|---|---|---|---|---|---|
+| Hybrid-Stale | D0 索引、磁盘已 D1 | **0.000** | 0.050 | 0.050 | 0.000 | 0.500 | 6989 | — |
+| FAST@collection | 同上（定界来自摄取历史） | **0.000** | 0.000 | 0.000 | 0.000 | 0.050 | 2731 | 15008 |
+| Hybrid-Reindexed | 增量摄取后 | **0.950** | 0.950 | 0.967 | 0.950 | 0.000 | 5771 | — |
+| FAST@paths | 显式 `paths=[快照根]`（读盘） | 0.550 | 0.650 | 0.633 | 0.800 | 0.000 | 2899 | 12954 |
+| DEEP@paths | 同上 | 0.800 | 0.850 | 0.560 | 0.850 | 0.000 | 5156 | 10404 |
+
+**预注册 6 项检验**（配对 McNemar + Holm + Cohen's h，n=20）：
+
+| 比较 | 召回胜负 | p_holm | judge 胜负 | p_holm |
+|---|---|---|---|---|
+| Reindexed vs Stale | 19:0 | 2.3e-5（h 2.69） | 19:0 | 2.3e-5（h 2.69） |
+| FAST@paths vs Stale | 11:0 | 2.9e-3（h 1.67） | 16:0 | 1.2e-4（h 2.21） |
+| FAST@paths vs Reindexed | 0:8 | 1.6e-2（h −1.37） | 1:4 | 0.375（n.s.） |
+
+**归因**：
+
+1. **陈旧窗口对 Hybrid 是毁灭性的**：ΔQ 只能由 D1 内容回答，D0 索引下召回全灭（asr@5 0.000）、一半题目直接拒答；增量重摄取后几乎满血恢复（0.950）。上游「免索引 → 无陈旧窗口」的核心主张在索引型检索上得到反向实证。
+2. **本项目集成下 Sirchmunk 也不是天然免索引的**：FAST@collection 同样 0.000——AC 规格的 collection 定界从摄取历史推导，摄取历史没更新，Sirchmunk 的可见语料同样陈旧。架构特性（读盘即新鲜）与本项目集成方式（collection 绑摄取历史）被 D2 双轨设计干净分开：只有显式 `paths` 定界才能兑现免索引新鲜度（FAST@paths 0.650 / DEEP@paths 0.850，但仍低于重建后的 Hybrid 0.950）。
+3. **「未命中仍作答」模式再现**：FAST@collection 拒答仅 0.05、每题仍烧 1.5 万 token；DEEP@paths 各时点都不拒答。与 §6 结论一致。
+
+**TCO（线性外推，仅单价实测；`cache/benchmarks/sbf/runs/sbf-c-20261206/tco.json`）**：
+
+| 维度 | Hybrid | Sirchmunk（FAST@paths 口径） | $Q^*$ |
+|---|---|---|---|
+| 时间 | 建库 199.8 s + 5.8 s/次 | 2.9 s/次 | **不存在**（Hybrid 每查询更慢，从不摊平） |
+| token | 建库 34.2 万（embedding 下界）+ ≈0.6 万/次 | ≈1.3 万/次 | **≈ 49 次查询** |
+
+更新成本本身很小（U_H = 38.0 s / 15 文件，一致性断言通过），运维上完全负担得起「更新即重摄取」；索引的真正代价在低频查询语料上的建库摊薄（49 次查询）与时间维度的持续劣势。
+
+## 13. Suite B：HotpotQA 外部锚点（SBF4 小样，2026-12-06）
+
+**设置**：run `sbf-b-25`（同一 8598 sidecar，独立 store）。官方 distractor validation 7,405 题（CMU 源站不可达，经 HuggingFace 官方镜像 parquet 转官方 JSON，SHA256 `52df7ced3131edf72f889787a1771dbc` 冻结）；seed 20261206 分层抽 25 题（12 bridge / 13 comparison），池化语料 244 篇 md（三方一致性断言过）；4 组 × 3 轮 = 300 单元 0 错误。**非 fullwiki**（语料 = 抽样题自身上下文），数字不可与官方 fullwiki 榜直接比较；小样纯描述性（D4），不做显著性结论。
+
+| 组 | EM（3 轮多数，官方规范化） | F1 | asr@5 | judge | ms/次 |
+|---|---|---|---|---|---|
+| Closed-Book | 0.160 | 0.259 | — | 0.720 | 9793 |
+| Hybrid-Prod | **0.000** | 0.105 | **0.880** | 0.760 | 7006 |
+| Sirchmunk-FAST | 0.000 | 0.014 | 0.120 | 0.600 | 2995 |
+| Sirchmunk-DEEP | **0.640** | 0.753 | 0.640 | 0.840 | 4502 |
+
+**口径发现（本套件最重要的产出）**：Hybrid-Prod 检索近乎满分（asr@5 0.880）但官方 EM 判 0——抽查证实其生成答案是整句 + 引用标记的**冗长形态**（如「Both can be found in **Istanbul, Turkey**:\n\n- …」），官方字符串 EM/F1 只适配短答案抽取式作答；judge 0.760 证实语义正确。DEEP 直通 sidecar 的简洁短答案，因此独占 EM 优势（0.640）。**结论：跨系统比较官方 EM 时必须先统一答案形态（短答案抽取），否则度量的是作答风格而非检索/问答能力。**
+
+**次级观察**（描述性）：DEEP 在英文多跳短答案上 EM 0.640 / judge 0.840 均为四组最高，与其「多跳深探索」定位一致；FAST 的 L1（asr@5 0.120）与 judge（0.600）再次呈现「定位弱、答得像」的背离；有据率代理（句级锚点对 chunk 级证据子串匹配）全组为 0，经抽查为 chunk 切分断句导致的度量伪影，已列入 §11 局限，不作结论。
+
+**扩量裁决**：125 题扩量（约 1,900 万 token）与显著性检验未触发，留待后续按需经 D5 确认（`sample_ids.json` 抽样协议与冻结清单可直接复用）。
