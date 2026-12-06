@@ -525,6 +525,54 @@ class TestRunners:
         series = sb._binary_series([good, bad], sb.GROUP_CLOSED_BOOK, "all_supporting_recall@5")
         assert series == {"q1": True}
 
+    def test_apply_judge_scores_and_l2_metrics(self, tmp_path):
+        """后置 D4 盲判回填：patch 后 aggregate 出 L2，McNemar judge_accuracy 有数。"""
+        def _pair(qid: str, group: str, correct: bool) -> dict:
+            rounds = []
+            for index in range(3):
+                rr = _round()
+                rr["judge_correct"] = None
+                rr["answer"] = "答案"
+                rounds.append(rr)
+            return {
+                "question_id": qid,
+                "bucket": "exact_identifier",
+                "group": group,
+                "rounds": rounds,
+                "status": "ok",
+            }
+
+        records = []
+        for index in range(8):
+            records.append(_pair(f"q{index}", "Hybrid-Prod", True))
+            records.append(_pair(f"q{index}", "Sirchmunk-FAST", False))
+        scores_path = tmp_path / "judge_scores.jsonl"
+        rows = []
+        for record in records:
+            for index in range(3):
+                correct = record["group"] == "Hybrid-Prod"
+                rows.append(
+                    {
+                        "question_id": record["question_id"],
+                        "group": record["group"],
+                        "round": index,
+                        "judge_correct": correct,
+                    }
+                )
+        scores_path.write_text(
+            "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8"
+        )
+        patched = sb.apply_judge_scores(records, scores_path)
+        assert patched == 48
+        hybrid = sb.aggregate(records, group="Hybrid-Prod")
+        fast = sb.aggregate(records, group="Sirchmunk-FAST")
+        assert hybrid["judge_majority_rate"] == 1.0
+        assert fast["judge_majority_rate"] == 0.0
+        tests = sb.preregistered_tests(records)
+        judge_tests = [t for t in tests if t["metric"] == "judge_accuracy"]
+        assert judge_tests and judge_tests[0]["n"] == 8
+        assert judge_tests[0]["p_mcnemar"] < 0.05
+
     def test_relativize_to_project_root(self, monkeypatch, tmp_path):
         """SB4 冒烟发现：sidecar 引用是绝对路径，必须剥掉快照根前缀再进 L1。"""
         store = tmp_path / "store"

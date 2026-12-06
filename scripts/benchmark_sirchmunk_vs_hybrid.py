@@ -1040,6 +1040,30 @@ def _git_head() -> str | None:
         return None
 
 
+def apply_judge_scores(
+    records: list[dict[str, Any]], scores_path: Path
+) -> int:
+    """后置 D4 盲判回填：``judge_scores.jsonl``（benchmark_judge_blind.py --merge
+    产物）按 ``(question_id, group, round)`` 回填 ``judge_correct``，再由调用方
+    重新 aggregate / preregistered_tests（L2 指标补数，D4 终裁口径）。"""
+    scores: dict[tuple[str, str, int], bool] = {}
+    for line in scores_path.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        row = json.loads(line)
+        scores[(str(row["question_id"]), str(row["group"]), int(row["round"]))] = bool(
+            row["judge_correct"]
+        )
+    patched = 0
+    for record in records:
+        for index, round_record in enumerate(record.get("rounds") or []):
+            key = (str(record["question_id"]), str(record["group"]), index)
+            if key in scores:
+                round_record["judge_correct"] = scores[key]
+                patched += 1
+    return patched
+
+
 def export_blind_review(
     records: Sequence[Mapping[str, Any]],
     questions: Sequence[Mapping[str, Any]],
@@ -1264,6 +1288,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         action="store_true",
         help="skip (question_id, group) pairs already in <output-dir>/<run-id>/records.jsonl",
     )
+    parser.add_argument(
+        "--judge-scores",
+        type=Path,
+        default=None,
+        help="judge_scores.jsonl (benchmark_judge_blind.py --merge): backfill judge_correct "
+        "into loaded records, then recompute summary (post-hoc D4 L2 metrics)",
+    )
     args = parser.parse_args(argv)
 
     live = os.environ.get("RAG_BENCHMARK_LIVE") == "1"
@@ -1369,6 +1400,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     for record in [*records_loaded, *new_records]:
         deduped[(str(record["question_id"]), str(record["group"]))] = record
     records = list(deduped.values())
+    if args.judge_scores is not None:
+        patched = apply_judge_scores(records, args.judge_scores)
+        print(f"judge scores: {patched} rounds patched from {args.judge_scores}")
     summaries = [aggregate(records, group=group) for group in groups if any(r["group"] == group for r in records)]
     tests = preregistered_tests(records)
     elapsed_s = time.perf_counter() - started
