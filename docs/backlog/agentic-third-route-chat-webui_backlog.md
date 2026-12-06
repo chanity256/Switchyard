@@ -4,7 +4,7 @@
 >
 > **状态：草案（会话调研整理，2026-12-04，待人工裁决）**。三问为初答；立项与否、任务取舍与系列前缀（建议 AT，已占用前缀见 [MOC 文档谱系](../MOC.md#文档谱系)）由用户裁决；推进按 [README 约定](README.md)（默认单文件晋升为规格）。
 >
-> 关联：[retrieval-trace-mining_backlog.md](retrieval-trace-mining_backlog.md)（真实问题挖掘可作校准集选题来源）、[18_AGENTIC_COLLECTION_ISOLATION_SPEC_frozen.md](../frozen/18_AGENTIC_COLLECTION_ISOLATION_SPEC_frozen.md)（第三路 collection 定界契约）、[FUTURE_OPTIMIZATION_ROADMAP.md](../reference/FUTURE_OPTIMIZATION_ROADMAP.md)（G0 终裁：裸 rg 严格优于 sidecar，能力默认关闭）。
+> 关联：[retrieval-trace-mining_backlog.md](retrieval-trace-mining_backlog.md)（真实问题挖掘可作校准集选题来源）、[18_AGENTIC_COLLECTION_ISOLATION_SPEC_frozen.md](../frozen/18_AGENTIC_COLLECTION_ISOLATION_SPEC_frozen.md)（第三路 collection 定界契约）、[FUTURE_OPTIMIZATION_ROADMAP.md](../reference/FUTURE_OPTIMIZATION_ROADMAP.md)（G0 终裁：裸 rg 严格优于 sidecar，能力默认关闭）；**基线引用（2026-12-06 SB8）**：[SIRCHMUNK_VS_HYBRID_BENCHMARK_REPORT.md](../analysis/SIRCHMUNK_VS_HYBRID_BENCHMARK_REPORT.md)——第三路收益评估所需的 fallback 前后对照基线（Hybrid-Prod vs Sirchmunk-FAST/DEEP 的逐桶 L1 矩阵与统计检验）已由 SB 系列实测给出：fallback 只救「Hybrid 检索未命中而 Sirchmunk 词法可命中」的题，SB4 实测该交集极小（全支撑@5 上 FAST 独胜仅 1/72 题），第三路期望收益有限，校准预期应据此下调。
 
 ---
 
