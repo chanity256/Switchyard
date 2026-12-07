@@ -2,6 +2,13 @@
 
 # LongDoc 与 Hybrid Search 生产对比评测规格 (LONGDOC_HYBRID_BENCHMARK)
 
+> **📌 冻结记录**
+>
+> - 冻结时间：2026-12-07
+> - 完成概要：LB0–LB5 全部交付（D2–D6 / D9 终裁回填 §1.4；A-Lite 22 / B 8 / C 20 题集与隔离语料双边入库、一致性检查 PASS；对比运行器 + 盲审 Judge 统计模块；LB4 Phase 1 实测 600/600 干净格 + 盲审 600/600 + D4 人工抽检一致率 0.9754 PASS；LB5 报告 [longdoc-vs-hybrid-benchmark.md](../analysis/longdoc-vs-hybrid-benchmark.md) 落盘并登记——核心结论：C 类传统 RAG 题 Hybrid 显著优（paired_p 0.0005）、10-K 横截面无显著差异（0.378）且 LongDoc 引用忠实度全面领先；选档建议：Hybrid 维持默认、longdoc 不进 Mode Router（维持 PI D10）、不改造 evaluate.py）
+> - LB6 裁决：门控未触发（2026-12-06 用户裁决搁置——门控字面满足但差异方向不指向 LongDoc 优势，机制归因显示瓶颈在生成聚合而非证据获取，A-Full 建树约 3.7 h / 约 26M token 预期不改变结论；如未来全量重校准须按 §1.4 规格级 D 决策另议）
+> - 遗留：无（推进项均已在 LB5 报告 §9.2 裁决为不做；实测数据与判定资产在 gitignored `cache/benchmarks/lb4-phase1/`）
+
 > 版本：0.1 — 立项版（2026-12-04）：由提案立项为可执行规格，并按立项评审意见修订（官方题库口径勘误、A-Lite 抽样重设计、PI0.6 Hybrid 基线未经精排的实证、本地 PageIndex 版本差异、基线配置口径、页/行回溯方案、证据上限归一、盲审去标识、成本预估与预算门、Suite B 语料阻塞、链路对称）。勘误清单见 §1.3
 >
 > 起源与决策依据：由 longdoc-hybrid-benchmark_backlog.md 提案单文件晋升（该草案从未入库，原文不在 git 历史；三问答案并入 §1.2，评审更正记入 §1.3）。起源为会话调研（2026-12-04，官方 [VectifyAI/pageindex-benchmarks](https://github.com/VectifyAI/pageindex-benchmarks/tree/main) 拆解、本项目 LongDoc 规格与测试盘点、评估框架与 Hybrid 基线盘点；非文件来源）。契约依据 [19_PAGEINDEX_TREE_RETRIEVAL_SPEC_frozen.md](../frozen/19_PAGEINDEX_TREE_RETRIEVAL_SPEC_frozen.md)（§2.2 Out of Scope、§10.8 PI0.6 基线）、[24_RERANKER_MULTILINGUAL_UPGRADE_SPEC_frozen.md](../frozen/24_RERANKER_MULTILINGUAL_UPGRADE_SPEC_frozen.md)（Hybrid 精排新基线）、[pageindex-followups_backlog.md](../backlog/pageindex-followups_backlog.md)（PDF 题无区分度、主链路无 PDF 页码 metadata）
@@ -256,22 +263,22 @@ Phase 1（A-Lite 22 + B 8 + C 20 = 50 题，4 组 × 3 轮，D3-a / D6-b 终裁�
 | LB3 | 盲审 Judge 与统计模块 + 离线单测 | 去标识与归一化、映射还原、逐条 `key_points` 判定、`Strict Accuracy` / `Contradiction Rate` / `Citation Faithfulness`、`paired_p` 实现；离线单测覆盖去标识断言与统计边界 | 已完成（2026-12-05：`scripts/benchmark_blind_judge.py`——`[n]`→中性 `[Ck]` 重编号 + 位置回显剥除（对齐生产位置头格式）+ 盲审映射单独落盘评后还原 + Judge 输入禁组名断言；逐条判定与 Citation 单独一轮；`paired_p` 双侧符号翻转 10,000 次固定种子，n<10 只报描述统计；D4 人工抽检 ≥15% 按组分层导出 + `--audit-results` 一致率门 0.85；LB2 运行器补 `answer`/`evidence` 字段；离线单测 26 例全绿（含去标识断言与全同/全胜/空集/单配对边界），LB2 回归 18 例全绿） |
 | LB4 | Phase 1 门控实测（D7 预算确认后） | A-Lite + B + C 共 50 题（D3-a / D6-b 终裁口径）四组 × 3 轮完成，Suite D 消融与建库成本落地；四层指标全部有数；人工抽检 ≥ 15% 盲审样本，一致率达到 D4 门槛；`Unmappable Rate` 记录在案 | 已完成（2026-12-06：600/600 干净格（A-Lite/B/C × 4 组 × 3 轮各 150，0 error、零降级）；盲审 600/600；D4 人工抽检 92 条（15.3% ≥ 15%）一致率 0.9754 ≥ 0.85 PASS（6 处不一致：C-18/B、A-fh-80/D、A-fh-10/D×4）；期间网络中断与 429 限流经降级格隔离重做与端点切换处置（§1.4 D9），韧性修复见 PR #65；数据与判定落 `cache/benchmarks/lb4-phase1/`，结果汇总与口径注记见 LB5 报告 `docs/analysis/longdoc-vs-hybrid-benchmark.md`） |
 | LB5 | 结果归档与演进建议 | `docs/analysis/longdoc-vs-hybrid-benchmark.md` 落盘（分题型对比、差异归因、延迟-成本-准确率边界、选档建议，只含聚合数据与脱敏示例）并登记 MOC；对是否改造 `evaluate.py`、是否讨论 `longdoc` 进入 Mode Router 给出明确建议，推进项另起 backlog 提案；`tests/unit/test_docs_links.py` 全绿 | 已完成（2026-12-06：报告落盘并登记 MOC 与 README——C 类 Hybrid 显著优（paired_p 0.0005）、A-Lite 不显著（0.378）但 LongDoc 引用忠实度全面领先；建议：Hybrid 维持默认、longdoc 不进 Mode Router（维持 PI D10）、不改造 evaluate.py、LB6 建议不触发、USAGE_GUIDE 暂不增补；无推进项故未另起 backlog 提案） |
-| LB6 | （门控）A-Full 扩展验证 | 仅当 LB4 主要对比 `paired_p ≥ 0.05` 且用户批准建树与查询预算时触发；验收同 LB4，补 3 轮方差，并与官方榜单做口径不同的旁证对照 | 门控未触发 |
+| LB6 | （门控）A-Full 扩展验证 | 仅当 LB4 主要对比 `paired_p ≥ 0.05` 且用户批准建树与查询预算时触发；验收同 LB4，补 3 轮方差，并与官方榜单做口径不同的旁证对照 | 门控未触发（2026-12-06 用户裁决搁置：门控字面满足（A-Lite paired_p 0.378 ≥ 0.05）但差异方向不指向 LongDoc 优势、瓶颈在生成聚合而非证据获取，A-Full 成本预期不改结论；理由详见 LB5 报告 §9.2；如未来全量重校准须按 §1.4 规格级 D 决策另议） |
 
 > 进度备注：交付后在各任务行回填状态与关键实测数据；全部收口（含门控任务的触发或不触发裁决）后本规格移入 `docs/frozen/` 并更新 MOC.md。
 
 ## 6. 验收清单
 
-- [ ] §1.4 D2–D6 终裁结果已回填，D6 阻塞已按终裁处置
-- [ ] 三套题集统一 schema、用户逐条确认；语料清单含 SHA256 与实际页数，且未进 git
-- [ ] 评测前一致性检查通过：Hybrid 与 LongDoc 的语料文件集合完全一致
-- [ ] 运行器经 Chat 同源的两个检索适配器与同一 `AnswerGenerator` 运行，四个对照组齐全
-- [ ] 每次运行落配置快照、git commit、`pageindex` 版本与模型名
-- [ ] 送 Judge 的文本经单测证明不含组名、配置名与位置回显
-- [ ] 四层指标按套件与题型分桶报告，含 `min(K, |gold|)` 归一值、上限受限题数与 `Unmappable Rate`
-- [ ] 人工抽检一致率达到 D4 门槛
-- [ ] 全量禁网 pytest 全绿、`check_redlines.py` 0 违规、`test_docs_links.py` 全绿
-- [ ] 回写完成（§7）
+- [x] §1.4 D2–D6 终裁结果已回填，D6 阻塞已按终裁处置
+- [x] 三套题集统一 schema、用户逐条确认；语料清单含 SHA256 与实际页数，且未进 git
+- [x] 评测前一致性检查通过：Hybrid 与 LongDoc 的语料文件集合完全一致
+- [x] 运行器经 Chat 同源的两个检索适配器与同一 `AnswerGenerator` 运行，四个对照组齐全
+- [x] 每次运行落配置快照、git commit、`pageindex` 版本与模型名
+- [x] 送 Judge 的文本经单测证明不含组名、配置名与位置回显
+- [x] 四层指标按套件与题型分桶报告，含 `min(K, |gold|)` 归一值、上限受限题数与 `Unmappable Rate`
+- [x] 人工抽检一致率达到 D4 门槛
+- [x] 全量禁网 pytest 全绿、`check_redlines.py` 0 违规、`test_docs_links.py` 全绿
+- [x] 回写完成（§7）
 
 ## 7. 实现合入后的回写清单
 
@@ -292,3 +299,5 @@ Phase 1（A-Lite 22 + B 8 + C 20 = 50 题，4 组 × 3 轮，D3-a / D6-b 终裁�
 - 2026-12-04：v0.1 立项为规格（单文件晋升），按立项评审意见修订，见 §1.3。
 - 2026-12-05：LB0 前置决策终裁回填 §1.4（D2-a 仓库默认基线 / D3-a 2024 单横截面 / D4 Judge 为 OpenCode 订阅 `glm-5.3-flash`、采信门槛 0.85 / D5 每组每题 ×3 轮 / D6-b Suite B 剔除 1.7 MB 文件及 17 题）；Phase 1 题量 67 → 50。
 - 2026-12-05：LB1 交付（题集 + 语料 + 双边入库 + 一致性检查 PASS + 成本实测回填 §3.8）。期间实证并修复「裸页码 chunk 被 ChunkRefiner 清空致整文件摄取失败」缺陷（pipeline transform 后过滤空 chunk + 单测，ingestion-empty-content-guard 台账已记录，该提案其余项仍待立项）。
+- 2026-12-06：LB4 Phase 1 交付（600/600 干净格、盲审 600/600、D4 人工抽检一致率 0.9754 PASS；§1.4 D9 检索端点切换决策行）与 LB5 报告交付（docs/analysis/longdoc-vs-hybrid-benchmark.md）；LB6 用户裁决搁置不触发。
+- 2026-12-07：冻结为本编号规格（验收清单 10/10）；同日经 PR #67 合入 main。
