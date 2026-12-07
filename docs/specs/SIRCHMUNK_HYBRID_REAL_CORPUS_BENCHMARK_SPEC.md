@@ -77,12 +77,12 @@
 | D2 | 快照组织 | 三层合并为一个快照与一个 collection，互为干扰项；按层报告 | 已定（2026-12-07） |
 | D3 | 题量 | repo 72（6 × 12）/ hotpotqa 50 / tenk 24（9 官方 + 15 新出） | 已定（2026-12-07） |
 | D4 | 10-K 选档 | AAPL、NVDA、BRK、WMT 2024 财年：文字层完整、体量适中、行业分散（科技 ×2 互为易混干扰、保险综合、零售）；不选 JPM（436 页）、BA（283 页 + 近空页）、PFE（10 页近空页）、XOM（12 MB 图片多、官方题仅 1 道） | 已定（2026-12-07，用户授权代选） |
-| D5 | 基线配置口径 | 沿用 SB D2-a：以仓库已提交的 `config/settings.yaml`（`HEAD`）为基线，快照配置副本只覆盖 `allowed_roots`、`vector_store.collection`（`agentic_search.enabled` 在 `HEAD` 已为 `true`）；工作区未提交改动（当前为 `ingestion.ocr` / `mode_router` / `tree_search` 三处 `enabled: true`）不进基线，由摄取脚本 `--config-source git:HEAD` 保证（§1.3 #10）；配置快照记录 `HEAD` 提交号 | 建议沿用，RCB0 确认 |
-| D6 | 生成模型对齐 | 沿用 SB D3-a：sidecar `LLM_MODEL_NAME` 与主 `llm.model` 对齐到同一模型，端点可不同并记录 | 建议沿用，RCB0 确认 |
-| D7 | Judge 与采信门槛 | 沿用 `custom:glm-5.3-Flash-2` 盲判；**新语料域（10-K、维基）重新做人工抽检，按层 × 标签分层、每层 ≥ 15%**，逐层一致率 ≥ 0.85 才采信该层 L2（避免某层判得好掩盖另一层）；不同于 SBF D6 的「不重新校准」，因为 SB4 的抽检只覆盖自建样本与仓库文档 | 建议，RCB0 确认 |
-| D8 | 预算确认门 | RCB4 摄取、RCB5 三层实测各自执行前确认，附 §3.8 估算；三层可按 repo → tenk → hotpotqa 顺序分批 | 待确认（逐项） |
-| D9 | HotpotQA 续抽方式 | 保留 `sample_ids.json` 冻结的 25 题（12 bridge / 13 comparison，seed `20261206`）；剩余池按题型分池、各按 `_id` 排序后，以 seed `20261207` 显式抽 13 bridge / 12 comparison（不直接调用 `stratified_sample(n=25)`，§1.3 #13）；池化时先按原 `manifest.json` 登记 244 个标题与文件名，再按新题顺序追加新标题（§1.3 #14）；输出新冻结清单 `rcb_hotpotqa_sample_ids.json`（含原 25 题 ID、数据集 SHA256、两个 seed） | 建议，RCB0 确认 |
-| D10 | tenk 层主 L1 指标 | `anchor_hit_norm`：锚点与证据文本都只保留字母数字并转小写后做子串匹配（§1.3 #9）；单文件题至少命中一条锚点记 1，`multihop_cross_doc` 须在每个 `expected_sources` 文件的锚点中各命中至少一条；规范化后不足 20 字符的锚点不计分；文档级 r@5 / asr@5 照报不进预注册；页码级指标（LB 的 chunk 重放）不做 | 建议，RCB0 确认 |
+| D5 | 基线配置口径 | 沿用 SB D2-a：以仓库已提交的 `config/settings.yaml`（`HEAD`）为基线，快照配置副本只覆盖 `allowed_roots`、`vector_store.collection`（`agentic_search.enabled` 在 `HEAD` 已为 `true`）；工作区未提交改动（当前为 `ingestion.ocr` / `mode_router` / `tree_search` 三处 `enabled: true`）不进基线，由摄取脚本 `--config-source git:HEAD` 保证（§1.3 #10）；配置快照记录 `HEAD` 提交号 | 已定（2026-12-07 用户终裁：沿用） |
+| D6 | 生成模型对齐 | 沿用 SB D3-a：sidecar `LLM_MODEL_NAME` 与主 `llm.model` 对齐到同一模型，端点可不同并记录 | 已定（2026-12-07 用户终裁：沿用） |
+| D7 | Judge 与采信门槛 | 沿用 `custom:glm-5.3-Flash-2` 盲判；**新语料域（10-K、维基）重新做人工抽检，按层 × 标签分层、每层 ≥ 15%**，逐层一致率 ≥ 0.85 才采信该层 L2（避免某层判得好掩盖另一层）；不同于 SBF D6 的「不重新校准」，因为 SB4 的抽检只覆盖自建样本与仓库文档 | 已定（2026-12-07 用户终裁：确认） |
+| D8 | 预算确认门 | RCB4 摄取、RCB5 三层实测各自执行前确认，附 §3.8 估算；三层可按 repo → tenk → hotpotqa 顺序分批 | 暂缓（2026-12-07 用户裁决：先做 RCB1–RCB3 离线部分，预算到门控前再定；估算已交用户） |
+| D9 | HotpotQA 续抽方式 | 保留 `sample_ids.json` 冻结的 25 题（12 bridge / 13 comparison，seed `20261206`）；剩余池按题型分池、各按 `_id` 排序后，以 seed `20261207` 显式抽 13 bridge / 12 comparison（不直接调用 `stratified_sample(n=25)`，§1.3 #13）；池化时先按原 `manifest.json` 登记 244 个标题与文件名，再按新题顺序追加新标题（§1.3 #14）；输出新冻结清单 `rcb_hotpotqa_sample_ids.json`（含原 25 题 ID、数据集 SHA256、两个 seed） | 已定（2026-12-07 用户终裁：确认） |
+| D10 | tenk 层主 L1 指标 | `anchor_hit_norm`：锚点与证据文本都只保留字母数字并转小写后做子串匹配（§1.3 #9）；单文件题至少命中一条锚点记 1，`multihop_cross_doc` 须在每个 `expected_sources` 文件的锚点中各命中至少一条；规范化后不足 20 字符的锚点不计分；文档级 r@5 / asr@5 照报不进预注册；页码级指标（LB 的 chunk 重放）不做 | 已定（2026-12-07 用户终裁：确认） |
 
 ## 2. 核心目标与范围
 
@@ -302,7 +302,7 @@ cache/benchmarks/rcb/
 
 | 编号 | 任务 | 验收标准 | 状态 |
 |------|------|----------|------|
-| RCB0 | 前置复核 | D5–D7、D9、D10 由用户终裁并回填 §1.4；§1.3 发现经用户确认；RCB4 与三层 RCB5 的 D8 估算交用户 | 待启动 |
+| RCB0 | 前置复核 | D5–D7、D9、D10 由用户终裁并回填 §1.4；§1.3 发现经用户确认；RCB4 与三层 RCB5 的 D8 估算交用户 | 已完成（2026-12-07：D5/D6 沿用、D7 确认、D9/D10 确认、D8 暂缓至门控前；§1.3 关键依据本机复核成立——三层来源齐全、工作区 settings.yaml 未提交改动确为 ocr/mode_router/tree_search 三处 enabled: true） |
 | RCB1 | 语料快照构建 | `scripts/benchmark_rcb.py build-corpus` 与 `hotpot-extend` 落地；`rcb1-merged` 快照含且仅含 §3.2 三层文件（repo 24 / hotpotqa 488 / tenk 4，共 516），原 244 篇 hotpotqa 文件名与 SHA256 不变，manifest 逐文件 SHA256 与来源清单一致；§4 构建与续抽单测全绿；redlines 0 违规 | 待启动 |
 | RCB2 | 题集构建与冻结 | 三层草案（72 / 50 / 24）落盘 `cache/benchmarks/rcb/questions/`；`validate` 全绿（schema、计数、同层来源、锚点可验证、零重叠）；用户逐条确认后冻结并写 `freeze_manifest.json` | 待启动 |
 | RCB3 | 运行器扩展与离线单测 | 运行器 records 带 `stratum` / `answerable`、按层聚合、`anchor_hit_norm`、Grounded Accuracy；`benchmark_rcb.py summarize` / `spot-check`；judge 合法 `null` → indeterminate；摄取 `--config-source git:HEAD`；§4 对应单测全绿；既有 benchmark 单测零回归；全量禁网 pytest 全绿 | 待启动 |
