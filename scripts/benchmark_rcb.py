@@ -18,6 +18,17 @@ Offline subcommands over read-only local sources (never network, never model):
                      missing or hash-mismatched file fails the build (non-zero
                      exit). The question set never lives inside the snapshot
                      root (SB frozen spec §3.3 #6).
+- ``summarize``      merge the three layer runs (judge scores already merged
+                     back) into ``rcb_summary.json``: per-stratum / stratum ×
+                     bucket aggregates, the 18 preregistered tests (3 strata ×
+                     3 pairs × 2 metrics, L1 metric per stratum per §3.6,
+                     answerable questions only) under ONE unified Holm
+                     correction, plus official EM / F1 for the hotpotqa layer
+                     (§3.5). Fails unless the runs share the same snapshot
+                     manifest SHA256, collection and config snapshot.
+- ``spot-check``     layered manual spot-check sample (D7): ≥ 15% of each
+                     stratum's judged answerable answers, stratified by label
+                     within the layer, fixed seed.
 
 All zero-network, zero real models; tests run on built-in small fixtures.
 """
@@ -27,6 +38,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import random
 import sys
 from pathlib import Path, PurePosixPath
@@ -39,6 +51,7 @@ for _p in (str(REPO_ROOT / "src"), str(_SCRIPT_DIR)):
         sys.path.insert(0, _p)
 
 import benchmark_sbf_hotpotqa as hq  # noqa: E402  (reuses slugify / unique_slugs / dataset IO)
+import benchmark_sirchmunk_vs_hybrid as runner  # noqa: E402  (reuses aggregate / _binary_series / stats)
 
 RCB_ROOT = REPO_ROOT / "cache" / "benchmarks" / "rcb"
 RCB_QUESTIONS_DIR = RCB_ROOT / "questions"
@@ -790,6 +803,338 @@ def validate_question_set(
 
 
 # ---------------------------------------------------------------------------
+# summarize（§3.6：跨三次运行的 18 项预注册检验统一 Holm）与 spot-check（D7）
+# ---------------------------------------------------------------------------
+
+SPOT_CHECK_SEED = 42
+SPOT_CHECK_MIN_FRACTION = 0.15
+
+#: 18 项预注册检验的按层 L1 指标（§3.6：repo / hotpotqa 用 All-Supporting
+#: Recall@5；tenk 用 anchor_hit_norm）；L2 三层都用 Judge Accuracy。
+L1_METRIC_BY_STRATUM = {
+    "repo": "all_supporting_recall@5",
+    "hotpotqa": "all_supporting_recall@5",
+    "tenk": "anchor_hit_norm",
+}
+
+#: 预注册比较的组对（与 SB 运行器同一组对，复用其常量）。
+_PREREG_PAIRS = runner._PREREG_PAIRS  # noqa: SLF001  同族脚本复用（§3.9）
+
+DEFAULT_FROZEN_QUESTIONS = (
+    RCB_QUESTIONS_DIR / "rcb_repo_frozen.jsonl",
+    RCB_QUESTIONS_DIR / "rcb_hotpotqa_frozen.jsonl",
+    RCB_QUESTIONS_DIR / "rcb_tenk_frozen.jsonl",
+)
+
+
+def load_questions_by_id(paths: Sequence[Path]) -> dict[str, Mapping[str, Any]]:
+    """三层冻结题集合并为 id → question 映射（id 冲突即失败）。"""
+    out: dict[str, Mapping[str, Any]] = {}
+    for path in paths:
+        if not Path(path).is_file():
+            raise CorpusBuildError(f"question file missing: {path}")
+        for question in load_jsonl(Path(path)):
+            qid = str(question.get("id", ""))
+            if not qid:
+                raise CorpusBuildError(f"question without id in {path}")
+            if qid in out:
+                raise CorpusBuildError(f"duplicate question id across sets: {qid}")
+            out[qid] = question
+    return out
+
+
+def _load_run(run_dir: Path) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """读一个 run 目录：config 快照 + records（回填 judge 分数）。
+
+    records 必须全部带 ``stratum``（RCB 运行）；``judge_scores.jsonl`` 缺失
+    即失败（summarize 只在 judge 合并后运行，§3.6）。
+    """
+    config_path = run_dir / "config_snapshot.json"
+    records_path = run_dir / "records.jsonl"
+    scores_path = run_dir / "judge_scores.jsonl"
+    for path in (config_path, records_path, scores_path):
+        if not path.is_file():
+            raise CorpusBuildError(f"run dir missing {path.name}: {run_dir}")
+    config = json.loads(config_path.read_text(encoding="utf-8"))
+    records = [
+        json.loads(line)
+        for line in records_path.read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    runner.apply_judge_scores(records, scores_path)
+    for record in records:
+        if "stratum" not in record:
+            raise CorpusBuildError(
+                f"record missing stratum (RCB runs only): {run_dir} #{record.get('question_id')}"
+            )
+    return config, records
+
+
+def _official_em_f1(
+    records: Sequence[Mapping[str, Any]], questions_by_id: Mapping[str, Mapping[str, Any]]
+) -> dict[str, dict[str, Any]]:
+    """hotpotqa 层官方口径 EM / F1（§3.5）：EM 取 3 轮多数，F1 取逐轮均值。
+
+    用 ``benchmark_sbf_hotpotqa`` 的 SQuAD 风格规范化（去冠词），与运行器自带
+    ``em`` / ``token_f1`` 不同（SBF4：生成式长答案在字符串 EM 下系统性判 0，
+    只作描述、不作主判据）。
+    """
+    by_group: dict[str, list[tuple[list[bool], list[float]]]] = {}
+    for record in records:
+        if record.get("error") or not record.get("answerable", True):
+            continue
+        question = questions_by_id.get(str(record["question_id"]))
+        if question is None:
+            continue
+        reference = str(question.get("reference_answer", ""))
+        if not reference.strip():
+            continue
+        rounds = record.get("rounds") or []
+        em_flags = [hq.hotpot_exact_match(str(rr.get("answer", "")), reference) for rr in rounds]
+        f1_values = [hq.hotpot_token_f1(str(rr.get("answer", "")), reference) for rr in rounds]
+        if em_flags:
+            by_group.setdefault(str(record["group"]), []).append((em_flags, f1_values))
+    out: dict[str, dict[str, Any]] = {}
+    for group, rows in sorted(by_group.items()):
+        out[group] = {
+            "questions": len(rows),
+            "official_em_majority_rate": sum(
+                1 for flags, _ in rows if runner.majority_binary(flags)
+            ) / len(rows),
+            "official_token_f1_mean": sum(
+                sum(f1s) / len(f1s) for _, f1s in rows
+            ) / len(rows),
+        }
+    return out
+
+
+def summarize(
+    run_dirs: Sequence[Path],
+    *,
+    questions_by_id: Mapping[str, Mapping[str, Any]] | None = None,
+    expected_manifest_sha256: str | None = None,
+) -> dict[str, Any]:
+    """跨三次运行统一汇总（§3.6）：18 项检验 + 按（层 ×）组/桶聚合。
+
+    - 三次运行的 ``collection`` / ``git_head`` / ``snapshot_manifest_sha256``
+      必须一致（config 快照核对，不一致即失败）；``snapshot_manifest_sha256``
+      缺失同样失败（RCB 运行经 ``--snapshot-manifest`` 落盘）。
+    - L1 检验指标按层取（:data:`L1_METRIC_BY_STRATUM`），L2 一律 judge；
+      L1 / L2 都只取可答题（§1.3 #11）；18 项一次 Holm 校正。
+    - ``questions_by_id`` 提供时另算 hotpotqa 层官方口径 EM / F1（描述性）。
+    """
+    configs: list[dict[str, Any]] = []
+    all_records: list[dict[str, Any]] = []
+    for run_dir in run_dirs:
+        config, records = _load_run(Path(run_dir))
+        configs.append(config)
+        all_records.extend(records)
+        if len(run_dirs) == 1 and not records:
+            raise CorpusBuildError(f"run has no records: {run_dir}")
+    if not all_records:
+        raise CorpusBuildError("no records in any run dir")
+
+    def _same(field: str) -> Any:
+        values = {str(config.get(field)) for config in configs}
+        if len(values) != 1:
+            raise CorpusBuildError(
+                f"runs disagree on {field}: {sorted(values)} "
+                f"(summarize requires one snapshot / collection / config, §3.6)"
+            )
+        return next(iter(values))
+
+    collection = _same("collection")
+    git_head = _same("git_head")
+    manifest_sha = _same("snapshot_manifest_sha256")
+    if manifest_sha in ("", "None"):
+        raise CorpusBuildError(
+            "config snapshots lack snapshot_manifest_sha256 (run the runner with "
+            "--snapshot-manifest); summarize cannot verify snapshot identity"
+        )
+    if expected_manifest_sha256 is not None and manifest_sha != expected_manifest_sha256:
+        raise CorpusBuildError(
+            f"snapshot manifest sha mismatch: runs={manifest_sha} expected={expected_manifest_sha256}"
+        )
+
+    strata = sorted({str(r["stratum"]) for r in all_records})
+    unknown = [s for s in strata if s not in L1_METRIC_BY_STRATUM]
+    if unknown:
+        raise CorpusBuildError(f"unknown strata in records: {unknown}")
+
+    # 18 项预注册检验：3 层 × 3 组对 × 2 指标，一次 Holm（§3.6）。
+    raw: dict[str, dict[str, Any]] = {}
+    for stratum in strata:
+        l1_metric = L1_METRIC_BY_STRATUM[stratum]
+        for group_a, group_b in _PREREG_PAIRS:
+            for metric in (l1_metric, "judge_accuracy"):
+                key = f"{stratum} :: {group_a} vs {group_b} :: {metric}"
+                series_a = runner._binary_series(  # noqa: SLF001
+                    all_records, group_a, metric, stratum=stratum, answerable_only=True
+                )
+                series_b = runner._binary_series(  # noqa: SLF001
+                    all_records, group_b, metric, stratum=stratum, answerable_only=True
+                )
+                shared = sorted(set(series_a) & set(series_b), key=str)
+                only_a = sum(1 for qid in shared if series_a[qid] and not series_b[qid])
+                only_b = sum(1 for qid in shared if series_b[qid] and not series_a[qid])
+                raw[key] = {
+                    "stratum": stratum,
+                    "group_a": group_a,
+                    "group_b": group_b,
+                    "metric": metric,
+                    "n": len(shared),
+                    "a_only": only_a,
+                    "b_only": only_b,
+                    "p_mcnemar": runner.mcnemar_exact_p(only_a, only_b),
+                    "cohens_h": runner.cohens_h(
+                        sum(series_a[qid] for qid in shared) / len(shared) if shared else 0.0,
+                        sum(series_b[qid] for qid in shared) / len(shared) if shared else 0.0,
+                    ),
+                }
+    adjusted = runner.holm_adjust({key: value["p_mcnemar"] for key, value in raw.items()})
+    tests = []
+    for key, value in raw.items():
+        tests.append({**value, "p_holm": adjusted[key]})
+
+    strata_section: dict[str, Any] = {}
+    for stratum in strata:
+        layer_records = [r for r in all_records if r.get("stratum") == stratum]
+        groups = sorted({str(r["group"]) for r in layer_records})
+        buckets = sorted({str(r["bucket"]) for r in layer_records})
+        # indeterminate 轮：已判定题目（任一轮 judge_correct 非 None）中
+        # judge_correct 为 None 的轮数（§3.6：单列，不算失败）。
+        judged_records = [
+            r
+            for r in layer_records
+            if any(rr.get("judge_correct") is not None for rr in (r.get("rounds") or []))
+        ]
+        indeterminate = sum(
+            1
+            for r in judged_records
+            for rr in (r.get("rounds") or [])
+            if rr.get("judge_correct") is None
+        )
+        section: dict[str, Any] = {
+            "groups": [
+                runner.aggregate(all_records, group=group, stratum=stratum) for group in groups
+            ],
+            "buckets": {
+                bucket: [
+                    runner.aggregate(all_records, group=group, stratum=stratum, bucket=bucket)
+                    for group in groups
+                    if any(
+                        r["group"] == group and r["bucket"] == bucket for r in layer_records
+                    )
+                ]
+                for bucket in buckets
+            },
+            "indeterminate_rounds": indeterminate,
+        }
+        if stratum == "hotpotqa" and questions_by_id is not None:
+            section["official_em_f1"] = _official_em_f1(layer_records, questions_by_id)
+        strata_section[stratum] = section
+
+    return {
+        "runs": [str(Path(d)) for d in run_dirs],
+        "collection": collection,
+        "git_head": git_head,
+        "snapshot_manifest_sha256": manifest_sha,
+        "records": len(all_records),
+        "strata": strata_section,
+        "tests": tests,
+    }
+
+
+def spot_check(
+    run_dir: Path,
+    questions_by_id: Mapping[str, Mapping[str, Any]],
+    *,
+    fraction: float = SPOT_CHECK_MIN_FRACTION,
+    seed: int = SPOT_CHECK_SEED,
+) -> dict[str, Any]:
+    """按层 × 标签分层的人工抽检样本（D7 / §3.6）。
+
+    每层抽 ≥ ``fraction``（默认 15%）的已判定可答回答，层内按组标签均摊；
+    固定 seed 可复现。写 ``spot_check_layered_sample.jsonl`` 与
+    ``spot_check_layered_ids.json``（与 SB 的 ``--spot-check`` 产物文件名不同，
+    互不覆盖）。层内样本数受层内小标签池限制时以实际可抽为准，返回值同时带
+    ``minimums`` 供人工核对。
+    """
+    entries = [
+        json.loads(line)
+        for line in (run_dir / "blind_review.jsonl").read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    judged_keys: set[tuple[str, str, int]] = set()
+    for line in (run_dir / "judge_verdicts.jsonl").read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        record = json.loads(line)
+        judged_keys.add((str(record["label"]), str(record["question_id"]), int(record["round"])))
+    cells: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for entry in entries:
+        key = (str(entry["label"]), str(entry["question_id"]), int(entry["round"]))
+        if key not in judged_keys:
+            continue  # 只抽已判定条目（人工核对 judge 一致率，D7）
+        question = questions_by_id.get(str(entry["question_id"]))
+        if question is None:
+            raise CorpusBuildError(f"question missing from question set: {entry['question_id']}")
+        if not bool(question.get("answerable")):
+            continue  # judge 语义只覆盖可答题
+        stratum = str(question.get("stratum", ""))
+        if stratum not in STRATA_DIRS:
+            raise CorpusBuildError(f"question has illegal stratum: {entry['question_id']}")
+        cells.setdefault((stratum, key[0]), []).append(entry)
+
+    rng = random.Random(seed)
+    sample: list[dict[str, Any]] = []
+    per_stratum: dict[str, int] = {}
+    minimums: dict[str, int] = {}
+    for stratum in sorted({s for s, _ in cells}):
+        pool_count = sum(len(es) for (s, _), es in cells.items() if s == stratum)
+        minimum = max(1, math.ceil(fraction * pool_count))
+        minimums[stratum] = minimum
+        labels = sorted({label for (s, label) in cells if s == stratum})
+        base, extra = divmod(minimum, len(labels))
+        taken = 0
+        for index, label in enumerate(labels):
+            cell = sorted(
+                cells[(stratum, label)],
+                key=lambda e: (str(e["question_id"]), int(e["round"])),
+            )
+            take = min(len(cell), base + (1 if index < extra else 0))
+            sample.extend(rng.sample(cell, take))
+            taken += take
+        per_stratum[stratum] = taken
+    sample.sort(key=lambda e: (str(e["question_id"]), str(e["label"]), int(e["round"])))
+    sample_path = run_dir / "spot_check_layered_sample.jsonl"
+    sample_path.write_text(
+        "".join(
+            json.dumps(
+                {**e, "stratum": questions_by_id[str(e["question_id"])].get("stratum", "")},
+                ensure_ascii=False,
+            )
+            + "\n"
+            for e in sample
+        ),
+        encoding="utf-8",
+    )
+    ids_path = run_dir / "spot_check_layered_ids.json"
+    ids_path.write_text(
+        json.dumps(
+            [
+                [e["label"], e["question_id"], e["round"], questions_by_id[str(e["question_id"])].get("stratum", "")]
+                for e in sample
+            ],
+            ensure_ascii=False,
+            indent=1,
+        ),
+        encoding="utf-8",
+    )
+    return {"sample": len(sample), "per_stratum": per_stratum, "minimums": minimums}
+
+
+# ---------------------------------------------------------------------------
 # CLI（全部离线；数据集下载是单独的用户显式步骤，绝不在此触发）
 # ---------------------------------------------------------------------------
 
@@ -838,6 +1183,36 @@ def main(argv: Sequence[str] | None = None) -> int:
     p_validate.add_argument("--sb1-frozen", type=Path, default=SB1_FROZEN_QUESTIONS)
     p_validate.add_argument("--with-fixtures", action="store_true", help="also check overlap vs tests/fixtures")
     p_validate.add_argument("--no-overlap", action="store_true", help="skip overlap check (e.g. official-only)")
+
+    p_sum = sub.add_parser(
+        "summarize",
+        help="merge layer runs → 18 preregistered tests with unified Holm + per-stratum aggregates (§3.6)",
+    )
+    p_sum.add_argument("--run-dirs", type=Path, action="append", required=True)
+    p_sum.add_argument(
+        "--questions",
+        type=Path,
+        action="append",
+        default=None,
+        help="frozen question JSONL files for official EM/F1 and spot-check strata "
+        "(default: the three RCB frozen sets)",
+    )
+    p_sum.add_argument(
+        "--snapshot-manifest",
+        type=Path,
+        default=None,
+        help="verify the runs' snapshot_manifest_sha256 equals SHA256 of this manifest file",
+    )
+    p_sum.add_argument("--out", type=Path, default=RCB_ROOT / "rcb_summary.json")
+
+    p_spot = sub.add_parser(
+        "spot-check",
+        help="layered (stratum × label) manual spot-check sample, ≥15% per layer (D7)",
+    )
+    p_spot.add_argument("--run-dir", type=Path, required=True)
+    p_spot.add_argument("--questions", type=Path, action="append", required=True)
+    p_spot.add_argument("--fraction", type=float, default=SPOT_CHECK_MIN_FRACTION)
+    p_spot.add_argument("--seed", type=int, default=SPOT_CHECK_SEED)
 
     args = parser.parse_args(argv)
 
@@ -933,6 +1308,47 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(
                 f"question set valid: {len(questions)} questions, "
                 f"layout_artifact anchors {artifacts}, short anchors {shorts}"
+            )
+            return 0
+
+        if args.command == "summarize":
+            question_paths = (
+                [p for p in DEFAULT_FROZEN_QUESTIONS if Path(p).is_file()]
+                if not args.questions
+                else args.questions
+            )
+            questions_by_id = load_questions_by_id(question_paths) if question_paths else None
+            expected_sha = None
+            if args.snapshot_manifest is not None:
+                if not args.snapshot_manifest.is_file():
+                    raise CorpusBuildError(f"snapshot manifest missing: {args.snapshot_manifest}")
+                expected_sha = hashlib.sha256(args.snapshot_manifest.read_bytes()).hexdigest()
+            summary = summarize(
+                args.run_dirs,
+                questions_by_id=questions_by_id,
+                expected_manifest_sha256=expected_sha,
+            )
+            args.out.parent.mkdir(parents=True, exist_ok=True)
+            args.out.write_text(json.dumps(summary, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            indeterminate = {s: v["indeterminate_rounds"] for s, v in summary["strata"].items()}
+            print(
+                f"rcb summary: {summary['records']} records, {len(summary['tests'])} preregistered tests, "
+                f"indeterminate rounds {indeterminate} -> {args.out}"
+            )
+            return 0
+
+        if args.command == "spot-check":
+            questions_by_id = load_questions_by_id(args.questions)
+            result = spot_check(
+                args.run_dir,
+                questions_by_id,
+                fraction=args.fraction,
+                seed=args.seed,
+            )
+            print(
+                f"layered spot-check sample: {result['sample']} -> "
+                f"{args.run_dir / 'spot_check_layered_sample.jsonl'} "
+                f"(per stratum {result['per_stratum']}, minimum {result['minimums']})"
             )
             return 0
     except CorpusBuildError as exc:

@@ -1,4 +1,4 @@
-"""``scripts/benchmark_rcb.py`` 单元测试（RCB1 语料快照与 HotpotQA 续抽）。
+"""``scripts/benchmark_rcb.py`` 单元测试（RCB1 语料快照与 HotpotQA 续抽；RCB3 运行器扩展）。
 
 纯离线：tmp_path 内搭建小型三层来源 fixture（SB1 store + manifest、SBF
 hotpotqa corpus + manifest、tenk PDFs + LB1 manifest、6 题 HotpotQA 数据集），
@@ -7,15 +7,25 @@ hotpotqa corpus + manifest、tenk PDFs + LB1 manifest、6 题 HotpotQA 数据集
 保留冻结 25 题、显式 13/12（测试用小数量注入）、固定 seed 可复现、原
 manifest 标题与文件名逐字不变、slug 冲突追加后缀。零网络、零真实模型、
 零外部数据（不读真实缓存）。
+
+RCB3 追加（SIRCHMUNK_HYBRID_REAL_CORPUS_BENCHMARK_SPEC §3.5–§3.7）：运行器
+``anchor_hit_norm``（D10 规范化 / 短锚点 / 多跳逐文件）、records 带
+``stratum`` / ``answerable``、Grounded Accuracy、按层 / 层 × 桶聚合与题集无
+``stratum`` 时输出逐字一致；``summarize``（18 项检验统一 Holm、只取可答题、
+manifest / collection 一致性、官方口径 EM/F1）与 ``spot-check``（按层 × 标签、
+每层 ≥15%、固定 seed）；judge 合法 null（在 ``test_benchmark_judge_blind.py``）；
+摄取 ``--config-source git:HEAD``（注入 fake git 读取函数）。
 """
 
 from __future__ import annotations
 
 import hashlib
+import importlib
 import importlib.util
 import json
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -848,3 +858,755 @@ class TestCli:
             ]
         )
         assert code == 1
+
+
+# ---------------------------------------------------------------------------
+# RCB3：运行器扩展（stratum / answerable / anchor_hit_norm / grounded / 按层聚合）
+# ---------------------------------------------------------------------------
+
+
+runner = importlib.import_module("benchmark_sirchmunk_vs_hybrid")
+
+
+class _HybridRetriever:
+    """零网络 fake：按给定 RetrievalResult 列表返回（SB 测试同款）。"""
+
+    def __init__(self, results):
+        self.results = results
+
+    def retrieve(self, query, *, collection=None, **kwargs):
+        from types import SimpleNamespace
+
+        return SimpleNamespace(results=list(self.results))
+
+
+def _rcb_question(
+    qid: str = "rq1",
+    *,
+    stratum: str | None = "repo",
+    bucket: str = "exact_identifier",
+    sources: tuple = ("a.md",),
+    anchors: tuple = ("bge reranker model v2 m3",),
+    answerable: bool = True,
+    question_text: str = "真实语料基准里默认精排模型是什么？",
+) -> dict:
+    question = {
+        "id": qid,
+        "bucket": bucket,
+        "lang": "zh",
+        "question": question_text,
+        "expected_sources": list(sources),
+        "evidence_anchors": list(anchors),
+        "reference_answer": "bge-reranker-v2-m3",
+        "answerable": answerable,
+        "source_format": "md",
+    }
+    if stratum is not None:
+        question["stratum"] = stratum
+    return question
+
+
+def _hybrid_components(results):
+    from core.chat.answer_generator import AnswerGenerator
+
+    return {
+        "retriever": _HybridRetriever(results),
+        "generator": AnswerGenerator(_DryGenLLM(), prompt_template="Answer:\n{context}"),
+    }
+
+
+class _DryGenLLM:
+    def chat_stream(self, messages, *, trace=None, **kwargs):
+        yield "dry answer [1]"
+
+
+def _res(rid: str, source: str, text: str, score: float = 1.0):
+    from core.types import RetrievalResult
+
+    return RetrievalResult(chunk_id=rid, score=score, text=text, metadata={"source_path": source})
+
+
+class TestAnchorHitNorm:
+    def test_normalization_cross_line_and_punctuation(self):
+        # §1.3 #9：跨行丢空格 + 括号数字，字母数字规范化后仍命中
+        pairs = [("repo/a.md", "Common\nstock repurchased 95846 shares of common stock outstanding")]
+        assert (
+            runner.anchor_hit_norm(pairs, {"repo/a.md"}, ["Common stock repurchased (95,846) shares"])
+            == 1.0
+        )
+
+    def test_short_and_empty_anchors_not_scored(self):
+        pairs = [("a.md", "some longer text here")]
+        assert runner.anchor_hit_norm(pairs, {"a.md"}, ["tiny"]) is None  # < 20 字母数字
+        assert runner.anchor_hit_norm(pairs, {"a.md"}, []) is None
+        assert runner.anchor_hit_norm(pairs, {"a.md"}, ["   "]) is None
+
+    def test_no_gold_sources_none(self):
+        assert runner.anchor_hit_norm([("a.md", "text")], set(), ["anchor long enough here"]) is None
+
+    def test_single_source_hit_and_miss(self):
+        pairs = [("a.md", "the model is bge reranker model v2 m3 default"), ("b.md", "distractor")]
+        assert runner.anchor_hit_norm(pairs, {"a.md"}, ["bge reranker model v2 m3"]) == 1.0
+        assert runner.anchor_hit_norm(pairs, {"a.md"}, ["completely different anchor text"]) == 0.0
+        # 金标文件没有证据文本（如 DEEP 对 PDF snippet 恒空）→ 未命中
+        assert runner.anchor_hit_norm([("b.md", "distractor")], {"a.md"}, ["bge reranker model v2 m3"]) == 0.0
+
+    def test_multihop_requires_each_source(self):
+        anchors = ["alpha anchor appears here", "beta anchor appears here"]
+        pairs = [("a.md", "alpha anchor appears here"), ("b.md", "nothing relevant")]
+        assert runner.anchor_hit_norm(pairs, {"a.md", "b.md"}, anchors, multihop=True) == 0.0
+        pairs_full = pairs + [("b.md", "and beta anchor appears here too")]
+        assert runner.anchor_hit_norm(pairs_full, {"a.md", "b.md"}, anchors, multihop=True) == 1.0
+
+    def test_multihop_flag_false_takes_any_hit(self):
+        pairs = [("a.md", "alpha anchor appears here"), ("b.md", "nothing relevant")]
+        assert (
+            runner.anchor_hit_norm(pairs, {"a.md", "b.md"}, ["alpha anchor appears here"], multihop=False)
+            == 1.0
+        )
+
+
+class TestRunQuestionStratum:
+    def test_records_stratum_answerable_and_round_metrics(self):
+        results = [_res("c1", "a.md", "default model is bge reranker model v2 m3 ok")]
+        record = runner.run_question(
+            runner.GROUP_HYBRID_PROD, _rcb_question(), _hybrid_components(results), collection="c"
+        )
+        assert record["stratum"] == "repo"
+        assert record["answerable"] is True
+        rr = record["rounds"][0]
+        assert rr["anchor_hit_norm"] == 1.0
+        assert rr["grounded"] is None  # judge 未运行 → None（聚合跳过）
+        # evidence_pairs 保留在 outcome 供逐文件归组
+        assert rr["outcome"]["evidence_pairs"] == [("a.md", "default model is bge reranker model v2 m3 ok")]
+
+    def test_grounded_follows_judge(self):
+        results = [_res("c1", "a.md", "default model is bge reranker model v2 m3 ok")]
+        record = runner.run_question(
+            runner.GROUP_HYBRID_PROD,
+            _rcb_question(),
+            _hybrid_components(results),
+            collection="c",
+            runs=1,
+            judge_fn=lambda q, a, r: True,
+        )
+        assert record["rounds"][0]["grounded"] is True
+        record2 = runner.run_question(
+            runner.GROUP_HYBRID_PROD,
+            _rcb_question(),
+            _hybrid_components(results),
+            collection="c",
+            runs=1,
+            judge_fn=lambda q, a, r: False,
+        )
+        assert record2["rounds"][0]["grounded"] is False
+
+    def test_multihop_anchor_requires_each_source(self):
+        question = _rcb_question(
+            "rm1",
+            bucket="multihop_cross_doc",
+            sources=("a.md", "b.md"),
+            anchors=("alpha anchor appears here", "beta anchor appears here"),
+        )
+        partial = [
+            _res("c1", "a.md", "alpha anchor appears here"),
+            _res("c2", "b.md", "nothing relevant"),
+        ]
+        record = runner.run_question(
+            runner.GROUP_HYBRID_PROD, question, _hybrid_components(partial), collection="c", runs=1
+        )
+        assert record["rounds"][0]["anchor_hit_norm"] == 0.0
+        full = partial + [_res("c3", "b.md", "and beta anchor appears here too", score=0.8)]
+        record2 = runner.run_question(
+            runner.GROUP_HYBRID_PROD, question, _hybrid_components(full), collection="c", runs=1
+        )
+        assert record2["rounds"][0]["anchor_hit_norm"] == 1.0
+
+    def test_stratum_less_output_unchanged(self):
+        """题集无 stratum：records / rounds / outcome 均无 RCB 新键（SB 口径逐字一致）。"""
+        results = [_res("c1", "a.md", "default model is bge reranker model v2 m3 ok")]
+        record = runner.run_question(
+            runner.GROUP_HYBRID_PROD, _rcb_question(stratum=None), _hybrid_components(results), collection="c"
+        )
+        assert set(record.keys()) == {"question_id", "bucket", "group", "rounds"}
+        rr = record["rounds"][0]
+        assert "anchor_hit_norm" not in rr
+        assert "grounded" not in rr
+        assert "evidence_pairs" not in rr["outcome"]
+
+
+class TestRunBenchmarkStratum:
+    def test_error_record_carries_stratum(self, monkeypatch):
+        components = {runner.GROUP_CLOSED_BOOK: {"llm": object()}}
+
+        def boom(llm, question):
+            raise ValueError("backend down")
+
+        monkeypatch.setattr(runner, "run_closed_book", boom)
+        records = runner.run_benchmark(
+            [_rcb_question("qe1")], components, groups=[runner.GROUP_CLOSED_BOOK], collection="c", runs=1
+        )
+        assert records[0]["status"] == "error"
+        assert records[0]["stratum"] == "repo"
+        assert records[0]["answerable"] is True
+
+
+def _agg_round(**overrides):
+    base = {
+        "answer": "ans",
+        "sources": ["a.md"],
+        "em": True,
+        "token_f1": 1.0,
+        "judge_correct": True,
+        "judge_indeterminate": False,
+        "refusal": False,
+        "precision@1": 1.0,
+        "precision@3": 1.0,
+        "precision@5": 1.0,
+        "recall@3": 1.0,
+        "recall@5": 1.0,
+        "recall@10": 1.0,
+        "mrr": 1.0,
+        "ndcg@5": 1.0,
+        "all_supporting_recall@5": 1.0,
+        "anchor_coverage": 1.0,
+        "anchor_hit_norm": 1.0,
+        "grounded": True,
+        "elapsed_ms": 10.0,
+        "outcome": {},
+    }
+    base.update(overrides)
+    return base
+
+
+def _agg_record(qid, group, rounds, *, stratum=None, bucket="exact_identifier", answerable=True):
+    record = {"question_id": qid, "bucket": bucket, "group": group, "rounds": rounds}
+    if stratum is not None:
+        record["stratum"] = stratum
+        record["answerable"] = answerable
+    return record
+
+
+class TestAggregateStratum:
+    def test_stratum_filter_and_output_key(self):
+        records = [
+            _agg_record("q1", "Hybrid-Prod", [_agg_round()] * 3, stratum="repo"),
+            _agg_record("q2", "Hybrid-Prod", [_agg_round()] * 3, stratum="tenk"),
+        ]
+        repo_summary = runner.aggregate(records, group="Hybrid-Prod", stratum="repo")
+        assert repo_summary["questions"] == 1
+        assert repo_summary["stratum"] == "repo"
+        tenk_summary = runner.aggregate(records, group="Hybrid-Prod", stratum="tenk")
+        assert tenk_summary["questions"] == 1
+        # 层 × 桶
+        bucket_summary = runner.aggregate(
+            records, group="Hybrid-Prod", stratum="tenk", bucket="exact_identifier"
+        )
+        assert bucket_summary["questions"] == 1
+        assert runner.aggregate(records, group="Hybrid-Prod", stratum="hotpotqa")["questions"] == 0
+        # 无 stratum 参数：全量（旧口径，输出无 stratum 键）
+        all_summary = runner.aggregate(records, group="Hybrid-Prod")
+        assert all_summary["questions"] == 2
+        assert "stratum" not in all_summary
+
+    def test_anchor_hit_norm_and_grounded_aggregated(self):
+        records = [_agg_record("q1", "Hybrid-Prod", [_agg_round()] * 3, stratum="tenk")]
+        summary = runner.aggregate(records, group="Hybrid-Prod", stratum="tenk")
+        assert summary["metrics"]["anchor_hit_norm"]["mean"] == 1.0
+        assert summary["metrics"]["grounded"]["mean"] == 1.0
+        # grounded 无判定轮（全 None）→ 不出现在 metrics
+        records_none = [
+            _agg_record("q2", "Hybrid-Prod", [_agg_round(grounded=None, judge_correct=None)] * 3, stratum="tenk")
+        ]
+        summary2 = runner.aggregate(records_none, group="Hybrid-Prod", stratum="tenk")
+        assert "grounded" not in summary2["metrics"]
+
+
+class TestBinarySeriesRcb:
+    def test_stratum_answerable_and_none_filters(self):
+        records = [
+            _agg_record("q1", "Hybrid-Prod", [_agg_round(anchor_hit_norm=1.0)] * 3, stratum="tenk"),
+            _agg_record("q2", "Hybrid-Prod", [_agg_round(anchor_hit_norm=0.0)] * 3, stratum="tenk"),
+            _agg_record("q3", "Hybrid-Prod", [_agg_round()] * 3, stratum="tenk"),
+            _agg_record("q4", "Hybrid-Prod", [_agg_round()] * 3, stratum="repo"),
+        ]
+        records[2]["answerable"] = False
+        series = runner._binary_series(
+            records, "Hybrid-Prod", "anchor_hit_norm", stratum="tenk", answerable_only=True
+        )
+        assert set(series) == {"q1", "q2"}
+        # answerable_only=False / stratum=None 恢复旧口径
+        assert runner._binary_series(records, "Hybrid-Prod", "anchor_hit_norm")["q3"] is True
+
+    def test_all_none_rounds_exclude_question(self):
+        records = [
+            _agg_record("q5", "Hybrid-Prod", [_agg_round(anchor_hit_norm=None)] * 3, stratum="tenk")
+        ]
+        assert (
+            runner._binary_series(
+                records, "Hybrid-Prod", "anchor_hit_norm", stratum="tenk", answerable_only=True
+            )
+            == {}
+        )
+
+
+class TestApplyJudgeScoresNull:
+    def test_null_preserved_and_bool_coerced(self, tmp_path):
+        records = [
+            {
+                "question_id": "q1",
+                "group": "Hybrid-Prod",
+                "rounds": [{"judge_correct": None}, {"judge_correct": None}],
+            }
+        ]
+        scores = tmp_path / "judge_scores.jsonl"
+        scores.write_text(
+            "\n".join(
+                [
+                    json.dumps({"question_id": "q1", "group": "Hybrid-Prod", "round": 0, "judge_correct": None}),
+                    json.dumps({"question_id": "q1", "group": "Hybrid-Prod", "round": 1, "judge_correct": True}),
+                ]
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        patched = runner.apply_judge_scores(records, scores)
+        assert patched == 2
+        assert records[0]["rounds"][0]["judge_correct"] is None
+        assert records[0]["rounds"][1]["judge_correct"] is True
+
+
+class TestRunnerCliStratum:
+    def test_dry_run_with_stratum_questions_writes_strata(self, tmp_path):
+        questions = tmp_path / "rcb_questions.jsonl"
+        question = {
+            "id": "rcb-dry-001",
+            "bucket": "exact_identifier",
+            "lang": "en",
+            "question": "which commit version does the repo layer use here",
+            "expected_sources": ["doc0.md"],
+            "evidence_anchors": ["dry run evidence for which commit"],
+            "reference_answer": "doc0",
+            "answerable": True,
+            "source_format": "md",
+            "stratum": "repo",
+        }
+        questions.write_text(json.dumps(question, ensure_ascii=False) + "\n", encoding="utf-8")
+        manifest = tmp_path / "manifest.json"
+        manifest.write_text("{}", encoding="utf-8")
+        code = runner.main(
+            [
+                "--dry-run",
+                "--questions", str(questions),
+                "--output-dir", str(tmp_path / "out"),
+                "--run-id", "r1",
+                "--runs", "1",
+                "--snapshot-manifest", str(manifest),
+            ]
+        )
+        assert code == 0
+        records = [
+            json.loads(line)
+            for line in (tmp_path / "out" / "r1" / "records.jsonl").read_text(encoding="utf-8").splitlines()
+            if line.strip()
+        ]
+        hybrid = [r for r in records if r["group"] == "Hybrid-Prod"][0]
+        assert hybrid["stratum"] == "repo" and hybrid["answerable"] is True
+        assert hybrid["rounds"][0]["anchor_hit_norm"] == 1.0  # doc0.md 证据命中锚点
+        summary = json.loads((tmp_path / "out" / "r1" / "summary.json").read_text(encoding="utf-8"))
+        assert "strata" in summary
+        assert summary["strata"]["repo"]["groups"]
+        assert "exact_identifier" in summary["strata"]["repo"]["buckets"]
+        config = json.loads((tmp_path / "out" / "r1" / "config_snapshot.json").read_text(encoding="utf-8"))
+        assert config["snapshot_manifest_sha256"] == hashlib.sha256(manifest.read_bytes()).hexdigest()
+
+    def test_dry_run_without_stratum_has_no_strata(self, tmp_path):
+        code = runner.main(
+            ["--dry-run", "--output-dir", str(tmp_path / "out"), "--run-id", "r2", "--runs", "1"]
+        )
+        assert code == 0
+        summary = json.loads((tmp_path / "out" / "r2" / "summary.json").read_text(encoding="utf-8"))
+        assert "strata" not in summary
+
+
+# ---------------------------------------------------------------------------
+# RCB3：summarize（18 项检验统一 Holm）与 spot-check（按层 × 标签）
+# ---------------------------------------------------------------------------
+
+
+MANIFEST_SHA = "a" * 64
+
+
+def _sum_round(*, asr=1.0, anchor=1.0, judge=True):
+    return {
+        "answer": "ans",
+        "sources": ["a.md"],
+        "em": True,
+        "token_f1": 1.0,
+        "refusal": False,
+        "all_supporting_recall@5": asr,
+        "anchor_hit_norm": anchor,
+        "judge_correct": judge,
+        "judge_indeterminate": judge is None,
+        "elapsed_ms": 10.0,
+        "outcome": {},
+    }
+
+
+def _sum_record(qid, group, stratum, *, bucket="exact_identifier", answerable=True, rounds=None):
+    return {
+        "question_id": qid,
+        "bucket": bucket,
+        "group": group,
+        "stratum": stratum,
+        "answerable": answerable,
+        "rounds": rounds if rounds is not None else [_sum_round()] * 3,
+    }
+
+
+def _write_run(run_dir: Path, *, records, collection="sb_rcb1-merged", git_head="abc1234", manifest_sha=MANIFEST_SHA, scores=()):
+    run_dir.mkdir(parents=True, exist_ok=True)
+    config = {
+        "collection": collection,
+        "git_head": git_head,
+        "snapshot_manifest_sha256": manifest_sha,
+        "questions_sha256": "q" * 64,
+    }
+    (run_dir / "config_snapshot.json").write_text(json.dumps(config), encoding="utf-8")
+    (run_dir / "records.jsonl").write_text(
+        "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in records), encoding="utf-8"
+    )
+    (run_dir / "judge_scores.jsonl").write_text(
+        "".join(json.dumps(s, ensure_ascii=False) + "\n" for s in scores), encoding="utf-8"
+    )
+
+
+def _default_runs(tmp_path: Path) -> list[Path]:
+    """三个 run 目录：每层 Prod 全对、FAST 全错、DEEP 全对；repo 含 1 道不可答题。"""
+    prod, fast, deep = "Hybrid-Prod", "Sirchmunk-FAST", "Sirchmunk-DEEP"
+    repo_records = [
+        _sum_record("rq1", g, "repo", rounds=[_sum_round(asr=1.0 if g == prod else 0.0)] * 3)
+        for g in (prod, fast, deep)
+    ] + [
+        _sum_record("rq2", g, "repo", answerable=False, rounds=[_sum_round(judge=None)] * 3)
+        for g in (prod, fast)
+    ]
+    tenk_records = [
+        _sum_record(
+            "tq1",
+            g,
+            "tenk",
+            rounds=[_sum_round(anchor=1.0 if g in (prod, deep) else 0.0)] * 3,
+        )
+        for g in (prod, fast, deep)
+    ]
+    hotpot_records = [
+        _sum_record("hq1", g, "hotpotqa", bucket="bridge", rounds=[_sum_round(asr=1.0 if g == prod else 0.0)] * 3)
+        for g in (prod, fast)
+    ] + [
+        # 真正的 indeterminate：可答、已判定（有非 None 轮）但部分轮为 null
+        _sum_record(
+            "hq2",
+            g,
+            "hotpotqa",
+            bucket="comparison",
+            rounds=[_sum_round(asr=1.0), _sum_round(asr=1.0, judge=None), _sum_round(asr=1.0)],
+        )
+        for g in (prod, fast)
+    ]
+    run_specs = [
+        ("run-repo", repo_records),
+        ("run-tenk", tenk_records),
+        ("run-hotpotqa", hotpot_records),
+    ]
+    run_dirs = []
+    for name, records in run_specs:
+        run_dir = tmp_path / name
+        _write_run(run_dir, records=records)
+        run_dirs.append(run_dir)
+    return run_dirs
+
+
+class TestSummarize:
+    def test_18_tests_unified_holm_answerable_only(self, tmp_path):
+        run_dirs = _default_runs(tmp_path)
+        summary = rcb.summarize(run_dirs)
+        tests = summary["tests"]
+        assert len(tests) == 18
+        by_key = {(t["stratum"], t["group_a"], t["group_b"], t["metric"]): t for t in tests}
+        # repo 层 L1：可答题只有 rq1（rq2 不可答被排除）→ n=1，a_only=1
+        repo_l1 = by_key[("repo", "Hybrid-Prod", "Sirchmunk-FAST", "all_supporting_recall@5")]
+        assert repo_l1["n"] == 1 and repo_l1["a_only"] == 1 and repo_l1["b_only"] == 0
+        # tenk 层 L1 指标是 anchor_hit_norm（D10），FAST 全 0 → 1:0
+        tenk_l1 = by_key[("tenk", "Hybrid-Prod", "Sirchmunk-FAST", "anchor_hit_norm")]
+        assert tenk_l1["n"] == 1 and tenk_l1["a_only"] == 1
+        # hotpotqa 层 L1 用 all_supporting_recall@5
+        hotpot_l1 = by_key[("hotpotqa", "Hybrid-Prod", "Sirchmunk-FAST", "all_supporting_recall@5")]
+        assert hotpot_l1["a_only"] == 1
+        # L2 三层都是 judge_accuracy，且 Holm 已回填
+        assert {t["metric"] for t in tests} == {"all_supporting_recall@5", "anchor_hit_norm", "judge_accuracy"}
+        assert all("p_holm" in t and t["p_holm"] >= t["p_mcnemar"] for t in tests)
+        # 按（层 ×）组/桶聚合与 indeterminate 单列（rq2 不可答、judge 未运行，
+        # 不算 indeterminate；hq2 可答且已判定、1/3 轮 null → 2 组 × 1 轮）
+        assert summary["strata"]["repo"]["indeterminate_rounds"] == 0
+        assert summary["strata"]["hotpotqa"]["indeterminate_rounds"] == 2
+        assert [g["group"] for g in summary["strata"]["tenk"]["groups"]] == [
+            "Hybrid-Prod",
+            "Sirchmunk-DEEP",
+            "Sirchmunk-FAST",
+        ]
+        assert summary["snapshot_manifest_sha256"] == MANIFEST_SHA
+
+    def test_official_em_f1_uses_article_stripping(self, tmp_path):
+        run_dir = tmp_path / "run-hotpotqa"
+        records = [
+            _sum_record(
+                "hq1",
+                "Hybrid-Prod",
+                "hotpotqa",
+                bucket="bridge",
+                rounds=[
+                    _sum_round(asr=1.0, judge=True),
+                    _sum_round(asr=1.0, judge=True),
+                    _sum_round(asr=1.0, judge=True),
+                ],
+            )
+        ]
+        for rr in records[0]["rounds"]:
+            rr["answer"] = "the Seine"
+        _write_run(run_dir, records=records)
+        questions_by_id = {"hq1": {"reference_answer": "Seine", "answerable": True, "stratum": "hotpotqa"}}
+        summary = rcb.summarize([run_dir], questions_by_id=questions_by_id)
+        official = summary["strata"]["hotpotqa"]["official_em_f1"]["Hybrid-Prod"]
+        # 官方口径去冠词后 "the Seine" == "Seine"（运行器自带 EM 会判 0，SBF4 发现）
+        assert official["official_em_majority_rate"] == 1.0
+        assert official["official_token_f1_mean"] == 1.0
+        assert official["questions"] == 1
+
+    def test_disagreeing_runs_fail(self, tmp_path):
+        run_dirs = _default_runs(tmp_path)
+        good = rcb.summarize(run_dirs)
+        assert good["collection"] == "sb_rcb1-merged"
+        # collection 不一致
+        other = tmp_path / "run-other"
+        _write_run(other, records=[_sum_record("x1", "Hybrid-Prod", "repo")], collection="sb_other")
+        with pytest.raises(rcb.CorpusBuildError, match="collection"):
+            rcb.summarize([*run_dirs, other])
+        # manifest SHA 缺失
+        no_manifest = tmp_path / "run-nomanifest"
+        _write_run(no_manifest, records=[_sum_record("x1", "Hybrid-Prod", "repo")], manifest_sha="")
+        with pytest.raises(rcb.CorpusBuildError, match="snapshot_manifest_sha256"):
+            rcb.summarize([no_manifest])
+        # 与期望 manifest 不一致
+        with pytest.raises(rcb.CorpusBuildError, match="mismatch"):
+            rcb.summarize(run_dirs, expected_manifest_sha256="b" * 64)
+
+    def test_record_missing_stratum_fails(self, tmp_path):
+        run_dir = tmp_path / "run-bad"
+        bad = _sum_record("x1", "Hybrid-Prod", "repo")
+        del bad["stratum"]
+        _write_run(run_dir, records=[bad])
+        with pytest.raises(rcb.CorpusBuildError, match="stratum"):
+            rcb.summarize([run_dir])
+
+
+class TestSpotCheckLayered:
+    def _env(self, tmp_path: Path, *, n_repo=20, n_tenk=10):
+        run_dir = tmp_path / "run"
+        run_dir.mkdir()
+        questions: dict[str, dict] = {}
+        entries, verdicts = [], []
+        counter = 0
+        for stratum, count in (("repo", n_repo), ("tenk", n_tenk)):
+            for i in range(count):
+                qid = f"{stratum}-q{i}"
+                label = f"Response-{'A' if i % 2 == 0 else 'B'}"
+                questions[qid] = {"answerable": True, "stratum": stratum}
+                entries.append(
+                    {"label": label, "question_id": qid, "question": f"问题 {counter}？", "round": 0, "answer": "答"}
+                )
+                verdicts.append({"label": label, "question_id": qid, "round": 0, "judge_correct": True})
+                counter += 1
+        # 不可答题与未判定条目不进样本
+        questions["repo-unans"] = {"answerable": False, "stratum": "repo"}
+        entries.append({"label": "Response-A", "question_id": "repo-unans", "question": "x", "round": 0, "answer": "y"})
+        questions["repo-unjudged"] = {"answerable": True, "stratum": "repo"}
+        entries.append({"label": "Response-A", "question_id": "repo-unjudged", "question": "x", "round": 0, "answer": "y"})
+        (run_dir / "blind_review.jsonl").write_text(
+            "".join(json.dumps(e, ensure_ascii=False) + "\n" for e in entries), encoding="utf-8"
+        )
+        (run_dir / "judge_verdicts.jsonl").write_text(
+            "".join(json.dumps(v, ensure_ascii=False) + "\n" for v in verdicts), encoding="utf-8"
+        )
+        return run_dir, questions
+
+    def test_layered_minimum_stratified_and_reproducible(self, tmp_path):
+        run_dir, questions = self._env(tmp_path)
+        result = rcb.spot_check(run_dir, questions)
+        # ≥15%：repo ⌈20×0.15⌉=3，tenk ⌈10×0.15⌉=2
+        assert result["minimums"] == {"repo": 3, "tenk": 2}
+        assert result["per_stratum"] == {"repo": 3, "tenk": 2}
+        assert result["sample"] == 5
+        rows = [
+            json.loads(line)
+            for line in (run_dir / "spot_check_layered_sample.jsonl").read_text(encoding="utf-8").splitlines()
+        ]
+        assert all(row["stratum"] in ("repo", "tenk") for row in rows)
+        assert all(row["question_id"] not in ("repo-unans", "repo-unjudged") for row in rows)
+        ids = json.loads((run_dir / "spot_check_layered_ids.json").read_text(encoding="utf-8"))
+        assert len(ids) == 5 and all(len(entry) == 4 for entry in ids)
+        # 固定 seed 可复现
+        again = rcb.spot_check(run_dir, questions)
+        assert (run_dir / "spot_check_layered_sample.jsonl").read_text(encoding="utf-8") == (
+            run_dir / "spot_check_layered_sample.jsonl"
+        ).read_text(encoding="utf-8")
+        assert again["sample"] == 5
+
+    def test_unknown_question_fails(self, tmp_path):
+        run_dir, questions = self._env(tmp_path)
+        del questions["repo-q0"]
+        with pytest.raises(rcb.CorpusBuildError, match="missing from question set"):
+            rcb.spot_check(run_dir, questions)
+
+
+class TestRcbCliSummarizeSpotCheck:
+    def test_summarize_and_spot_check_end_to_end(self, tmp_path):
+        run_dirs = _default_runs(tmp_path / "runs")
+        out = tmp_path / "rcb_summary.json"
+        code = rcb.main(
+            [
+                "summarize",
+                "--run-dirs", str(run_dirs[0]),
+                "--run-dirs", str(run_dirs[1]),
+                "--run-dirs", str(run_dirs[2]),
+                "--out", str(out),
+            ]
+        )
+        assert code == 0
+        summary = json.loads(out.read_text(encoding="utf-8"))
+        assert len(summary["tests"]) == 18
+        # spot-check：题集文件 + run 目录
+        questions_file = tmp_path / "questions.jsonl"
+        rows = []
+        for stratum, count in (("repo", 20), ("tenk", 10)):
+            for i in range(count):
+                rows.append(
+                    {
+                        "id": f"{stratum}-q{i}",
+                        "bucket": "exact_identifier",
+                        "lang": "zh",
+                        "question": f"问题 {stratum} {i} 是什么？",
+                        "expected_sources": ["a.md"],
+                        "evidence_anchors": ["锚点文本"],
+                        "reference_answer": "答",
+                        "answerable": True,
+                        "source_format": "md",
+                        "stratum": stratum,
+                    }
+                )
+        questions_file.write_text(
+            "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8"
+        )
+        # run 目录里需要 blind_review / judge_verdicts（与 spot-check 对齐）
+        run_dir = run_dirs[0]
+        entries, verdicts = [], []
+        for stratum, count in (("repo", 20), ("tenk", 10)):
+            for i in range(count):
+                label = f"Response-{'A' if i % 2 == 0 else 'B'}"
+                entries.append(
+                    {"label": label, "question_id": f"{stratum}-q{i}", "question": "问题？", "round": 0, "answer": "答"}
+                )
+                verdicts.append({"label": label, "question_id": f"{stratum}-q{i}", "round": 0, "judge_correct": True})
+        (run_dir / "blind_review.jsonl").write_text(
+            "".join(json.dumps(e, ensure_ascii=False) + "\n" for e in entries), encoding="utf-8"
+        )
+        (run_dir / "judge_verdicts.jsonl").write_text(
+            "".join(json.dumps(v, ensure_ascii=False) + "\n" for v in verdicts), encoding="utf-8"
+        )
+        code = rcb.main(
+            ["spot-check", "--run-dir", str(run_dir), "--questions", str(questions_file)]
+        )
+        assert code == 0
+        assert (run_dir / "spot_check_layered_sample.jsonl").is_file()
+
+    def test_summarize_cli_error_returns_1(self, tmp_path):
+        run_dir = tmp_path / "run-empty"
+        run_dir.mkdir()
+        code = rcb.main(["summarize", "--run-dirs", str(run_dir), "--out", str(tmp_path / "s.json")])
+        assert code == 1
+
+
+# ---------------------------------------------------------------------------
+# RCB3：摄取 --config-source git:HEAD（D5，注入 fake git 读取函数）
+# ---------------------------------------------------------------------------
+
+
+ingest = importlib.import_module("benchmark_ingest_sb_corpus")
+
+
+class TestIngestConfigSource:
+    def test_workspace_reads_file_no_commit(self, tmp_path):
+        root = tmp_path / "repo"
+        (root / "config").mkdir(parents=True)
+        (root / "config" / "settings.yaml").write_text("llm:\n  model: x\n", encoding="utf-8")
+        text, commit = ingest.read_config_text("workspace", repo_root=root)
+        assert text == "llm:\n  model: x\n"
+        assert commit is None
+
+    def test_git_head_uses_injected_runner(self):
+        calls = []
+
+        def fake_git(args, repo_root):
+            calls.append(args)
+            if "show" in args:
+                return SimpleNamespace(stdout="persist_path: ./data/db/chroma\n")
+            return SimpleNamespace(stdout="deadbeef123\n")
+
+        text, commit = ingest.read_config_text("git:HEAD", runner=fake_git)
+        assert commit == "deadbeef123"
+        assert "persist_path: ./data/db/chroma" in text
+        assert calls == [
+            ["git", "show", "HEAD:config/settings.yaml"],
+            ["git", "rev-parse", "HEAD"],
+        ]
+
+    def test_unknown_source_raises(self):
+        with pytest.raises(ValueError, match="config-source"):
+            ingest.read_config_text("git:main")
+
+    def test_overrides_collection_and_allowed_roots(self):
+        config = (
+            "vector_store:\n"
+            "  persist_path: ./data/db/chroma\n"
+            "agentic_search:\n"
+            "  allowed_roots:\n"
+            "    - ./data/documents\n"
+            "    - ./data/uploads\n"
+            "  denied_substrings:\n"
+            "    - ../\n"
+        )
+        out, error = ingest.apply_benchmark_overrides(config, collection="sb_rcb1-merged")
+        assert error is None
+        assert "collection: sb_rcb1-merged" in out
+        assert "- .   # SB: snapshot root" in out
+        assert "./data/documents" not in out
+
+    def test_overrides_sidecar_url_and_missing_anchor(self):
+        config = (
+            "vector_store:\n"
+            "  persist_path: ./data/db/chroma\n"
+            "agentic_search:\n"
+            "  base_url: http://127.0.0.1:8584\n"
+            "  allowed_roots:\n"
+            "    - ./data/documents\n"
+            "    - ./data/uploads\n"
+            "  denied_substrings:\n"
+            "    - ../\n"
+        )
+        out, error = ingest.apply_benchmark_overrides(
+            config, collection="c", sidecar_url="http://127.0.0.1:8599"
+        )
+        assert error is None
+        assert "base_url: http://127.0.0.1:8599" in out
+        _, missing = ingest.apply_benchmark_overrides("nothing", collection="c")
+        assert missing is not None and "persist_path" in missing

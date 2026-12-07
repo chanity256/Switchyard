@@ -3,6 +3,11 @@
 纯离线：verdict 解析（严格 JSON / 围栏 / null / 畸形）、去盲合并
 （label → group、answerable 过滤）、人工抽检分层抽样（固定 seed、
 ≥15% 下限）。真实 LLM 调用走 ``RAG_BENCHMARK_LIVE`` 门控，不在单测内。
+
+RCB3 新增（SIRCHMUNK_HYBRID_REAL_CORPUS_BENCHMARK_SPEC §3.6 / §1.3 #12）：
+合法 ``{"correct": null}`` → ``judge_correct: null``、计 indeterminate、
+不算失败、不重试；网络错误与非法 JSON 仍记失败；``merge_scores`` 原样
+传递 null。既有用例不改（null 在 ``_parse_verdict`` 仍为 ``None``）。
 """
 
 from __future__ import annotations
@@ -143,3 +148,116 @@ class TestSpotCheck:
         assert keys == {(label, qid, rnd) for label, qid, rnd in ids}
         again_path, _ = jb.export_spot_check(run_dir, 10)
         assert again_path.read_text(encoding="utf-8") == sample_path.read_text(encoding="utf-8")
+
+
+# ---------------------------------------------------------------------------
+# RCB3：合法 null → indeterminate（不算失败、不重试；网络/非法 JSON 仍失败）
+# ---------------------------------------------------------------------------
+
+
+class TestIndeterminateNull:
+    @staticmethod
+    def _entry(qid: str = "q1") -> dict:
+        return {
+            "label": "Response-A",
+            "question_id": qid,
+            "question": f"问题 {qid}？",
+            "round": 0,
+            "answer": "答案",
+        }
+
+    def test_parse_verdict_ex_distinguishes_null_from_malformed(self):
+        assert jb._parse_verdict_ex('{"correct": null}') == (None, True)
+        assert jb._parse_verdict_ex('{"correct": true}') == (True, False)
+        assert jb._parse_verdict_ex('{"correct": false}') == (False, False)
+        assert jb._parse_verdict_ex("垃圾") == (None, False)
+        assert jb._parse_verdict_ex('{"other": 1}') == (None, False)
+        assert jb._parse_verdict_ex('{"correct": "yes"}') == (None, False)
+        # 既有 _parse_verdict 口径不变（null 仍为 None，既有用例不改）
+        assert jb._parse_verdict('{"correct": null}') is None
+        assert jb._parse_verdict('{"correct": true}') is True
+
+    def test_judge_one_returns_sentinel_for_legal_null(self):
+        class NullLLM:
+            def chat_stream(self, messages, *, trace=None, **kwargs):
+                yield '{"correct": null}'
+
+        assert jb.judge_one(NullLLM(), "问题？", "参考", "候选") == jb.VERDICT_NULL
+
+    def test_run_judging_writes_null_counts_judged_not_failed(self, tmp_path):
+        class NullLLM:
+            def chat_stream(self, messages, *, trace=None, **kwargs):
+                yield '{"correct": null}'
+
+        verdicts_path = tmp_path / "verdicts.jsonl"
+        counts = jb.run_judging(
+            NullLLM(), [self._entry()], {"q1": _question("q1")}, verdicts_path, concurrency=1
+        )
+        assert counts["judged"] == 1
+        assert counts["failed"] == 0
+        row = json.loads(verdicts_path.read_text(encoding="utf-8").strip())
+        assert row["judge_correct"] is None
+
+    def test_run_judging_legal_null_not_retried(self, tmp_path):
+        class NullLLM:
+            def __init__(self):
+                self.calls = 0
+
+            def chat_stream(self, messages, *, trace=None, **kwargs):
+                self.calls += 1
+                yield '{"correct": null}'
+
+        llm = NullLLM()
+        counts = jb.run_judging(
+            llm, [self._entry()], {"q1": _question("q1")}, tmp_path / "v.jsonl", concurrency=1
+        )
+        assert llm.calls == 1  # 合法 null 是有效判定，不重试
+        assert counts["judged"] == 1 and counts["failed"] == 0
+
+    def test_run_judging_malformed_json_still_fails(self, tmp_path):
+        class BadLLM:
+            def chat_stream(self, messages, *, trace=None, **kwargs):
+                yield "完全不是 JSON"
+
+        verdicts_path = tmp_path / "v.jsonl"
+        counts = jb.run_judging(
+            BadLLM(), [self._entry()], {"q1": _question("q1")}, verdicts_path, concurrency=1
+        )
+        assert counts["judged"] == 0 and counts["failed"] == 1
+        assert verdicts_path.read_text(encoding="utf-8") == ""
+
+    def test_run_judging_network_error_still_fails(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(jb.time, "sleep", lambda seconds: None)
+
+        class BoomLLM:
+            def chat_stream(self, messages, *, trace=None, **kwargs):
+                raise RuntimeError("TLS handshake failed")
+                yield  # pragma: no cover
+
+        counts = jb.run_judging(
+            BoomLLM(), [self._entry()], {"q1": _question("q1")}, tmp_path / "v.jsonl", concurrency=1
+        )
+        assert counts["judged"] == 0 and counts["failed"] == 1
+
+    def test_merge_scores_preserves_null(self, tmp_path):
+        run_dir = tmp_path / "run"
+        run_dir.mkdir()
+        (run_dir / "blind_key.json").write_text(
+            json.dumps({"Response-A": "Sirchmunk-FAST"}), encoding="utf-8"
+        )
+        (run_dir / "judge_verdicts.jsonl").write_text(
+            "\n".join(
+                [
+                    json.dumps({"label": "Response-A", "question_id": "q1", "round": 0, "judge_correct": None}),
+                    json.dumps({"label": "Response-A", "question_id": "q1", "round": 1, "judge_correct": True}),
+                ]
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        scores_path = jb.merge_scores(run_dir, {"q1": _question("q1")})
+        rows = [json.loads(line) for line in scores_path.read_text(encoding="utf-8").splitlines()]
+        assert rows == [
+            {"question_id": "q1", "group": "Sirchmunk-FAST", "round": 0, "judge_correct": None},
+            {"question_id": "q1", "group": "Sirchmunk-FAST", "round": 1, "judge_correct": True},
+        ]

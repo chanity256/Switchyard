@@ -23,6 +23,13 @@ Grounded Accuracy / 拒答准确率 / 误引用率，``indeterminate`` 单列不
 bootstrap 95% CI（1000 次，固定 seed）；6 个预注册比较的精确 McNemar
 + Holm 校正；Cohen's h。
 
+RCB 扩展（SIRCHMUNK_HYBRID_REAL_CORPUS_BENCHMARK_SPEC §3.5 / RCB3）：题集
+带 ``stratum`` 时 records 追加 ``stratum`` / ``answerable``，逐轮追加
+``anchor_hit_norm``（D10 字母数字规范化 + 多跳逐文件命中）与 ``grounded``
+（Grounded Accuracy，接入 :func:`grounded`），summary 追加按层 / 层 × 桶
+聚合与 ``--snapshot-manifest`` 哈希；**题集无 ``stratum`` 时输出与 SB 口径
+逐字一致**（新增字段一概不出现）。
+
 产物：``cache/benchmarks/sb/<run_id>/``（records.jsonl + summary.json +
 config_snapshot.json，密钥不落盘）。
 """
@@ -75,6 +82,8 @@ __all__ = [
     "token_f1",
     "is_refusal",
     "grounded",
+    "normalize_alnum",
+    "anchor_hit_norm",
     "majority_binary",
     "bootstrap_ci",
     "mcnemar_exact_p",
@@ -149,6 +158,9 @@ PREREGISTERED_COMPARISONS = tuple(
 
 #: 题面最短长度（§3.3 #7：Sirchmunk 对问候类极短输入会短路）。
 MIN_QUESTION_CHARS = 8
+
+#: 规范化锚点的最短字母数字长度（RCB D10：更短的锚点不计分）。
+ANCHOR_NORM_MIN_CHARS = 20
 
 _REFUSAL_MARKERS = (
     "无法回答",
@@ -344,6 +356,52 @@ def is_refusal(answer: Any) -> bool:
 def grounded(answer_correct: bool, evidence_texts: Sequence[str], anchors: Sequence[str]) -> bool:
     """Grounded = 答对且引用中至少一条含锚点（§3.5）。"""
     return bool(answer_correct) and anchor_coverage(evidence_texts, anchors) > 0.0
+
+
+def normalize_alnum(text: str) -> str:
+    """D10 规范化：只保留字母数字并转小写（与 RCB 校验器同口径）。
+
+    跨行丢空格（``andrestructuring``）、标点与空白差异均不影响命中。
+    """
+    return "".join(ch for ch in str(text).lower() if ch.isalnum())
+
+
+def anchor_hit_norm(
+    evidence_pairs: Sequence[tuple[str, str]],
+    gold_sources: set[str],
+    anchors: Sequence[str],
+    *,
+    multihop: bool = False,
+) -> float | None:
+    """规范化锚点命中（RCB D10 / §3.5）：证据按来源文件归组后逐文件判定。
+
+    - 锚点与证据文本都经 :func:`normalize_alnum` 后做子串匹配；
+    - 规范化后不足 ``ANCHOR_NORM_MIN_CHARS`` 的锚点不计分；
+    - 单文件题：该文件的证据命中至少一条合格锚点记 1；
+    - 多跳题（``multihop=True``，即 ``expected_sources`` 多于一份文件）：每个
+      金标文件的证据中各命中至少一条才记 1，否则 0（D10）；
+    - 无合格锚点或金标为空 → ``None``（不计分，聚合与统计跳过）；
+    - 金标文件没有任何证据文本（如 DEEP 对 PDF 的 snippet 恒空）→ 该文件未命中。
+
+    ``evidence_pairs`` 为 (来源文件, 证据文本) 序列：Hybrid 取引用的
+    ``source`` / ``text``，Sirchmunk 取 citations 的 ``source`` / ``text``。
+    """
+    eligible = [a for a in (normalize_alnum(x) for x in anchors) if len(a) >= ANCHOR_NORM_MIN_CHARS]
+    if not eligible or not gold_sources:
+        return None
+    by_source: dict[str, str] = {}
+    for source, text in evidence_pairs:
+        key = normalize_source(source)
+        if key:
+            by_source[key] = by_source.get(key, "") + normalize_alnum(text)
+
+    def _file_hit(source: str) -> bool:
+        haystack = by_source.get(normalize_source(source), "")
+        return any(anchor in haystack for anchor in eligible)
+
+    if multihop:
+        return 1.0 if all(_file_hit(s) for s in gold_sources) else 0.0
+    return 1.0 if any(_file_hit(s) for s in gold_sources) else 0.0
 
 
 # ---------------------------------------------------------------------------
@@ -609,6 +667,7 @@ def run_closed_book(llm: Any, question: str) -> dict[str, Any]:
         "answer": answer,
         "sources": [],
         "evidence_texts": [],
+        "evidence_pairs": [],
         "elapsed_ms": (time.perf_counter() - started) * 1000.0,
         "llm_tokens": None,
     }
@@ -627,6 +686,18 @@ def run_hybrid(
     retrieval_ms = (time.perf_counter() - started) * 1000.0
     selected = generator.select(results)
     citations = generator.citations(results)
+    if citations:
+        evidence_pairs = [(str(c.source), str(c.text)) for c in citations]
+    else:
+        evidence_pairs = [
+            (
+                str(r.metadata.get("source_path", ""))
+                if isinstance(getattr(r, "metadata", None), Mapping)
+                else "",
+                str(getattr(r, "text", "")),
+            )
+            for r in selected
+        ]
     gen_started = time.perf_counter()
     answer = _collect_stream(generator.stream(question, results))
     generation_ms = (time.perf_counter() - gen_started) * 1000.0
@@ -634,6 +705,7 @@ def run_hybrid(
         "answer": answer,
         "sources": hybrid_sources(results),
         "evidence_texts": [c.text for c in citations] or [r.text for r in selected],
+        "evidence_pairs": evidence_pairs,
         "elapsed_ms": retrieval_ms + generation_ms,
         "stages": {"retrieval_ms": retrieval_ms, "generation_ms": generation_ms},
         "llm_tokens": None,
@@ -691,6 +763,10 @@ def run_sirchmunk(
         "sources_a1": sirchmunk_sources_a1(citations),
         "sources_a2": sirchmunk_sources_a2(citations, agentic.get("evidence_files") or []),
         "evidence_texts": [str(c.get("text") or "") for c in citations],
+        "evidence_pairs": [
+            (str(c.get("source") or c.get("source_path") or ""), str(c.get("text") or ""))
+            for c in citations
+        ],
         "elapsed_ms": elapsed_ms,
         "sidecar_elapsed_ms": agentic.get("elapsed_ms"),
         "llm_call_count": agentic.get("llm_call_count"),
@@ -720,11 +796,17 @@ def run_question(
 
     ``group_label``（SBF Suite C）：仅改写记录里的 ``group`` 标签（如
     ``Hybrid-Prod`` → ``Hybrid-Stale``），分发仍按 ``group`` 进行。
+
+    RCB（题集带 ``stratum``，§3.5 / D10）：记录追加 ``stratum`` / ``answerable``；
+    逐轮追加 ``anchor_hit_norm``（多跳 = ``expected_sources`` 多于一份）与
+    ``grounded``（judge 判对且证据命中锚点，judge 未运行时为 ``None``）。
+    题集无 ``stratum`` 时不加任何键（SB 口径逐字一致）。
     """
     text = str(question["question"])
     anchors = list(question.get("evidence_anchors", []))
     reference = str(question["reference_answer"])
     answerable = bool(question["answerable"])
+    has_stratum = "stratum" in question
     gold = gold_sources if gold_sources is not None else set(
         normalize_source(s) for s in question.get("expected_sources", [])
     )
@@ -754,6 +836,10 @@ def run_question(
         else:
             raise ValueError(f"unknown group: {group!r}")
         wall_ms = (time.perf_counter() - started) * 1000.0
+        if not has_stratum:
+            # SB 口径 records 逐字不变（RCB3）：evidence_pairs 仅供 RCB 的
+            # anchor_hit_norm 使用，不进旧题集的 outcome 输出。
+            outcome.pop("evidence_pairs", None)
         judge_correct: bool | None = None
         if judge_fn is not None and answerable:
             verdict = judge_fn(text, outcome["answer"], reference)
@@ -794,13 +880,30 @@ def run_question(
                     "a1_all_supporting_recall@5": all_supporting_recall_at_k(sources_a1, gold, 5),
                 }
             )
+        if has_stratum:
+            # RCB（§3.5 / D10）：逐轮规范化锚点命中与 Grounded Accuracy。
+            round_record["anchor_hit_norm"] = anchor_hit_norm(
+                outcome.get("evidence_pairs") or [],
+                gold,
+                anchors,
+                multihop=len(gold) > 1,
+            )
+            round_record["grounded"] = (
+                grounded(judge_correct is True, evidence_texts, anchors)
+                if judge_fn is not None and answerable
+                else None
+            )
         rounds.append(round_record)
-    return {
+    record: dict[str, Any] = {
         "question_id": question["id"],
         "bucket": question["bucket"],
         "group": group_label or group,
         "rounds": rounds,
     }
+    if has_stratum:
+        record["stratum"] = str(question["stratum"])
+        record["answerable"] = answerable
+    return record
 
 
 # ---------------------------------------------------------------------------
@@ -808,6 +911,8 @@ def run_question(
 # ---------------------------------------------------------------------------
 
 #: 参与汇总的逐轮指标键（L1 + L2 确定性部分）。
+#: ``anchor_hit_norm`` / ``grounded`` 仅 RCB 记录携带（SB 记录无该键 → 不出现在
+#: metrics，SB 口径逐字一致）。
 _AGGREGATED_METRICS = (
     "precision@1",
     "precision@3",
@@ -820,6 +925,8 @@ _AGGREGATED_METRICS = (
     "all_supporting_recall@5",
     "anchor_coverage",
     "token_f1",
+    "anchor_hit_norm",
+    "grounded",
 )
 
 #: Sirchmunk A1 口径单列指标（§3.5 双口径；主序列为 A2）。
@@ -833,22 +940,30 @@ _A1_METRICS = (
 
 
 def aggregate(
-    records: Sequence[Mapping[str, Any]], *, group: str, bucket: str | None = None
+    records: Sequence[Mapping[str, Any]],
+    *,
+    group: str,
+    bucket: str | None = None,
+    stratum: str | None = None,
 ) -> dict[str, Any]:
     """单组汇总：逐指标三轮多数二值化率、逐轮均值、三轮一致率、延迟分位。
 
     ``bucket`` 供分桶描述性报告（§3.6：分桶不做显著性结论）；``None`` 汇总全部。
+    ``stratum``（RCB §3.5）按层过滤；``None`` 不过滤（SB 口径不变，输出亦
+    不含 ``stratum`` 键）。
     """
-    own = [
-        r
-        for r in records
-        if r["group"] == group and (bucket is None or r["bucket"] == bucket) and not r.get("error")
-    ]
-    errored = sum(
-        1
-        for r in records
-        if r["group"] == group and (bucket is None or r["bucket"] == bucket) and r.get("error")
-    )
+
+    def _match(record: Mapping[str, Any]) -> bool:
+        if record["group"] != group:
+            return False
+        if bucket is not None and record["bucket"] != bucket:
+            return False
+        if stratum is not None and record.get("stratum") != stratum:
+            return False
+        return True
+
+    own = [r for r in records if _match(r) and not r.get("error")]
+    errored = sum(1 for r in records if _match(r) and r.get("error"))
     if not own:
         return {"group": group, "bucket": bucket, "questions": 0, "errored": errored}
     metric_keys = list(_AGGREGATED_METRICS)
@@ -911,6 +1026,8 @@ def aggregate(
             / len(own)
         ),
     }
+    if stratum is not None:
+        summary["stratum"] = stratum
     judge_records = [
         [rr.get("judge_correct") for rr in rec["rounds"]]
         for rec in own
@@ -944,18 +1061,31 @@ def aggregate(
 
 
 def _binary_series(
-    records: Sequence[Mapping[str, Any]], group: str, metric_key: str
+    records: Sequence[Mapping[str, Any]],
+    group: str,
+    metric_key: str,
+    *,
+    stratum: str | None = None,
+    answerable_only: bool = False,
 ) -> dict[str, bool]:
     """按题取某指标的三轮多数二值结果（McNemar 输入，§3.6）。
 
     ``judge_accuracy`` 的 ``indeterminate`` 轮不计入多数；全部轮均
     indeterminate 的题目整题排除（§3.5：不计 0 分，单列条数）。
+    ``stratum`` / ``answerable_only``（RCB §3.6）：按层过滤、L1 / L2 检验
+    只取可答题（§1.3 #11）；records 无对应字段时不过滤（SB 旧题集行为不变）。
+    逐轮 ``None``（如 RCB ``anchor_hit_norm`` 无合格锚点）不进多数；全部为
+    ``None`` 的题目整题排除。
     """
     series: dict[str, bool] = {}
     for record in records:
         if record.get("error"):
             continue
         if record["group"] != group:
+            continue
+        if stratum is not None and record.get("stratum") != stratum:
+            continue
+        if answerable_only and record.get("answerable") is False:
             continue
         if metric_key == "judge_accuracy":
             flags = [rr.get("judge_correct") for rr in record["rounds"]]
@@ -964,8 +1094,10 @@ def _binary_series(
                 continue
             series[record["question_id"]] = majority_binary(usable)
             continue
-        flags = [bool(rr[metric_key]) for rr in record["rounds"]]
-        series[record["question_id"]] = majority_binary(flags)
+        usable = [bool(v) for v in (rr.get(metric_key) for rr in record["rounds"]) if v is not None]
+        if not usable:
+            continue
+        series[record["question_id"]] = majority_binary(usable)
     return series
 
 
@@ -1064,14 +1196,19 @@ def apply_judge_scores(
 ) -> int:
     """后置 D4 盲判回填：``judge_scores.jsonl``（benchmark_judge_blind.py --merge
     产物）按 ``(question_id, group, round)`` 回填 ``judge_correct``，再由调用方
-    重新 aggregate / preregistered_tests（L2 指标补数，D4 终裁口径）。"""
-    scores: dict[tuple[str, str, int], bool] = {}
+    重新 aggregate / preregistered_tests（L2 指标补数，D4 终裁口径）。
+
+    合法 ``null``（judge indeterminate，RCB §3.6）原样回填 ``None``：
+    不计 0 分，由 ``_binary_series`` / ``aggregate`` 的 indeterminate 口径处理。
+    """
+    scores: dict[tuple[str, str, int], bool | None] = {}
     for line in scores_path.read_text(encoding="utf-8").splitlines():
         if not line.strip():
             continue
         row = json.loads(line)
-        scores[(str(row["question_id"]), str(row["group"]), int(row["round"]))] = bool(
-            row["judge_correct"]
+        value = row.get("judge_correct")
+        scores[(str(row["question_id"]), str(row["group"]), int(row["round"]))] = (
+            None if value is None else bool(value)
         )
     patched = 0
     for record in records:
@@ -1263,6 +1400,9 @@ def run_benchmark(
                     "status": "error",
                     "error": str(last_error),
                 }
+                if "stratum" in question:
+                    record["stratum"] = str(question["stratum"])
+                    record["answerable"] = bool(question["answerable"])
             else:
                 record["status"] = "ok"
             records.append(record)
@@ -1329,6 +1469,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         default=None,
         help="SBF Suite C: comma-separated group=label pairs rewriting record group labels "
         "(e.g. Hybrid-Prod=Hybrid-Stale); dispatch unaffected",
+    )
+    parser.add_argument(
+        "--snapshot-manifest",
+        type=Path,
+        default=None,
+        help="RCB: record the snapshot manifest SHA256 into the config snapshot; "
+        "rcb summarize requires it to be present and equal across the three layer runs",
     )
     args = parser.parse_args(argv)
 
@@ -1398,6 +1545,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         snapshot_extra["sirchmunk_paths"] = path_list
     if group_labels:
         snapshot_extra["group_labels"] = dict(group_labels)
+    if args.snapshot_manifest is not None:
+        if not args.snapshot_manifest.is_file():
+            print(f"snapshot manifest missing: {args.snapshot_manifest}", file=sys.stderr)
+            return 2
+        snapshot_extra["snapshot_manifest_sha256"] = hashlib.sha256(
+            args.snapshot_manifest.read_bytes()
+        ).hexdigest()
 
     errors = validate_question_set(questions, fixture_questions=load_fixture_questions())
     if errors:
@@ -1465,22 +1619,46 @@ def main(argv: Sequence[str] | None = None) -> int:
     tests = preregistered_tests(records)
     elapsed_s = time.perf_counter() - started
 
-    (out_dir / "summary.json").write_text(
-        json.dumps(
-            {
-                "groups": summaries,
-                "preregistered_tests": tests,
-                "elapsed_s": elapsed_s,
-                "questions": len(questions),
-                "question_file": str(args.questions) if args.questions else None,
-                "resume": {
-                    "resumed_records": len(records_loaded),
-                    "errored_records": sum(1 for r in records if r.get("error")),
+    # RCB（§3.5）：题集带 stratum 时追加按层 / 层 × 桶聚合；无 stratum 时不加键
+    # （SB 口径 summary 逐字一致）。18 项统一检验由 benchmark_rcb.py summarize 出。
+    strata = sorted({str(r["stratum"]) for r in records if r.get("stratum")})
+    strata_section: dict[str, Any] | None = None
+    if strata:
+        strata_section = {}
+        for stratum in strata:
+            layer_records = [r for r in records if r.get("stratum") == stratum]
+            buckets = sorted({str(r["bucket"]) for r in layer_records})
+            strata_section[stratum] = {
+                "groups": [
+                    aggregate(records, group=group, stratum=stratum)
+                    for group in groups
+                    if any(r["group"] == group for r in layer_records)
+                ],
+                "buckets": {
+                    b: [
+                        aggregate(records, group=group, stratum=stratum, bucket=b)
+                        for group in groups
+                        if any(r["group"] == group and r["bucket"] == b for r in layer_records)
+                    ]
+                    for b in buckets
                 },
-            },
-            ensure_ascii=False,
-            indent=2,
-        ),
+            }
+
+    summary_payload: dict[str, Any] = {
+        "groups": summaries,
+        "preregistered_tests": tests,
+        "elapsed_s": elapsed_s,
+        "questions": len(questions),
+        "question_file": str(args.questions) if args.questions else None,
+        "resume": {
+            "resumed_records": len(records_loaded),
+            "errored_records": sum(1 for r in records if r.get("error")),
+        },
+    }
+    if strata_section is not None:
+        summary_payload["strata"] = strata_section
+    (out_dir / "summary.json").write_text(
+        json.dumps(summary_payload, ensure_ascii=False, indent=2),
         encoding="utf-8",
     )
     blind_stats = export_blind_review(records, questions, out_dir)

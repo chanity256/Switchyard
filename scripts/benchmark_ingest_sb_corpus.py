@@ -24,6 +24,13 @@ result. Embedding calls go to the configured OpenCode endpoint (real tokens).
 Usage:
     python scripts/benchmark_ingest_sb_corpus.py [--snapshot-id ID] [--collection NAME] [--force]
     [--sidecar-url URL] [--store-root PATH] [--subset {d0,delta}]
+    [--config-source {workspace,git:HEAD}]
+
+RCB (SIRCHMUNK_HYBRID_REAL_CORPUS_BENCHMARK_SPEC D5 / §1.3 #10):
+``--config-source git:HEAD`` reads the committed ``config/settings.yaml`` via
+``git show`` so uncommitted working-tree toggles never leak into the snapshot
+config copy; the report records the resolved commit. Default ``workspace``
+keeps the SB2 behavior byte-identical (copy the working-tree file).
 
 SBF Suite C reuse (``--store-root`` / ``--subset``): point the store at
 ``cache/benchmarks/sbf/stores/<id>`` and ingest only the ``d1_delta/`` files
@@ -106,6 +113,65 @@ def _relativize(path: str, root: Path) -> str:
     return text
 
 
+def _git_run(args: list[str], *, repo_root: Path) -> "subprocess.CompletedProcess[str]":
+    return subprocess.run(args, cwd=str(repo_root), capture_output=True, text=True, check=True)
+
+
+def read_config_text(
+    source: str, *, repo_root: Path = REPO_ROOT, runner=_git_run
+) -> tuple[str, str | None]:
+    """配置来源解析（RCB D5）：``workspace`` = 工作区文件（SB2 原行为）；
+    ``git:HEAD`` = 经 ``git show`` 取已提交版本（工作区未提交改动不进快照）。
+
+    返回 ``(config_text, git_commit)``；``git_commit`` 仅 ``git:HEAD`` 下非
+    ``None``（报告记录该提交号，RCB4 验收核对）。``runner`` 供测试注入 fake。
+    """
+    if source == "workspace":
+        return (repo_root / "config" / "settings.yaml").read_text(encoding="utf-8"), None
+    if source == "git:HEAD":
+        proc = runner(["git", "show", "HEAD:config/settings.yaml"], repo_root=repo_root)
+        commit = runner(["git", "rev-parse", "HEAD"], repo_root=repo_root)
+        return proc.stdout, commit.stdout.strip()
+    raise ValueError(f"unknown --config-source: {source!r}")
+
+
+def apply_benchmark_overrides(
+    config_text: str, *, collection: str, sidecar_url: str | None = None
+) -> tuple[str, str | None]:
+    """SB2 隔离三处改写（原 main 内联逻辑抽出，行为逐字节一致）：
+    vector_store collection 覆盖、可选 sidecar base_url、agentic allowed_roots
+    收窄到快照根。返回 ``(config_text, error)``；``error`` 非 ``None`` 为锚点
+    缺失原因（main 据此退出码 2）。
+    """
+    anchor = "persist_path: ./data/db/chroma"
+    if anchor not in config_text:
+        return config_text, f"config anchor missing: {anchor}"
+    config_text = config_text.replace(
+        anchor, f"{anchor}\n  collection: {collection}   # SB2: benchmark-only collection"
+    )
+    if sidecar_url:
+        sidecar_anchor = "base_url: http://127.0.0.1:8584"
+        if sidecar_anchor not in config_text:
+            return config_text, f"sidecar anchor missing: {sidecar_anchor}"
+        config_text = config_text.replace(
+            sidecar_anchor, f"base_url: {sidecar_url}   # SB5: dedicated benchmark sidecar"
+        )
+    # PathGuard 白名单 = 快照根（SB4 同款）：语料文件位于 store 根下而非
+    # data/documents；collection 定界由摄取历史收窄到该快照的实际文件集。
+    idx = config_text.index("agentic_search:")
+    segment = config_text[idx:]
+    seg_end = segment.index("\n  denied_substrings:")
+    segment_new = segment[:seg_end].replace(
+        "    - ./data/documents\n    - ./data/uploads",
+        "    - .   # SB: snapshot root (collection delimitation narrowed by ingestion history)",
+        1,
+    )
+    if segment_new == segment[:seg_end]:
+        if "allowed_roots:\n    - . " not in segment[:seg_end]:
+            return config_text, "agentic allowed_roots anchor missing"
+    return config_text[:idx] + segment_new + segment[seg_end:], None
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="SB2 isolated ingestion + consistency assertion.")
     parser.add_argument("--snapshot-id", default="sb1-public-20261205")
@@ -124,6 +190,11 @@ def main(argv: list[str] | None = None) -> int:
         "--subset", default="d0", choices=["d0", "delta"],
         help="SBF：d0 = 全量（排除 d1_delta/，默认，SB2 原语义）；delta = 只增量摄取 d1_delta/"
         "（一致性断言对全量文件集）",
+    )
+    parser.add_argument(
+        "--config-source", default="workspace", choices=["workspace", "git:HEAD"],
+        help="RCB D5：workspace = 复制工作区配置（SB2 原行为）；git:HEAD = 经 git show 取"
+        "已提交版本（工作区未提交改动不进快照，报告记录提交号）",
     )
     args = parser.parse_args(argv)
     collection = args.collection or f"sb_{args.snapshot_id}"
@@ -151,40 +222,15 @@ def main(argv: list[str] | None = None) -> int:
     # 并把 vector_store.collection 指到评测专用 collection（chroma 的集合名来自
     # vs_config.collection，默认 knowledge_hub；pipeline.run 的 collection 参数
     # 只作用于摄取历史 / agentic 定界，见 ChromaStore._collection_name）。
-    config_src = REPO_ROOT / "config" / "settings.yaml"
+    config_text, config_git_commit = read_config_text(args.config_source)
+    config_text, override_error = apply_benchmark_overrides(
+        config_text, collection=collection, sidecar_url=args.sidecar_url
+    )
+    if override_error is not None:
+        print(override_error, file=sys.stderr)
+        return 2
     config_dest = store / "config" / "settings.yaml"
     config_dest.parent.mkdir(parents=True, exist_ok=True)
-    config_text = config_src.read_text(encoding="utf-8")
-    anchor = "persist_path: ./data/db/chroma"
-    if anchor not in config_text:
-        print(f"config anchor missing: {anchor}", file=sys.stderr)
-        return 2
-    config_text = config_text.replace(
-        anchor, f"{anchor}\n  collection: {collection}   # SB2: benchmark-only collection"
-    )
-    if args.sidecar_url:
-        sidecar_anchor = "base_url: http://127.0.0.1:8584"
-        if sidecar_anchor not in config_text:
-            print(f"sidecar anchor missing: {sidecar_anchor}", file=sys.stderr)
-            return 2
-        config_text = config_text.replace(
-            sidecar_anchor, f"base_url: {args.sidecar_url}   # SB5: dedicated benchmark sidecar"
-        )
-    # PathGuard 白名单 = 快照根（SB4 同款）：语料文件位于 store 根下而非
-    # data/documents；collection 定界由摄取历史收窄到该快照的实际文件集。
-    idx = config_text.index("agentic_search:")
-    segment = config_text[idx:]
-    seg_end = segment.index("\n  denied_substrings:")
-    segment_new = segment[:seg_end].replace(
-        "    - ./data/documents\n    - ./data/uploads",
-        "    - .   # SB: snapshot root (collection delimitation narrowed by ingestion history)",
-        1,
-    )
-    if segment_new == segment[:seg_end]:
-        if "allowed_roots:\n    - . " not in segment[:seg_end]:
-            print("agentic allowed_roots anchor missing", file=sys.stderr)
-            return 2
-    config_text = config_text[:idx] + segment_new + segment[seg_end:]
     config_dest.write_text(config_text, encoding="utf-8")
     os.environ["RAG_PROJECT_ROOT"] = str(store)
     os.chdir(store)
@@ -248,6 +294,8 @@ def main(argv: list[str] | None = None) -> int:
         "snapshot_id": args.snapshot_id,
         "store_root": str(store),
         "subset": args.subset,
+        "config_source": args.config_source,
+        "config_source_git_commit": config_git_commit,
         "collection": collection,
         "rag_project_root": str(root),
         "elapsed_s": round(elapsed_s, 1),

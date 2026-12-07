@@ -10,6 +10,10 @@ D4 终裁：judge 模型 = OpenCode ``custom:glm-5.3-Flash-2``（与实测组同
 ``load_settings()`` / ``LLMFactory`` 装配，不经任何其他通道）；人工抽检
 ≥ 15% 样本、一致率 ≥ 0.85 方可采信。
 
+RCB（SIRCHMUNK_HYBRID_REAL_CORPUS_BENCHMARK_SPEC §3.6 / §1.3 #12）：judge
+合法返回 ``{"correct": null}`` → 记 ``judge_correct: null``、计入
+``indeterminate``、不算失败、不重试；网络错误与非法 JSON 仍按失败重试。
+
 用法::
 
     # 盲判（--resume 幂等续跑；--limit 冒烟）
@@ -44,6 +48,11 @@ SPOT_CHECK_SEED = 42
 SPOT_CHECK_MIN_FRACTION = 0.15
 JUDGE_ATTEMPTS = 3
 
+#: 合法 ``{"correct": null}`` 判定的返回标记（RCB §3.6）：judge 明确表示无法
+#: 判定 → 记 ``judge_correct: null``、计 ``indeterminate``、不算失败、不重试；
+#: 网络错误与非法 JSON 仍按失败重试。
+VERDICT_NULL = "indeterminate"
+
 _SYSTEM_PROMPT = (
     "你是检索基准测试的严格判定器。给定问题、参考答案与候选答案，"
     "判断候选答案是否正确回答了问题（以参考答案为准，允许表述不同但语义一致；"
@@ -54,19 +63,32 @@ _SYSTEM_PROMPT = (
 )
 
 
-def _parse_verdict(text: str) -> bool | None:
-    """从 judge 回复解析 ``correct`` 布尔；不可解析返回 ``None``（重试后记失败）。"""
+def _parse_verdict_ex(text: str) -> tuple[bool | None, bool]:
+    """解析 judge 回复，返回 ``(verdict, legal_null)``。
+
+    - ``True`` / ``False`` → ``(布尔, False)``；
+    - 合法 ``{"correct": null}`` → ``(None, True)``（RCB §3.6，不重试、不算失败）；
+    - 缺 ``correct`` 键 / 非布尔非法值 / 无 JSON / JSON 解析失败 → ``(None, False)``
+      （重试后记失败）。
+    """
     match = re.search(r"\{[^{}]*\}", text, re.DOTALL)
     if match is None:
-        return None
+        return None, False
     try:
         payload = json.loads(match.group(0))
     except json.JSONDecodeError:
-        return None
+        return None, False
     value = payload.get("correct")
     if isinstance(value, bool):
-        return value
-    return None
+        return value, False
+    if "correct" in payload and value is None:
+        return None, True
+    return None, False
+
+
+def _parse_verdict(text: str) -> bool | None:
+    """从 judge 回复解析 ``correct`` 布尔；不可解析（含合法 null）返回 ``None``。"""
+    return _parse_verdict_ex(text)[0]
 
 
 def _judge_prompt(question: str, reference: str, answer: str) -> list[tuple[str, str]]:
@@ -93,12 +115,14 @@ def _collect_stream(stream: Any) -> str:
     return "".join(stream)
 
 
-def judge_one(llm: Any, question: str, reference: str, answer: str) -> bool | None:
-    """单条盲判：``judge_fn`` 语义（bool；无法判定为 ``None``）。"""
+def judge_one(llm: Any, question: str, reference: str, answer: str) -> bool | str | None:
+    """单条盲判：``True`` / ``False`` / :data:`VERDICT_NULL`（合法 null）/
+    ``None``（不可解析，调用方重试）。"""
     from libs.llm.base_llm import ChatMessage
 
     messages = [ChatMessage(role, content) for role, content in _judge_prompt(question, reference, answer)]
-    return _parse_verdict(_collect_stream(llm.chat_stream(messages)))
+    verdict, legal_null = _parse_verdict_ex(_collect_stream(llm.chat_stream(messages)))
+    return VERDICT_NULL if legal_null else verdict
 
 
 def run_judging(
@@ -133,17 +157,19 @@ def run_judging(
             nonlocal counts
             q = questions[str(entry["question_id"])]
             reference = str(q.get("reference_answer") or "")
-            verdict: bool | None = None
+            verdict: bool | str | None = None
             for attempt in range(JUDGE_ATTEMPTS):
                 try:
                     verdict = judge_one(llm, str(entry["question"]), reference, str(entry["answer"]))
-                    if verdict is not None:
-                        break
                 except Exception:  # noqa: BLE001 网络瞬断重试（SB4 实证）
                     if attempt == JUDGE_ATTEMPTS - 1:
                         counts["failed"] += 1
                         return
                     time.sleep(2 * (attempt + 1))
+                    continue
+                if verdict is None:
+                    continue  # 不可解析：重试（合法 null 是有效判定，见下）
+                break  # 布尔或 VERDICT_NULL：有效判定，不重试（RCB §3.6）
             if verdict is None:
                 counts["failed"] += 1
                 return
@@ -153,7 +179,7 @@ def run_judging(
                         "label": entry["label"],
                         "question_id": entry["question_id"],
                         "round": entry["round"],
-                        "judge_correct": verdict,
+                        "judge_correct": None if verdict == VERDICT_NULL else bool(verdict),
                     },
                     ensure_ascii=False,
                 )
@@ -172,7 +198,12 @@ def run_judging(
 
 
 def merge_scores(run_dir: Path, questions: Mapping[str, Mapping[str, Any]]) -> Path:
-    """去盲合并：label → group（blind_key），只保留可答题（judge 语义限定）。"""
+    """去盲合并：label → group（blind_key），只保留可答题（judge 语义限定）。
+
+    合法 ``null``（indeterminate，RCB §3.6）原样传递：``judge_correct`` 为
+    ``None`` 的行照写，由 runner ``apply_judge_scores`` / ``_binary_series``
+    的 indeterminate 口径处理（不计 0 分、不进 McNemar 多数）。
+    """
     blind_key = json.loads((run_dir / "blind_key.json").read_text(encoding="utf-8"))
     verdicts_path = run_dir / "judge_verdicts.jsonl"
     scores_path = run_dir / "judge_scores.jsonl"
@@ -189,7 +220,7 @@ def merge_scores(run_dir: Path, questions: Mapping[str, Mapping[str, Any]]) -> P
                 "question_id": record["question_id"],
                 "group": blind_key[str(record["label"])],
                 "round": int(record["round"]),
-                "judge_correct": bool(record["judge_correct"]),
+                "judge_correct": record["judge_correct"],
             }
         )
     scores_path.write_text(
@@ -288,9 +319,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     counts = run_judging(
         llm, entries, questions, run_dir / "judge_verdicts.jsonl", concurrency=args.concurrency
     )
+    verdicts_path = run_dir / "judge_verdicts.jsonl"
+    indeterminate = sum(
+        1
+        for line in verdicts_path.read_text(encoding="utf-8").splitlines()
+        if line.strip() and json.loads(line).get("judge_correct") is None
+    )
     print(
         f"judging done: total={counts['total']} already={counts['already']} "
-        f"judged={counts['judged']} failed={counts['failed']}"
+        f"judged={counts['judged']} failed={counts['failed']} indeterminate={indeterminate}"
     )
     return 0 if counts["failed"] == 0 else 1
 
