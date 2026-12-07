@@ -157,11 +157,13 @@ def hotpot_env(tmp_path):
     for title, text in [
         ("Film X", "# Film X\n\nFilm X is a 1990 drama. It was directed by Ann Lee.\n"),
         ("Ann Lee", "# Ann Lee\n\nAnn Lee is an American director. She was born in Boston.\n"),
+        ("Jo Blue", "# Jo Blue\n\nJo Blue was born in 1975.\n"),
+        ("Paris", "# Paris\n\nThe Seine flows through Paris.\n"),
     ]:
         info = _write(corpus_dir / f"{hq.slugify(title)}.md", text)
         entries.append({"path": f"{hq.slugify(title)}.md", "title": title, **info})
     (corpus_dir / "manifest.json").write_text(
-        json.dumps({"corpus_dir": str(corpus_dir), "files": entries, "question_count": 2}, ensure_ascii=False),
+        json.dumps({"corpus_dir": str(corpus_dir), "files": entries, "question_count": 3}, ensure_ascii=False),
         encoding="utf-8",
     )
     return {
@@ -483,6 +485,329 @@ class TestBuildCorpus:
     def test_count_mismatch_fails(self, tmp_path, sources):
         with pytest.raises(rcb.CorpusBuildError, match="expected 4 files, built 3"):
             _build(tmp_path / "snap", sources, expected_counts={"repo": 4, "hotpotqa": 3, "tenk": 2})
+
+
+# ---------------------------------------------------------------------------
+# 锚点核验（D10 规范化 + 双抽取器 + layout_artifact）
+# ---------------------------------------------------------------------------
+
+
+class TestAnchorVerifier:
+    def test_md_hit_and_normalization(self, tmp_path):
+        f = tmp_path / "doc.md"
+        f.write_text("The quick brown fox, jumps over\nthe lazy dog in 2024!\n", encoding="utf-8")
+        verifier = rcb.AnchorVerifier()
+        # 标点、大小写、跨行断词差异不影响命中
+        res = verifier.check("THE QUICK BROWN FOX, jumps over the lazy DOG in 2024.", f, "md")
+        assert res["hit"] and not res["layout_artifact"] and not res["short"]
+
+    def test_short_anchor_not_scored(self, tmp_path):
+        f = tmp_path / "doc.md"
+        f.write_text("short text here\n", encoding="utf-8")
+        called = []
+
+        def spy(path):
+            called.append(path)
+            return ""
+
+        verifier = rcb.AnchorVerifier(extractors={"md": {"md": spy}})
+        res = verifier.check("abc123", f, "md")  # 规范化后 6 字符 < 20
+        assert res["short"] is True and res["hit"] is None
+        assert not called  # 短锚点不触发抽取
+
+    def test_pdf_dual_extractor_and_layout_artifact(self, tmp_path):
+        f = tmp_path / "doc.pdf"
+        f.write_bytes(b"%PDF\n")
+        norm_a = rcb.normalize_anchor("Alpha anchor text with plenty of characters here")
+        norm_b = rcb.normalize_anchor("Beta anchor text with plenty of characters here too")
+        norm_c = rcb.normalize_anchor("Gamma anchor text that no extractor will ever find")
+        extractors = {
+            "pdf": {
+                "pypdf": lambda p: f"xx {norm_a} yy {norm_b} zz",
+                "markitdown": lambda p: f"mm {norm_a} nn",
+            }
+        }
+        verifier = rcb.AnchorVerifier(extractors=extractors)
+        assert verifier.check("Alpha anchor text with plenty of characters here", f, "pdf")[
+            "layout_artifact"
+        ] is False
+        res_b = verifier.check("Beta anchor text with plenty of characters here too", f, "pdf")
+        assert res_b["hit"] == "pypdf" and res_b["layout_artifact"] is True  # 只在 pypdf 命中
+        res_c = verifier.check("Gamma anchor text that no extractor will ever find", f, "pdf")
+        assert res_c["hit"] is None
+
+    def test_check_question_any_source_hit(self, tmp_path):
+        a = tmp_path / "a.md"
+        a.write_text("first source document body text\n", encoding="utf-8")
+        b = tmp_path / "b.md"
+        b.write_text("second source document body text\n", encoding="utf-8")
+        verifier = rcb.AnchorVerifier()
+        q = {
+            "expected_sources": ["a.md", "b.md"],
+            "evidence_anchors": ["first source document body text"],
+            "source_format": "md",
+        }
+        results = verifier.check_question(q, tmp_path)
+        assert results[0]["hit"] is not None
+
+
+# ---------------------------------------------------------------------------
+# 官方题转换（tenk-official / hotpot-questions）
+# ---------------------------------------------------------------------------
+
+
+class TestTenkOfficial:
+    def test_selects_single_file_chosen_questions_only(self, tmp_path):
+        snap = tmp_path / "snap"
+        (snap / "tenk").mkdir(parents=True)
+        (snap / "tenk" / "AAPL_2024_10K.pdf").write_bytes(b"%PDF\n")
+        questions_json = tmp_path / "questions.json"
+        questions_json.write_text(
+            json.dumps(
+                [
+                    {
+                        "id": "fh-13",
+                        "files": ["AAPL_2024_10K.pdf"],
+                        "question": "What amounts does the filing give?",
+                        "answer": "2.2 billion dollars",
+                        "evidence": [{"quote": "Provisions for inventory and excess purchase obligations totaled 2.2 billion"}],
+                        "key_points": ["$2.2 billion"],
+                    },
+                    {"id": "fh-99", "files": ["XOM_2024_10K.pdf"], "question": "x", "answer": "y", "evidence": []},
+                    {"id": "fh-88", "files": ["AAPL_2024_10K.pdf", "NVDA_2024_10K.pdf"], "question": "z", "answer": "w", "evidence": []},
+                ],
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
+        out = rcb.tenk_official(questions_json, snap, tenk_files=("AAPL_2024_10K.pdf", "NVDA_2024_10K.pdf"))
+        assert len(out) == 1
+        q = out[0]
+        assert q["id"] == "rcb-tenk-fh-13"
+        assert q["expected_sources"] == ["tenk/AAPL_2024_10K.pdf"]  # 路径加 tenk/ 前缀
+        assert q["stratum"] == "tenk" and q["origin"] == "official" and q["source_format"] == "pdf"
+        assert q["bucket"] == rcb.OFFICIAL_BUCKET["fh-13"]
+        assert q["evidence_anchors"] == [
+            "Provisions for inventory and excess purchase obligations totaled 2.2 billion"
+        ]
+        assert q["key_points"] == ["$2.2 billion"] and q["answerable"] is True
+
+    def test_missing_source_in_snapshot_fails(self, tmp_path):
+        snap = tmp_path / "snap"
+        snap.mkdir()
+        questions_json = tmp_path / "questions.json"
+        questions_json.write_text(
+            json.dumps(
+                [{"id": "fh-13", "files": ["AAPL_2024_10K.pdf"], "question": "x", "answer": "y", "evidence": []}]
+            ),
+            encoding="utf-8",
+        )
+        with pytest.raises(rcb.CorpusBuildError, match="missing from snapshot"):
+            rcb.tenk_official(questions_json, snap, tenk_files=("AAPL_2024_10K.pdf",))
+
+
+class TestHotpotQuestions:
+    def test_converts_with_prefix_and_anchors(self, tmp_path, hotpot_env):
+        # 先续抽生成冻结清单与扩展语料
+        ext_dir = tmp_path / "ext"
+        rcb.extend_hotpotqa(
+            dataset_path=hotpot_env["dataset"],
+            frozen_ids_path=hotpot_env["frozen_ids"],
+            out_ids_path=tmp_path / "out.json",
+            extension_dir=ext_dir,
+            original_manifest_path=hotpot_env["original_manifest"],
+            seed=20261207,
+            n_bridge=1,
+            n_comparison=2,
+        )
+        questions = rcb.hotpot_questions(
+            hotpot_env["dataset"],
+            tmp_path / "out.json",
+            hotpot_env["original_manifest"],
+            ext_dir / "manifest.json",
+        )
+        assert len(questions) == 6
+        by_id = {q["id"]: q for q in questions}
+        q = by_id["rcb-hotpotqa-f1"]
+        assert q["stratum"] == "hotpotqa" and q["origin"] == "official" and q["bucket"] == "bridge"
+        assert q["expected_sources"] == ["hotpotqa/ann_lee.md", "hotpotqa/film_x.md"]
+        assert q["evidence_anchors"] == ["She was born in Boston.", "It was directed by Ann Lee."]
+        assert q["reference_answer"] == "Boston"
+        # 续抽题的 supporting 标题映射到扩展文件名
+        q6 = by_id["rcb-hotpotqa-f6"]
+        assert q6["expected_sources"] == ["hotpotqa/u_s_route_1.md"]
+
+    def test_missing_pooled_title_fails(self, tmp_path, hotpot_env):
+        rcb.extend_hotpotqa(
+            dataset_path=hotpot_env["dataset"],
+            frozen_ids_path=hotpot_env["frozen_ids"],
+            out_ids_path=tmp_path / "out.json",
+            extension_dir=tmp_path / "ext",
+            original_manifest_path=hotpot_env["original_manifest"],
+            seed=20261207,
+            n_bridge=1,
+            n_comparison=2,
+        )
+        # 传入空的原 manifest → 标题未登记
+        empty = tmp_path / "empty_manifest.json"
+        empty.write_text(json.dumps({"files": []}, ensure_ascii=False), encoding="utf-8")
+        with pytest.raises(rcb.CorpusBuildError, match="not pooled"):
+            rcb.hotpot_questions(
+                hotpot_env["dataset"], tmp_path / "out.json", empty, tmp_path / "ext" / "manifest.json"
+            )
+
+
+# ---------------------------------------------------------------------------
+# 题集校验器（validate）
+# ---------------------------------------------------------------------------
+
+
+def _q(qid, *, stratum="repo", bucket="exact_identifier", origin="authored", sources=None, anchors=None):
+    return {
+        "id": qid,
+        "bucket": bucket,
+        "lang": "en",
+        "question": f"Question {qid} about the corpus with unique wording {qid}?",
+        "expected_sources": sources or ["repo/doc.md"],
+        "evidence_anchors": anchors or ["anchor text that surely exists in the document"],
+        "reference_answer": "42",
+        "answerable": True,
+        "source_format": "md",
+        "stratum": stratum,
+        "origin": origin,
+    }
+
+
+@pytest.fixture()
+def mini_snapshot(tmp_path):
+    snap = tmp_path / "snap"
+    (snap / "repo").mkdir(parents=True)
+    (snap / "repo" / "doc.md").write_text(
+        "anchor text that surely exists in the document\nmore body\n", encoding="utf-8"
+    )
+    manifest = {
+        "files": [{"path": "repo/doc.md", "stratum": "repo", "sha256": "x", "bytes": 1}]
+    }
+    (snap / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    return snap
+
+
+class TestValidateQuestionSet:
+    def _verifier(self):
+        return rcb.AnchorVerifier()  # md 抽取读真实 tmp 文件
+
+    def test_valid_set_passes(self, tmp_path, mini_snapshot):
+        questions = [_q("q1"), _q("q2")]
+        errors = rcb.validate_question_set(
+            questions,
+            snapshot_root=mini_snapshot,
+            snapshot_manifest=mini_snapshot / "manifest.json",
+            expected_stratum_counts={"repo": 2},
+            expected_bucket_counts={"repo": {"exact_identifier": 2}},
+            verifier=self._verifier(),
+        )
+        assert errors == []
+
+    def test_schema_and_stratum_errors(self, mini_snapshot):
+        bad = _q("q1")
+        del bad["stratum"]
+        errors = rcb.validate_question_set(
+            [bad],
+            snapshot_root=mini_snapshot,
+            expected_stratum_counts={"repo": 1},
+            verifier=self._verifier(),
+        )
+        assert any("missing required field 'stratum'" in e for e in errors)
+        illegal = _q("q2", stratum="samples")
+        errors = rcb.validate_question_set(
+            [illegal],
+            snapshot_root=mini_snapshot,
+            expected_stratum_counts={"repo": 0},
+            verifier=self._verifier(),
+        )
+        assert any("illegal stratum" in e for e in errors)
+
+    def test_source_must_be_same_stratum(self, tmp_path, mini_snapshot):
+        q = _q("q1", sources=["tenk/AAPL.pdf"])
+        errors = rcb.validate_question_set(
+            [q],
+            snapshot_root=mini_snapshot,
+            expected_stratum_counts={"repo": 1},
+            verifier=self._verifier(),
+        )
+        assert any("not in stratum dir repo/" in e for e in errors)
+        # 快照 manifest 中 stratum 不符也要报错
+        q2 = _q("q2", sources=["repo/other.md"])
+        errors = rcb.validate_question_set(
+            [q2],
+            snapshot_root=mini_snapshot,
+            snapshot_manifest=mini_snapshot / "manifest.json",
+            expected_stratum_counts={"repo": 1},
+            verifier=self._verifier(),
+        )
+        assert any("missing or wrong stratum" in e for e in errors)
+
+    def test_count_and_bucket_mismatches(self, mini_snapshot):
+        errors = rcb.validate_question_set(
+            [_q("q1")],
+            snapshot_root=mini_snapshot,
+            expected_stratum_counts={"repo": 2},
+            expected_bucket_counts={"repo": {"exact_identifier": 5}},
+            verifier=self._verifier(),
+        )
+        assert any("expected 2 questions, got 1" in e for e in errors)
+        assert any("bucket exact_identifier: expected 5, got 1" in e for e in errors)
+
+    def test_zero_overlap_official_exempt(self, mini_snapshot):
+        base = [{"question": "Question q1 about the corpus with unique wording q1?"}]
+        # official 豁免
+        errors = rcb.validate_question_set(
+            [_q("q1", origin="official")],
+            snapshot_root=mini_snapshot,
+            overlap_bases=base,
+            expected_stratum_counts={"repo": 1},
+            verifier=self._verifier(),
+        )
+        assert errors == []
+        # authored 重叠报错
+        errors = rcb.validate_question_set(
+            [_q("q1")],
+            snapshot_root=mini_snapshot,
+            overlap_bases=base,
+            expected_stratum_counts={"repo": 1},
+            verifier=self._verifier(),
+        )
+        assert any("overlaps an existing question set" in e for e in errors)
+
+    def test_anchor_not_verifiable_fails(self, mini_snapshot):
+        q = _q("q1", anchors=["this anchor text does not appear anywhere at all"])
+        errors = rcb.validate_question_set(
+            [q],
+            snapshot_root=mini_snapshot,
+            expected_stratum_counts={"repo": 1},
+            verifier=self._verifier(),
+        )
+        assert any("anchor not verifiable" in e for e in errors)
+
+    def test_question_file_inside_snapshot_root_rejected(self, tmp_path, mini_snapshot):
+        inside = mini_snapshot / "questions.jsonl"
+        errors = rcb.validate_question_set(
+            [_q("q1")],
+            snapshot_root=mini_snapshot,
+            expected_stratum_counts={"repo": 1},
+            snapshot_root_path=inside,
+            verifier=self._verifier(),
+        )
+        assert any("must not live inside the snapshot root" in e for e in errors)
+
+    def test_duplicate_ids_rejected(self, mini_snapshot):
+        errors = rcb.validate_question_set(
+            [_q("q1"), _q("q1")],
+            snapshot_root=mini_snapshot,
+            expected_stratum_counts={"repo": 2},
+            verifier=self._verifier(),
+        )
+        assert any("duplicate question id" in e for e in errors)
 
 
 # ---------------------------------------------------------------------------

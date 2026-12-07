@@ -41,6 +41,11 @@ for _p in (str(REPO_ROOT / "src"), str(_SCRIPT_DIR)):
 import benchmark_sbf_hotpotqa as hq  # noqa: E402  (reuses slugify / unique_slugs / dataset IO)
 
 RCB_ROOT = REPO_ROOT / "cache" / "benchmarks" / "rcb"
+RCB_QUESTIONS_DIR = RCB_ROOT / "questions"
+TENK_QUESTIONS_JSON = (
+    REPO_ROOT / "cache" / "benchmarks" / "pageindex-benchmarks" / "financial-qa" / "questions" / "questions.json"
+)
+SB1_FROZEN_QUESTIONS = REPO_ROOT / "cache" / "benchmarks" / "sb" / "questions" / "sb1_suite_a_frozen.jsonl"
 
 # §3.2 read-only sources.
 SB1_STORE = REPO_ROOT / "cache" / "benchmarks" / "sb" / "stores" / "sb1-public-20261205"
@@ -410,6 +415,381 @@ def build_corpus(
 
 
 # ---------------------------------------------------------------------------
+# 锚点核验（D10：字母数字规范化 + 双抽取器；§3.4 出题纪律 #3）
+# ---------------------------------------------------------------------------
+
+ANCHOR_MIN_CHARS = 20
+STRATA_DIRS = {"repo": "repo", "hotpotqa": "hotpotqa", "tenk": "tenk"}
+RCB_BUCKETS = (
+    "exact_identifier",
+    "semantic_paraphrase",
+    "cross_lingual",
+    "multihop_cross_doc",
+    "long_doc_table_locate",
+    "unanswerable_negative",
+    "bridge",
+    "comparison",
+)
+QUESTION_REQUIRED_FIELDS = (
+    "id",
+    "bucket",
+    "lang",
+    "question",
+    "expected_sources",
+    "evidence_anchors",
+    "reference_answer",
+    "answerable",
+    "source_format",
+    "stratum",
+)
+
+
+def normalize_anchor(text: str) -> str:
+    """D10：只保留字母数字并转小写（跨行丢空格、标点差异不影响命中）。"""
+    return "".join(ch for ch in str(text).lower() if ch.isalnum())
+
+
+def _extract_md(path: Path) -> str:
+    return path.read_text(encoding="utf-8", errors="replace")
+
+
+def _extract_pypdf(path: Path) -> str:
+    from pypdf import PdfReader
+
+    reader = PdfReader(str(path))
+    return "\n".join((page.extract_text() or "") for page in reader.pages)
+
+
+def _extract_markitdown(path: Path) -> str:
+    from markitdown import MarkItDown
+
+    return MarkItDown().convert(str(path)).text_content
+
+
+def default_extractors(source_format: str) -> dict[str, Any]:
+    if source_format == "pdf":
+        return {"pypdf": _extract_pypdf, "markitdown": _extract_markitdown}
+    return {"md": _extract_md}
+
+
+class AnchorVerifier:
+    """按 (文件, 抽取器) 缓存规范化全文，逐锚点子串判定。
+
+    命中口径（§3.4 #3 / D10）：md 读原文；PDF 在 pypdf 与 MarkItDown 任一抽取
+    结果中命中即可；只在 pypdf 下命中 → ``layout_artifact``；规范化后不足
+    ``ANCHOR_MIN_CHARS`` 的锚点 ``short=True``（不计分，不算失败）。
+    """
+
+    def __init__(self, extractors: Mapping[str, Mapping[str, Any]] | None = None):
+        # extractors: {source_format: {extractor_name: callable(Path) -> str}}
+        self._extractors = extractors
+        self._cache: dict[tuple[str, str], str] = {}
+        self.extractions: dict[tuple[str, str], bool] = {}  # 是否真实抽取过（供测试断言）
+
+    def _fns(self, source_format: str) -> Mapping[str, Any]:
+        if self._extractors is not None:
+            return self._extractors[source_format]
+        return default_extractors(source_format)
+
+    def _normalized_text(self, path: Path, source_format: str, name: str) -> str:
+        key = (str(path), name)
+        if key not in self._cache:
+            fns = self._fns(source_format)
+            if name not in fns:
+                raise CorpusBuildError(f"unknown extractor {name!r} for format {source_format!r}")
+            try:
+                text = fns[name](path)
+            except OSError:
+                text = ""  # 源文件缺失：按未命中处理（来源错误由校验器另行报告）
+            self._cache[key] = normalize_anchor(text)
+            self.extractions[key] = True
+        return self._cache[key]
+
+    def check(self, anchor: str, source_path: Path, source_format: str) -> dict[str, Any]:
+        result: dict[str, Any] = {
+            "anchor": str(anchor),
+            "short": False,
+            "hit": None,
+            "layout_artifact": False,
+        }
+        norm = normalize_anchor(anchor)
+        if len(norm) < ANCHOR_MIN_CHARS:
+            result["short"] = True
+            return result
+        fns = self._fns(source_format)
+        hits = [
+            name
+            for name in fns
+            if norm in self._normalized_text(source_path, source_format, name)
+        ]
+        if hits:
+            if "pypdf" in hits and set(hits) == {"pypdf"}:
+                result["hit"] = "pypdf"
+                result["layout_artifact"] = True
+            else:
+                result["hit"] = hits[0] if "pypdf" not in hits else "pypdf+markitdown"
+        return result
+
+    def check_question(self, question: Mapping[str, Any], snapshot_root: Path) -> list[dict[str, Any]]:
+        """校验一题的锚点：逐条锚点须能在其 expected_sources 对应源文件中验证。"""
+        fmt = str(question.get("source_format", "md"))
+        sources = [str(p) for p in question.get("expected_sources", [])]
+        anchors = list(question.get("evidence_anchors", []))
+        if not sources or not anchors:
+            return []  # 不可答题（expected_sources 为空）无锚点可验证
+        results = []
+        for anchor in anchors:
+            hits = [self.check(anchor, snapshot_root / src, fmt) for src in sources]
+            # 任一来源文件命中即可（单文件题天然如此；多跳题按 D10 在指标侧
+            # 另行要求「每个来源各命中」，冻结校验只要求可验证）。
+            best = max(hits, key=lambda r: (r["hit"] is not None, not r["short"]))
+            results.append(best)
+        return results
+
+
+# ---------------------------------------------------------------------------
+# 官方题转换（tenk-official / hotpot-questions；§3.4）
+# ---------------------------------------------------------------------------
+
+# 9 道官方单文件题按题意归桶（RCB2 回填时在规格中记录该口径）。
+OFFICIAL_BUCKET = {
+    "fh-10": "exact_identifier",
+    "fh-13": "exact_identifier",
+    "fh-63": "exact_identifier",
+    "fh-54": "long_doc_table_locate",
+    "fh-01": "semantic_paraphrase",
+    "fh-20": "semantic_paraphrase",
+    "fh-75": "semantic_paraphrase",
+    "fh-80": "semantic_paraphrase",
+    "fh-85": "semantic_paraphrase",
+}
+
+
+def tenk_official(
+    questions_json_path: Path, snapshot_root: Path, *, tenk_files: Sequence[str] = TENK_FILES
+) -> list[dict[str, Any]]:
+    """官方 questions.json 中 4 份所选文件的单文件题 → tenk 官方题草案（9 题）。"""
+    raw = json.loads(questions_json_path.read_text(encoding="utf-8"))
+    chosen = set(tenk_files)
+    questions: list[dict[str, Any]] = []
+    for record in raw:
+        files = [str(f) for f in record.get("files", [])]
+        if files != [q for q in files if q in chosen] or len(files) != 1 or files[0] not in chosen:
+            continue  # 跨公司题与未选文件题一律排除（§1.3 #5）
+        official_id = str(record.get("id", ""))
+        if official_id not in OFFICIAL_BUCKET:
+            raise CorpusBuildError(f"official question {official_id} has no bucket mapping")
+        questions.append(
+            {
+                "id": f"rcb-tenk-{official_id}",
+                "bucket": OFFICIAL_BUCKET[official_id],
+                "lang": "en",
+                "question": str(record.get("question", "")),
+                "expected_sources": [f"tenk/{files[0]}"],
+                "evidence_anchors": [
+                    str(e["quote"]).strip()
+                    for e in record.get("evidence", [])
+                    if str(e.get("quote", "")).strip()
+                ],
+                "reference_answer": str(record.get("answer", "")),
+                "answerable": True,
+                "source_format": "pdf",
+                "stratum": "tenk",
+                "origin": "official",
+                "official_id": official_id,
+                "key_points": list(record.get("key_points", [])),
+            }
+        )
+    for q in questions:
+        for src in q["expected_sources"]:
+            if not (snapshot_root / src).is_file():
+                raise CorpusBuildError(f"official question source missing from snapshot: {src}")
+    return questions
+
+
+def hotpot_questions(
+    dataset_path: Path, sample_ids_path: Path, original_manifest_path: Path, extension_manifest_path: Path
+) -> list[dict[str, Any]]:
+    """50 道官方题（冻结 25 + 续抽 25）→ hotpotqa 题集（路径加 hotpotqa/ 前缀）。"""
+    freeze = json.loads(sample_ids_path.read_text(encoding="utf-8"))
+    wanted = [str(s["id"]) for s in freeze["frozen"]] + [str(s["id"]) for s in freeze["extended"]]
+    records = {str(r.get("_id", "")): r for r in hq.load_dataset(dataset_path)}
+    title_to_file: dict[str, str] = {}
+    for manifest_path in (original_manifest_path, extension_manifest_path):
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        for entry in manifest["files"]:
+            title_to_file[str(entry["title"])] = str(entry["path"])
+    questions: list[dict[str, Any]] = []
+    for qid in wanted:
+        record = records.get(qid)
+        if record is None:
+            raise CorpusBuildError(f"question id missing from dataset: {qid}")
+        supporting = record.get("supporting_facts", {}) or {}
+        sup_titles = [str(t) for t in (supporting.get("title") or [])]
+        sup_sent_ids = [int(i) for i in (supporting.get("sent_id") or [])]
+        contexts = hq._context_map(record)
+        anchors: list[str] = []
+        for title, sent_id in zip(sup_titles, sup_sent_ids):
+            sentences = contexts.get(title) or []
+            if 0 <= sent_id < len(sentences) and str(sentences[sent_id]).strip():
+                anchors.append(str(sentences[sent_id]).strip())
+        sources = []
+        for title in sup_titles:
+            if title not in title_to_file:
+                raise CorpusBuildError(f"supporting title not pooled: {title!r} ({qid})")
+            sources.append(f"hotpotqa/{title_to_file[title]}")
+        questions.append(
+            {
+                "id": f"rcb-hotpotqa-{qid}",
+                "bucket": str(record.get("type", "")),
+                "lang": "en",
+                "question": str(record.get("question", "")),
+                "expected_sources": sources,
+                "evidence_anchors": anchors,
+                "reference_answer": str(record.get("answer", "")),
+                "answerable": True,
+                "source_format": "md",
+                "stratum": "hotpotqa",
+                "origin": "official",
+                "official_id": qid,
+            }
+        )
+    return questions
+
+
+# ---------------------------------------------------------------------------
+# 题集校验器（validate；§3.4 / §4）
+# ---------------------------------------------------------------------------
+
+# tenk 桶分布：官方 9 题按题意归桶（exact 3 / semantic 5 / table 1），
+# 15 道新出补齐（exact +1 / table +3 / cross +4 / multihop +4 / unanswerable +3）。
+TENK_BUCKET_COUNTS = {
+    "exact_identifier": 4,
+    "semantic_paraphrase": 5,
+    "long_doc_table_locate": 4,
+    "cross_lingual": 4,
+    "multihop_cross_doc": 4,
+    "unanswerable_negative": 3,
+}
+REPO_BUCKET_COUNTS = {b: 12 for b in RCB_BUCKETS[:6]}
+HOTPOTQA_BUCKET_COUNTS = {"bridge": 25, "comparison": 25}
+STRATUM_COUNTS = {"repo": 72, "hotpotqa": 50, "tenk": 24}
+STRATUM_BUCKET_COUNTS = {
+    "repo": REPO_BUCKET_COUNTS,
+    "hotpotqa": HOTPOTQA_BUCKET_COUNTS,
+    "tenk": TENK_BUCKET_COUNTS,
+}
+
+
+def question_text_key(text: str) -> str:
+    """零重叠比较口径：规范化题面文本（字母数字小写）。"""
+    return normalize_anchor(text)
+
+
+def load_jsonl(path: Path) -> list[dict[str, Any]]:
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+
+
+def validate_question_set(
+    questions: Sequence[Mapping[str, Any]],
+    *,
+    snapshot_root: Path,
+    snapshot_manifest: Path | None = None,
+    overlap_bases: Sequence[Mapping[str, Any]] = (),
+    expected_stratum_counts: Mapping[str, int] | None = None,
+    expected_bucket_counts: Mapping[str, Mapping[str, int]] | None = None,
+    snapshot_root_path: Path | None = None,
+    verifier: AnchorVerifier | None = None,
+) -> list[str]:
+    """RCB 题集校验器：schema / 计数 / 同层来源 / 锚点可验证 / 零重叠。
+
+    计数参数为 ``None`` 时跳过对应检查（子集校验用）；CLI 传全量口径。
+    返回错误列表（空 = 全绿）；``layout_artifact`` 与 ``short`` 锚点只统计不判错。
+    """
+    errors: list[str] = []
+    verifier = verifier or AnchorVerifier()
+
+    seen_ids: set[str] = set()
+    per_stratum: dict[str, list[Mapping[str, Any]]] = {"repo": [], "hotpotqa": [], "tenk": []}
+    for q in questions:
+        qid = str(q.get("id", ""))
+        if qid in seen_ids:
+            errors.append(f"duplicate question id: {qid}")
+        seen_ids.add(qid)
+        for field in QUESTION_REQUIRED_FIELDS:
+            if field not in q:
+                errors.append(f"{qid}: missing required field {field!r}")
+        stratum = str(q.get("stratum", ""))
+        if stratum not in per_stratum:
+            errors.append(f"{qid}: illegal stratum {stratum!r}")
+            continue
+        per_stratum[stratum].append(q)
+        bucket = str(q.get("bucket", ""))
+        if bucket not in RCB_BUCKETS:
+            errors.append(f"{qid}: illegal bucket {bucket!r}")
+        origin = str(q.get("origin", "authored"))
+        if origin not in ("official", "authored"):
+            errors.append(f"{qid}: illegal origin {origin!r}")
+        # 来源必须属于同层（路径前缀 + 快照 manifest 中 stratum 一致）。
+        manifest_by_path: dict[str, str] = {}
+        if snapshot_manifest is not None and Path(snapshot_manifest).is_file():
+            manifest = json.loads(Path(snapshot_manifest).read_text(encoding="utf-8"))
+            manifest_by_path = {f["path"]: f["stratum"] for f in manifest["files"]}
+        for src in q.get("expected_sources", []):
+            src = str(src)
+            prefix = STRATA_DIRS[stratum]
+            if not src.startswith(f"{prefix}/"):
+                errors.append(f"{qid}: source {src!r} not in stratum dir {prefix}/")
+            if manifest_by_path and manifest_by_path.get(src) != stratum:
+                errors.append(f"{qid}: source {src!r} missing or wrong stratum in snapshot manifest")
+
+    # 层计数与桶计数（参数为 None 时跳过）。
+    if expected_stratum_counts is not None:
+        for stratum, expected in expected_stratum_counts.items():
+            actual = len(per_stratum.get(stratum, []))
+            if actual != expected:
+                errors.append(f"stratum {stratum}: expected {expected} questions, got {actual}")
+    if expected_bucket_counts is not None:
+        for stratum, buckets in expected_bucket_counts.items():
+            counter: dict[str, int] = {}
+            for q in per_stratum.get(stratum, []):
+                counter[str(q.get("bucket", ""))] = counter.get(str(q.get("bucket", "")), 0) + 1
+            for bucket, expected in buckets.items():
+                if counter.get(bucket, 0) != expected:
+                    errors.append(
+                        f"stratum {stratum} bucket {bucket}: expected {expected}, got {counter.get(bucket, 0)}"
+                    )
+            for bucket in counter:
+                if bucket not in buckets:
+                    errors.append(f"stratum {stratum}: unexpected bucket {bucket!r}")
+
+    # 零重叠：authored 题面不得与 fixtures / SB1 冻结题集重复（official 豁免）。
+    base_keys = {question_text_key(str(b.get("question", ""))) for b in overlap_bases}
+    base_keys.discard("")
+    for q in questions:
+        if str(q.get("origin", "authored")) == "official":
+            continue
+        key = question_text_key(str(q.get("question", "")))
+        if key and key in base_keys:
+            errors.append(f"{q.get('id')}: question text overlaps an existing question set")
+
+    # 锚点可验证（逐题；任一来源命中即可；layout_artifact 单列统计）。
+    for q in questions:
+        for res in verifier.check_question(q, snapshot_root):
+            if res["hit"] is None and not res["short"]:
+                errors.append(f"{q.get('id')}: anchor not verifiable in sources: {res['anchor'][:60]!r}")
+
+    # 题集文件不得在快照根内由调用方保证（这里校验传入路径参数）。
+    if snapshot_root_path is not None:
+        try:
+            snapshot_root_path.resolve().relative_to(snapshot_root.resolve())
+            errors.append(f"question file must not live inside the snapshot root: {snapshot_root_path}")
+        except ValueError:
+            pass
+    return errors
+
+
+# ---------------------------------------------------------------------------
 # CLI（全部离线；数据集下载是单独的用户显式步骤，绝不在此触发）
 # ---------------------------------------------------------------------------
 
@@ -436,6 +816,28 @@ def main(argv: Sequence[str] | None = None) -> int:
     p_corpus.add_argument("--sb1-manifest", type=Path, default=SB1_STORE / "manifest.json")
     p_corpus.add_argument("--sbf-corpus", type=Path, default=SBF_HOTPOT_CORPUS)
     p_corpus.add_argument("--extension-dir", type=Path, default=RCB_ROOT / "hotpotqa-extension")
+
+    p_tenk = sub.add_parser("tenk-official", help="9 official single-file 10-K questions → tenk draft")
+    p_tenk.add_argument("--questions-json", type=Path, default=TENK_QUESTIONS_JSON)
+    p_tenk.add_argument("--snapshot-root", type=Path, default=RCB_ROOT / "stores" / SNAPSHOT_ID)
+    p_tenk.add_argument("--out", type=Path, default=RCB_QUESTIONS_DIR / "rcb_tenk_official_draft.jsonl")
+
+    p_hotpot = sub.add_parser("hotpot-questions", help="50 official HotpotQA questions → hotpotqa draft")
+    p_hotpot.add_argument("--dataset", type=Path, default=HOTPOT_DATASET)
+    p_hotpot.add_argument("--sample-ids", type=Path, default=RCB_ROOT / "rcb_hotpotqa_sample_ids.json")
+    p_hotpot.add_argument("--original-manifest", type=Path, default=SBF_HOTPOT_CORPUS / "manifest.json")
+    p_hotpot.add_argument(
+        "--extension-manifest", type=Path, default=RCB_ROOT / "hotpotqa-extension" / "manifest.json"
+    )
+    p_hotpot.add_argument("--out", type=Path, default=RCB_QUESTIONS_DIR / "rcb_hotpotqa_draft.jsonl")
+
+    p_validate = sub.add_parser("validate", help="validate question drafts (schema/counts/sources/anchors/overlap)")
+    p_validate.add_argument("--questions", type=Path, action="append", required=True)
+    p_validate.add_argument("--snapshot-root", type=Path, default=RCB_ROOT / "stores" / SNAPSHOT_ID)
+    p_validate.add_argument("--snapshot-manifest", type=Path, default=None)
+    p_validate.add_argument("--sb1-frozen", type=Path, default=SB1_FROZEN_QUESTIONS)
+    p_validate.add_argument("--with-fixtures", action="store_true", help="also check overlap vs tests/fixtures")
+    p_validate.add_argument("--no-overlap", action="store_true", help="skip overlap check (e.g. official-only)")
 
     args = parser.parse_args(argv)
 
@@ -470,6 +872,67 @@ def main(argv: Sequence[str] | None = None) -> int:
                 f"snapshot: {manifest['total_files']} files "
                 f"(repo {dist['repo']['files']} / hotpotqa {dist['hotpotqa']['files']} / tenk {dist['tenk']['files']}, "
                 f"{manifest['total_bytes']} B) -> {args.out_dir}"
+            )
+            return 0
+
+        if args.command == "tenk-official":
+            questions = tenk_official(args.questions_json, args.snapshot_root)
+            args.out.parent.mkdir(parents=True, exist_ok=True)
+            with args.out.open("w", encoding="utf-8") as fh:
+                for q in questions:
+                    fh.write(json.dumps(q, ensure_ascii=False) + "\n")
+            print(f"tenk official questions: {len(questions)} -> {args.out}")
+            return 0
+
+        if args.command == "hotpot-questions":
+            questions = hotpot_questions(
+                args.dataset, args.sample_ids, args.original_manifest, args.extension_manifest
+            )
+            args.out.parent.mkdir(parents=True, exist_ok=True)
+            with args.out.open("w", encoding="utf-8") as fh:
+                for q in questions:
+                    fh.write(json.dumps(q, ensure_ascii=False) + "\n")
+            print(f"hotpotqa questions: {len(questions)} -> {args.out}")
+            return 0
+
+        if args.command == "validate":
+            questions: list[dict[str, Any]] = []
+            for path in args.questions:
+                questions.extend(load_jsonl(path))
+            overlap_bases: list[dict[str, Any]] = []
+            if not args.no_overlap:
+                if Path(args.sb1_frozen).is_file():
+                    overlap_bases.extend(load_jsonl(args.sb1_frozen))
+                if args.with_fixtures:
+                    import benchmark_sirchmunk_vs_hybrid as runner
+
+                    overlap_bases.extend(runner.load_fixture_questions())
+            snapshot_manifest = args.snapshot_manifest or (args.snapshot_root / "manifest.json")
+            errors = validate_question_set(
+                questions,
+                snapshot_root=args.snapshot_root,
+                snapshot_manifest=snapshot_manifest,
+                overlap_bases=overlap_bases,
+                expected_stratum_counts=STRATUM_COUNTS,
+                expected_bucket_counts=STRATUM_BUCKET_COUNTS,
+                snapshot_root_path=args.questions[0],
+            )
+            if errors:
+                for error in errors:
+                    print(f"question set invalid: {error}", file=sys.stderr)
+                return 1
+            # 统计信息（layout_artifact / short 锚点单列，不判错）。
+            verifier = AnchorVerifier()
+            artifacts = shorts = 0
+            for q in questions:
+                for res in verifier.check_question(q, args.snapshot_root):
+                    if res["layout_artifact"]:
+                        artifacts += 1
+                    if res["short"]:
+                        shorts += 1
+            print(
+                f"question set valid: {len(questions)} questions, "
+                f"layout_artifact anchors {artifacts}, short anchors {shorts}"
             )
             return 0
     except CorpusBuildError as exc:
