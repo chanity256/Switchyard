@@ -303,7 +303,7 @@ cache/benchmarks/rcb/
 | 编号 | 任务 | 验收标准 | 状态 |
 |------|------|----------|------|
 | RCB0 | 前置复核 | D5–D7、D9、D10 由用户终裁并回填 §1.4；§1.3 发现经用户确认；RCB4 与三层 RCB5 的 D8 估算交用户 | 已完成（2026-12-07：D5/D6 沿用、D7 确认、D9/D10 确认、D8 暂缓至门控前；§1.3 关键依据本机复核成立——三层来源齐全、工作区 settings.yaml 未提交改动确为 ocr/mode_router/tree_search 三处 enabled: true） |
-| RCB1 | 语料快照构建 | `scripts/benchmark_rcb.py build-corpus` 与 `hotpot-extend` 落地；`rcb1-merged` 快照含且仅含 §3.2 三层文件（repo 24 / hotpotqa 488 / tenk 4，共 516），原 244 篇 hotpotqa 文件名与 SHA256 不变，manifest 逐文件 SHA256 与来源清单一致；§4 构建与续抽单测全绿；redlines 0 违规 | 待启动 |
+| RCB1 | 语料快照构建 | `scripts/benchmark_rcb.py build-corpus` 与 `hotpot-extend` 落地；`rcb1-merged` 快照含且仅含 §3.2 三层文件（repo 24 / hotpotqa 488 / tenk 4，共 516），原 244 篇 hotpotqa 文件名与 SHA256 不变，manifest 逐文件 SHA256 与来源清单一致；§4 构建与续抽单测全绿；redlines 0 违规 | 已完成（2026-12-07：快照 516 份 13,067,280 B，repo 1,337,609 B 与 SB1 manifest 逐字节一致、hotpotqa 266,119 B、tenk 11,463,552 B；原 244 篇文件名与 SHA256 逐字核验 0 差异；冻结清单 25+25 不相交、bridge/comparison 合计 25/25、双 seed 与数据集 SHA256 齐全；`tests/unit/test_benchmark_rcb.py` 16 用例全绿；redlines 0 违规） |
 | RCB2 | 题集构建与冻结 | 三层草案（72 / 50 / 24）落盘 `cache/benchmarks/rcb/questions/`；`validate` 全绿（schema、计数、同层来源、锚点可验证、零重叠）；用户逐条确认后冻结并写 `freeze_manifest.json` | 待启动 |
 | RCB3 | 运行器扩展与离线单测 | 运行器 records 带 `stratum` / `answerable`、按层聚合、`anchor_hit_norm`、Grounded Accuracy；`benchmark_rcb.py summarize` / `spot-check`；judge 合法 `null` → indeterminate；摄取 `--config-source git:HEAD`；§4 对应单测全绿；既有 benchmark 单测零回归；全量禁网 pytest 全绿 | 待启动 |
 | RCB4（门控） | 隔离摄取与一致性 | 触发条件：RCB1–RCB3 完成且 D8 确认。以 `--config-source git:HEAD` 摄取到 collection `sb_rcb1-merged`，配置快照记录的提交号与 `HEAD` 一致；三方一致性断言通过；按层记录文件数、`raw_bytes`、chunks 与 embedding token 下界，全局记录 `index_bytes`、`index_bytes / raw_bytes` 与耗时（合并 store 无法按层拆分索引体积）；生产 `data/db` 前后哈希一致 | 待启动 |
