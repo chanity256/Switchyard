@@ -1656,6 +1656,16 @@ class TestIngestStrataStats:
         stats = ingest.strata_stats(self._files(), [], root=Path("/x"))
         assert "unknown" not in stats
 
+    def test_manifest_files_selected_by_consistency_set(self):
+        """main() 传入的是 path 串列表（consistency_files），选层前须按 path 映射回
+        manifest 字典——回归：RCB4 首版直接把 path 串列表传给 strata_stats，导致
+        ``strata`` 恒为 null（门控实测发现）。"""
+        files = self._files()
+        selected = ingest.manifest_files_for_consistency(files, ["repo/a.md", "tenk/d.pdf", "not/in/manifest.md"])
+        assert [f["path"] for f in selected] == ["repo/a.md", "tenk/d.pdf"]
+        # d0 全量：全部 manifest 文件入选
+        assert ingest.manifest_files_for_consistency(files, [f["path"] for f in files]) == files
+
 
 class TestRcbIngestGate:
     """``run_ingest`` 编排：D8 门、前置校验、指纹一致、提交号与 HEAD 一致。"""

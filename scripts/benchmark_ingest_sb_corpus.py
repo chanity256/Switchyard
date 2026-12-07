@@ -179,6 +179,19 @@ def apply_benchmark_overrides(
     return config_text[:idx] + segment_new + segment[seg_end:], None
 
 
+def manifest_files_for_consistency(
+    manifest_files: list[dict], consistency_files: list[str]
+) -> list[dict]:
+    """按一致性断言的 path 集合选出参与按层统计的 manifest 字典。
+
+    ``consistency_files``（d0 / delta 断言口径）是 path 串列表；``strata_stats``
+    需要带 ``stratum`` / ``bytes`` 的 manifest 字典。manifest 中不在断言集合内的
+    条目（不存在于本快照口径）被排除。
+    """
+    wanted = set(consistency_files)
+    return [f for f in manifest_files if f["path"] in wanted]
+
+
 def strata_stats(
     manifest_files: list[dict], chunk_sources: list[str], *, root: Path
 ) -> dict[str, dict] | None:
@@ -332,7 +345,9 @@ def main(argv: list[str] | None = None) -> int:
     raw_bytes = sum(bytes_by_path[p] for p in consistency_files)
 
     # RCB4 按层统计（manifest 带 stratum 时；SB2 manifest 无此字段 → 输出不变）。
-    strata = strata_stats(consistency_files, chunk_sources, root=root)
+    strata = strata_stats(
+        manifest_files_for_consistency(manifest["files"], consistency_files), chunk_sources, root=root
+    )
 
     report = {
         "snapshot_id": args.snapshot_id,
