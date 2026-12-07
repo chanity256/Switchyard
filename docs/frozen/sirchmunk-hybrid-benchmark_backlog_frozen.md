@@ -6,7 +6,7 @@
 >
 > **状态：草案（会话调研整理，2026-12-04，待人工裁决）**。三问为初答；立项与否、测试套分期（Phase 1 核心集 vs HotpotQA 外部锚点）、Judge 模型选型与系列前缀（建议 SB，已占用前缀见 [MOC 文档谱系](../MOC.md#文档谱系)）由用户裁决；推进按 [README 约定](../backlog/README.md)（默认单文件晋升为规格）。
 >
-> 关联：[mode-router-followups_backlog.md](../backlog/mode-router-followups_backlog.md)（#1 延后的 `auto` vs 手动三档质量/延迟/成本对比记表）、[agentic-third-route-chat-webui_backlog.md](../backlog/agentic-third-route-chat-webui_backlog.md)（AT 系列负责第三路接入 Chat/MCP 与 `fallback` 阈值校准，本提案不重复接线，按需复用其标定阈值做第三路对照）、[LONGDOC_HYBRID_BENCHMARK_SPEC.md](../specs/LONGDOC_HYBRID_BENCHMARK_SPEC.md)（同日姊妹提案 LB，2026-12-04 已立项为规格：评测 LongDoc vs Hybrid，双方可在立项阶段统一双层指标口径与统计检验模块）、[sirchmunk-extension-followups_backlog.md](../backlog/sirchmunk-extension-followups_backlog.md)（SX5.3 线程泄漏与上游已知局限）、[SIRCHMUNK_CAPABILITY_GAP_ANALYSIS.md](../analysis/SIRCHMUNK_CAPABILITY_GAP_ANALYSIS.md)、[FUTURE_OPTIMIZATION_ROADMAP.md](../reference/FUTURE_OPTIMIZATION_ROADMAP.md)（第 10 章决策原则）。
+> 关联：[mode-router-followups_backlog.md](../backlog/mode-router-followups_backlog.md)（#1 延后的 `auto` vs 手动三档质量/延迟/成本对比记表）、[agentic-third-route-chat-webui_backlog.md](../backlog/agentic-third-route-chat-webui_backlog.md)（AT 系列负责第三路接入 Chat/MCP 与 `fallback` 阈值校准，本提案不重复接线，按需复用其标定阈值做第三路对照）、[LONGDOC_HYBRID_BENCHMARK_SPEC.md](26_LONGDOC_HYBRID_BENCHMARK_SPEC_frozen.md)（同日姊妹提案 LB，2026-12-04 已立项为规格：评测 LongDoc vs Hybrid，双方可在立项阶段统一双层指标口径与统计检验模块）、[sirchmunk-extension-followups_backlog.md](../backlog/sirchmunk-extension-followups_backlog.md)（SX5.3 线程泄漏与上游已知局限）、[SIRCHMUNK_CAPABILITY_GAP_ANALYSIS.md](../analysis/SIRCHMUNK_CAPABILITY_GAP_ANALYSIS.md)、[FUTURE_OPTIMIZATION_ROADMAP.md](../reference/FUTURE_OPTIMIZATION_ROADMAP.md)（第 10 章决策原则）。
 
 ---
 
@@ -162,4 +162,4 @@
 
 ## 7. 流转记录
 
-- 2026-12-04：基于三路并行调研结果（官方 `modelscope/sirchmunk/benchmarks` 拆解、本项目 Sirchmunk 规格与既有测试盘点、Hybrid Search 生产链路与现有评估框架盘点）整理成候选提案草案，待用户裁决是否立项、是否先执行 Phase 1（Suite A + C + D）以及是否与姊妹规格 [LONGDOC_HYBRID_BENCHMARK_SPEC.md](../specs/LONGDOC_HYBRID_BENCHMARK_SPEC.md) 共享评测底座。
+- 2026-12-04：基于三路并行调研结果（官方 `modelscope/sirchmunk/benchmarks` 拆解、本项目 Sirchmunk 规格与既有测试盘点、Hybrid Search 生产链路与现有评估框架盘点）整理成候选提案草案，待用户裁决是否立项、是否先执行 Phase 1（Suite A + C + D）以及是否与姊妹规格 [LONGDOC_HYBRID_BENCHMARK_SPEC.md](26_LONGDOC_HYBRID_BENCHMARK_SPEC_frozen.md) 共享评测底座。

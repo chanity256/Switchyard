@@ -2,7 +2,7 @@
 
 > 版本：1.0（2026-12-06）：LB4 Phase 1 实测收口报告。
 >
-> 起源：[LONGDOC_HYBRID_BENCHMARK_SPEC.md](../specs/LONGDOC_HYBRID_BENCHMARK_SPEC.md)（LB 系列）任务 LB5。性质：LB 系列专属分析，报告 LB4 Phase 1 实测结果并给出选档与演进建议；LB6 门控裁决见 §9。
+> 起源：[LONGDOC_HYBRID_BENCHMARK_SPEC.md](../frozen/26_LONGDOC_HYBRID_BENCHMARK_SPEC_frozen.md)（LB 系列）任务 LB5。性质：LB 系列专属分析，报告 LB4 Phase 1 实测结果并给出选档与演进建议；LB6 门控裁决见 §9。
 >
 > 数据来源：`cache/benchmarks/lb4-phase1/`（gitignored）：`summary.json`（四层指标）、`judge_summary.json`（盲审 + `paired_p` + 审计门）、`records.jsonl`（600 干净格）与降级隔离审计件。本报告只含聚合数据与脱敏示例，不含原始回答全文。
 
