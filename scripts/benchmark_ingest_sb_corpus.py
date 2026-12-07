@@ -32,6 +32,13 @@ RCB (SIRCHMUNK_HYBRID_REAL_CORPUS_BENCHMARK_SPEC D5 / §1.3 #10):
 config copy; the report records the resolved commit. Default ``workspace``
 keeps the SB2 behavior byte-identical (copy the working-tree file).
 
+RCB4 (SIRCHMUNK_HYBRID_REAL_CORPUS_BENCHMARK_SPEC §5 RCB4): when the snapshot
+manifest carries per-file ``stratum`` (RCB1 merged snapshot), the report gains
+a ``strata`` section (per-layer file count / ``raw_bytes`` / chunk count /
+embedding token lower bound ``raw_bytes // 4``) and the global
+``index_bytes_per_raw_byte`` ratio (merged store index bytes cannot be split
+per layer). Manifests without ``stratum`` keep the report byte-identical.
+
 SBF Suite C reuse (``--store-root`` / ``--subset``): point the store at
 ``cache/benchmarks/sbf/stores/<id>`` and ingest only the ``d1_delta/`` files
 (``--subset delta``); defaults keep the SB2 behavior byte-identical.
@@ -172,6 +179,38 @@ def apply_benchmark_overrides(
     return config_text[:idx] + segment_new + segment[seg_end:], None
 
 
+def strata_stats(
+    manifest_files: list[dict], chunk_sources: list[str], *, root: Path
+) -> dict[str, dict] | None:
+    """RCB4 按层统计（合并 store 的索引体积无法按层拆分，故索引体积只报全局）。
+
+    ``manifest_files`` 需带 ``stratum`` 字段（RCB1 manifest；SB2 manifest 无此
+    字段时返回 ``None``，报告不追加 ``strata``，输出逐字不变）。``chunk_sources``
+    是逐 chunk 的 Chroma metadata ``source_path``（相对化后应命中 manifest
+    路径）；未命中 manifest 的 chunk 记入 ``unknown``（仅非空时出现）。
+    每层 ``embedding_token_lower_bound = raw_bytes // 4``（§3.8 口径）。
+    """
+    if not any("stratum" in f for f in manifest_files):
+        return None
+    stratum_by_path: dict[str, str] = {}
+    stats: dict[str, dict] = {}
+    for f in manifest_files:
+        stratum = f.get("stratum", "unknown")
+        stratum_by_path[f["path"]] = stratum
+        entry = stats.setdefault(stratum, {"files": 0, "raw_bytes": 0, "chunks": 0})
+        entry["files"] += 1
+        entry["raw_bytes"] += int(f.get("bytes", 0))
+    for src in chunk_sources:
+        stratum = stratum_by_path.get(_relativize(src, root), "unknown")
+        stats.setdefault(stratum, {"files": 0, "raw_bytes": 0, "chunks": 0})
+        stats[stratum]["chunks"] += 1
+    for entry in stats.values():
+        entry["embedding_token_lower_bound"] = entry["raw_bytes"] // 4
+    if stats.get("unknown", {}).get("chunks", 0) == 0:
+        stats.pop("unknown", None)
+    return stats
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="SB2 isolated ingestion + consistency assertion.")
     parser.add_argument("--snapshot-id", default="sb1-public-20261205")
@@ -261,9 +300,11 @@ def main(argv: list[str] | None = None) -> int:
     col = client.get_collection(name=collection)
     got = col.get(include=["metadatas"])
     chunk_count = len(got["ids"])
+    chunk_sources: list[str] = []
     for meta in got["metadatas"]:
         src = meta.get("source_path") if isinstance(meta, dict) else None
         if src:
+            chunk_sources.append(_relativize(src, root))
             hybrid_set.add(_relativize(src, root))
 
     history = pipeline._integrity_checker if hasattr(pipeline, "_integrity_checker") else None
@@ -290,6 +331,9 @@ def main(argv: list[str] | None = None) -> int:
     bytes_by_path = {f["path"]: f["bytes"] for f in manifest["files"]}
     raw_bytes = sum(bytes_by_path[p] for p in consistency_files)
 
+    # RCB4 按层统计（manifest 带 stratum 时；SB2 manifest 无此字段 → 输出不变）。
+    strata = strata_stats(consistency_files, chunk_sources, root=root)
+
     report = {
         "snapshot_id": args.snapshot_id,
         "store_root": str(store),
@@ -315,6 +359,10 @@ def main(argv: list[str] | None = None) -> int:
         "mismatches": mismatches,
         "embedding_llm_token_note": "embedding token 由 OpenCode 端点计费、客户端不可见；下界 ≈ raw_bytes/4 tokens；摄取侧 LLM token 不适用（D2=a，chunk_refiner/metadata_enricher use_llm=false）",
     }
+    if strata is not None:
+        report["strata"] = strata
+        if raw_bytes > 0:
+            report["index_bytes_per_raw_byte"] = round(index_bytes / raw_bytes, 3)
     if args.store_root:
         report_path = store / "sb2_ingest_report.json"
     else:

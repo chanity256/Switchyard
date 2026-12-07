@@ -29,6 +29,15 @@ Offline subcommands over read-only local sources (never network, never model):
 - ``spot-check``     layered manual spot-check sample (D7): ≥ 15% of each
                      stratum's judged answerable answers, stratified by label
                      within the layer, fixed seed.
+- ``ingest``         RCB4 gated isolated ingestion orchestration (D8 budget
+                     gate: refused without ``--confirm-budget``): preconditions
+                     (snapshot manifest + stratum counts) → production
+                     ``data/db`` fingerprint before → subprocess call of
+                     ``benchmark_ingest_sb_corpus.py --config-source git:HEAD``
+                     → fingerprint unchanged after + recorded config commit
+                     equals ``HEAD`` → ``rcb_ingest_report.json``. The
+                     orchestration logic is offline-testable; the real run
+                     costs embedding tokens and is user-gated.
 
 All zero-network, zero real models; tests run on built-in small fixtures.
 """
@@ -40,6 +49,7 @@ import hashlib
 import json
 import math
 import random
+import subprocess
 import sys
 from pathlib import Path, PurePosixPath
 from typing import Any, Mapping, Sequence
@@ -50,6 +60,7 @@ for _p in (str(REPO_ROOT / "src"), str(_SCRIPT_DIR)):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
+import benchmark_sb5_perf as sb5  # noqa: E402  (reuses production_hash_snapshot)
 import benchmark_sbf_hotpotqa as hq  # noqa: E402  (reuses slugify / unique_slugs / dataset IO)
 import benchmark_sirchmunk_vs_hybrid as runner  # noqa: E402  (reuses aggregate / _binary_series / stats)
 
@@ -70,6 +81,10 @@ LB1_MANIFEST = REPO_ROOT / "cache" / "benchmarks" / "lb1" / "corpus_manifest_ali
 
 SNAPSHOT_ID = "rcb1-merged"
 TENK_FILES = ("AAPL_2024_10K.pdf", "NVDA_2024_10K.pdf", "BRK_2024_10K.pdf", "WMT_2024_10K.pdf")
+
+# RCB4（§3.7 / §3.8 D8）：隔离摄取目标 collection 与编排产物名。
+INGEST_COLLECTION = f"sb_{SNAPSHOT_ID}"
+INGEST_REPORT_NAME = "rcb_ingest_report.json"
 
 # §3.2 expected composition (enforced by build-corpus; parameterized in tests).
 EXPECTED_COUNTS = {"repo": 24, "hotpotqa": 488, "tenk": 4}
@@ -1135,6 +1150,117 @@ def spot_check(
 
 
 # ---------------------------------------------------------------------------
+# RCB4：门控隔离摄取编排（§3.7 / §3.8 D8；真实执行花 embedding token）
+# ---------------------------------------------------------------------------
+
+
+def run_ingest(
+    *,
+    store_root: Path,
+    collection: str = INGEST_COLLECTION,
+    config_source: str = "git:HEAD",
+    force: bool = False,
+    sidecar_url: str | None = None,
+    confirm_budget: bool = False,
+    runner=subprocess.run,
+    hash_snapshot: Any = None,
+    head_reader: Any = None,
+    repo_root: Path = REPO_ROOT,
+) -> tuple[int, dict[str, Any]]:
+    """隔离摄取编排（RCB4 门控任务；编排逻辑离线可测，真实执行须 D8 确认）。
+
+    D8 预算门：``confirm_budget=False`` 时拒绝执行（退出码 2，不写任何产物），
+    预算口径见 §3.8（本步骤 embedding token 下界 ≈ raw_bytes/4 ≈ 90 万，墙钟
+    15–20 分钟）。编排：前置校验（快照 manifest 存在、逐文件带 ``stratum``、
+    分层计数与 §3.2 一致）→ 生产 ``data/db`` 前置指纹 → 子进程调用
+    ``benchmark_ingest_sb_corpus.py --config-source git:HEAD``（三方一致性断言
+    在脚本内）→ 后置指纹一致 + 报告记录的提交号与 ``HEAD`` 一致 → 落盘
+    ``cache/benchmarks/rcb/rcb_ingest_report.json``。``runner`` /
+    ``hash_snapshot`` / ``head_reader`` 供测试注入 fake（零网络、零真实摄取）。
+    """
+    if not confirm_budget:
+        return 2, {
+            "error": (
+                "D8 budget gate not confirmed (§3.8): this step costs ~0.9M embedding tokens "
+                "and 15-20 min wall clock; re-run with --confirm-budget after user confirmation"
+            )
+        }
+    store_root = Path(store_root)
+    manifest_path = store_root / "manifest.json"
+    if not manifest_path.is_file():
+        return 2, {"error": f"snapshot manifest missing: {manifest_path}"}
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    counts: dict[str, int] = {}
+    raw_bytes = 0
+    for entry in manifest["files"]:
+        stratum = entry.get("stratum")
+        if stratum is None:
+            return 2, {"error": f"manifest file without stratum: {entry.get('path')}"}
+        counts[stratum] = counts.get(stratum, 0) + 1
+        raw_bytes += int(entry.get("bytes", 0))
+    if counts != EXPECTED_COUNTS:
+        return 2, {"error": f"stratum file counts {counts} != expected {EXPECTED_COUNTS}"}
+
+    if hash_snapshot is None:
+        hash_snapshot = sb5.production_hash_snapshot
+    if head_reader is None:
+
+        def head_reader() -> str:
+            proc = subprocess.run(
+                ["git", "rev-parse", "HEAD"], cwd=str(repo_root), capture_output=True, text=True, check=True
+            )
+            return proc.stdout.strip()
+
+    before = hash_snapshot()
+    cmd = [
+        sys.executable,
+        str(repo_root / "scripts" / "benchmark_ingest_sb_corpus.py"),
+        "--store-root", str(store_root),
+        "--snapshot-id", SNAPSHOT_ID,
+        "--collection", collection,
+        "--config-source", config_source,
+    ]
+    if force:
+        cmd.append("--force")
+    if sidecar_url:
+        cmd.extend(["--sidecar-url", sidecar_url])
+    proc = runner(cmd, capture_output=True, text=True)
+    record: dict[str, Any] = {
+        "snapshot_id": SNAPSHOT_ID,
+        "store_root": str(store_root),
+        "collection": collection,
+        "config_source": config_source,
+        "stratum_file_counts": counts,
+        "raw_bytes": raw_bytes,
+        "embedding_token_lower_bound": raw_bytes // 4,
+        "production_data_db_before": before,
+        "ingest_returncode": proc.returncode,
+        "ingest_stderr_tail": proc.stderr[-2000:] if proc.stderr else "",
+    }
+    out_path = repo_root / "cache" / "benchmarks" / "rcb" / INGEST_REPORT_NAME
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+
+    def _finish(code: int) -> tuple[int, dict[str, Any]]:
+        record["rcb4_gate"] = code == 0
+        out_path.write_text(json.dumps(record, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        return code, record
+
+    if proc.returncode != 0:
+        return _finish(1)
+    ingest_report = json.loads((store_root / "sb2_ingest_report.json").read_text(encoding="utf-8"))
+    record["ingest_report"] = ingest_report
+    after = hash_snapshot()
+    record["production_data_db_after"] = after
+    record["production_data_db_unchanged"] = before == after
+    head = head_reader()
+    record["git_head"] = head
+    recorded_commit = ingest_report.get("config_source_git_commit")
+    record["config_commit_matches_head"] = config_source != "git:HEAD" or recorded_commit == head
+    ok = record["production_data_db_unchanged"] and record["config_commit_matches_head"]
+    return _finish(0 if ok else 1)
+
+
+# ---------------------------------------------------------------------------
 # CLI（全部离线；数据集下载是单独的用户显式步骤，绝不在此触发）
 # ---------------------------------------------------------------------------
 
@@ -1213,6 +1339,21 @@ def main(argv: Sequence[str] | None = None) -> int:
     p_spot.add_argument("--questions", type=Path, action="append", required=True)
     p_spot.add_argument("--fraction", type=float, default=SPOT_CHECK_MIN_FRACTION)
     p_spot.add_argument("--seed", type=int, default=SPOT_CHECK_SEED)
+
+    p_ingest = sub.add_parser(
+        "ingest",
+        help="gated isolated ingestion of the merged snapshot (RCB4; D8 budget gate via --confirm-budget)",
+    )
+    p_ingest.add_argument("--store-root", type=Path, default=RCB_ROOT / "stores" / SNAPSHOT_ID)
+    p_ingest.add_argument("--collection", default=INGEST_COLLECTION)
+    p_ingest.add_argument("--config-source", default="git:HEAD", choices=["workspace", "git:HEAD"])
+    p_ingest.add_argument("--force", action="store_true")
+    p_ingest.add_argument("--sidecar-url", default=None)
+    p_ingest.add_argument(
+        "--confirm-budget",
+        action="store_true",
+        help="D8 budget gate (§3.8): explicitly confirm the token budget before the real run",
+    )
 
     args = parser.parse_args(argv)
 
@@ -1351,6 +1492,21 @@ def main(argv: Sequence[str] | None = None) -> int:
                 f"(per stratum {result['per_stratum']}, minimum {result['minimums']})"
             )
             return 0
+
+        if args.command == "ingest":
+            code, record = run_ingest(
+                store_root=args.store_root,
+                collection=args.collection,
+                config_source=args.config_source,
+                force=args.force,
+                sidecar_url=args.sidecar_url,
+                confirm_budget=args.confirm_budget,
+            )
+            print(json.dumps({k: v for k, v in record.items() if k != "ingest_report"},
+                             ensure_ascii=False, indent=2))
+            if code == 0:
+                print(f"RCB4 ingest gate: OK -> {RCB_ROOT / INGEST_REPORT_NAME}")
+            return code
     except CorpusBuildError as exc:
         print(f"rcb build failed: {exc}", file=sys.stderr)
         return 1

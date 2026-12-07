@@ -15,6 +15,12 @@ RCB3 追加（SIRCHMUNK_HYBRID_REAL_CORPUS_BENCHMARK_SPEC §3.5–§3.7）：运
 manifest / collection 一致性、官方口径 EM/F1）与 ``spot-check``（按层 × 标签、
 每层 ≥15%、固定 seed）；judge 合法 null（在 ``test_benchmark_judge_blind.py``）；
 摄取 ``--config-source git:HEAD``（注入 fake git 读取函数）。
+
+RCB4 追加（§5 RCB4 / §3.8 D8）：摄取报告按层统计（``strata_stats`` 纯函数：
+每层 files / raw_bytes / chunks / embedding token 下界，manifest 无 stratum
+返回 None 输出不变）；``run_ingest`` 门控编排（D8 预算门、前置分层计数校验、
+生产 data/db 前后指纹、配置提交号与 HEAD 一致；runner / hash / head 全注入
+fake，零网络、零真实摄取）。
 """
 
 from __future__ import annotations
@@ -1610,3 +1616,172 @@ class TestIngestConfigSource:
         assert "base_url: http://127.0.0.1:8599" in out
         _, missing = ingest.apply_benchmark_overrides("nothing", collection="c")
         assert missing is not None and "persist_path" in missing
+
+
+# ---------------------------------------------------------------------------
+# RCB4：摄取按层统计 + 门控编排（注入 fake runner / hash / head，零真实摄取）
+# ---------------------------------------------------------------------------
+
+
+class TestIngestStrataStats:
+    """``strata_stats`` 纯函数：manifest 带 stratum 才统计，SB2 输出不受影响。"""
+
+    @staticmethod
+    def _files():
+        return [
+            {"path": "repo/a.md", "stratum": "repo", "bytes": 400},
+            {"path": "hotpotqa/b.md", "stratum": "hotpotqa", "bytes": 300},
+            {"path": "hotpotqa/c.md", "stratum": "hotpotqa", "bytes": 101},
+            {"path": "tenk/d.pdf", "stratum": "tenk", "bytes": 800},
+        ]
+
+    def test_no_stratum_returns_none(self):
+        assert ingest.strata_stats([{"path": "a.md", "bytes": 10}], ["a.md"], root=Path("/x")) is None
+
+    def test_per_stratum_files_bytes_chunks_and_token_bound(self):
+        chunks = ["repo/a.md", "hotpotqa/b.md", "hotpotqa/b.md", "tenk/d.pdf"]
+        stats = ingest.strata_stats(self._files(), chunks, root=Path("/x"))
+        assert stats == {
+            "repo": {"files": 1, "raw_bytes": 400, "chunks": 1, "embedding_token_lower_bound": 100},
+            "hotpotqa": {"files": 2, "raw_bytes": 401, "chunks": 2, "embedding_token_lower_bound": 100},
+            "tenk": {"files": 1, "raw_bytes": 800, "chunks": 1, "embedding_token_lower_bound": 200},
+        }
+
+    def test_absolute_chunk_source_relativized_unknown_recorded(self):
+        stats = ingest.strata_stats(self._files(), ["/x/repo/a.md", "/elsewhere/z.md"], root=Path("/x"))
+        assert stats["repo"]["chunks"] == 1
+        assert stats["unknown"]["chunks"] == 1
+
+    def test_unknown_dropped_when_empty(self):
+        stats = ingest.strata_stats(self._files(), [], root=Path("/x"))
+        assert "unknown" not in stats
+
+
+class TestRcbIngestGate:
+    """``run_ingest`` 编排：D8 门、前置校验、指纹一致、提交号与 HEAD 一致。"""
+
+    @staticmethod
+    def _store(tmp_path, files=None, counts=None):
+        if files is None:
+            use_counts = counts if counts is not None else rcb.EXPECTED_COUNTS
+            files = [
+                {"path": f"{stratum}/f{i}.md", "stratum": stratum, "bytes": 10}
+                for stratum, n in use_counts.items()
+                for i in range(n)
+            ]
+        store = tmp_path / "rcb1-merged"
+        store.mkdir(exist_ok=True)
+        (store / "manifest.json").write_text(json.dumps({"files": files}), encoding="utf-8")
+        return store
+
+    @staticmethod
+    def _write_ingest_report(store, commit="abc123"):
+        (store / "sb2_ingest_report.json").write_text(
+            json.dumps({"config_source_git_commit": commit}, ensure_ascii=False), encoding="utf-8"
+        )
+
+    @staticmethod
+    def _fake_runner(returncode=0, stderr=""):
+        calls = []
+
+        def runner(cmd, capture_output, text):
+            calls.append(cmd)
+            return SimpleNamespace(returncode=returncode, stdout="", stderr=stderr)
+
+        return runner, calls
+
+    def test_refuses_without_confirm_budget(self, tmp_path):
+        store = self._store(tmp_path)
+        runner, calls = self._fake_runner()
+        code, record = rcb.run_ingest(
+            store_root=store, confirm_budget=False, runner=runner, repo_root=tmp_path
+        )
+        assert code == 2
+        assert "D8" in record["error"] and "confirm-budget" in record["error"]
+        assert calls == []
+        assert not (tmp_path / "cache" / "benchmarks" / "rcb" / "rcb_ingest_report.json").exists()
+
+    def test_missing_manifest_returns_2(self, tmp_path):
+        code, record = rcb.run_ingest(
+            store_root=tmp_path / "nope", confirm_budget=True, runner=self._fake_runner()[0],
+            repo_root=tmp_path,
+        )
+        assert code == 2 and "missing" in record["error"]
+
+    def test_stratum_count_mismatch_and_missing_stratum(self, tmp_path):
+        counts = dict(rcb.EXPECTED_COUNTS)
+        counts["repo"] += 1
+        code, record = rcb.run_ingest(
+            store_root=self._store(tmp_path, counts=counts), confirm_budget=True,
+            runner=self._fake_runner()[0], repo_root=tmp_path,
+        )
+        assert code == 2 and "stratum file counts" in record["error"]
+        code, record = rcb.run_ingest(
+            store_root=self._store(
+                tmp_path, files=[{"path": "a.md", "bytes": 1}]
+            ),
+            confirm_budget=True, runner=self._fake_runner()[0], repo_root=tmp_path,
+        )
+        assert code == 2 and "without stratum" in record["error"]
+
+    def test_success_writes_gate_record(self, tmp_path):
+        store = self._store(tmp_path)
+        self._write_ingest_report(store)
+        runner, calls = self._fake_runner()
+        code, record = rcb.run_ingest(
+            store_root=store, confirm_budget=True, runner=runner,
+            hash_snapshot=lambda: "fp", head_reader=lambda: "abc123", repo_root=tmp_path,
+        )
+        assert code == 0 and record["rcb4_gate"] is True
+        assert record["production_data_db_before"] == record["production_data_db_after"] == "fp"
+        assert record["production_data_db_unchanged"] is True
+        assert record["git_head"] == "abc123"
+        assert record["config_commit_matches_head"] is True
+        assert record["stratum_file_counts"] == rcb.EXPECTED_COUNTS
+        assert record["embedding_token_lower_bound"] == 516 * 10 // 4
+        assert record["ingest_report"]["config_source_git_commit"] == "abc123"
+        # 子进程命令：git:HEAD + 专用 collection
+        assert calls and "--config-source" in calls[0] and "git:HEAD" in calls[0]
+        assert calls[0][calls[0].index("--collection") + 1] == rcb.INGEST_COLLECTION
+        out = json.loads(
+            (tmp_path / "cache" / "benchmarks" / "rcb" / "rcb_ingest_report.json").read_text(encoding="utf-8")
+        )
+        assert out["rcb4_gate"] is True
+
+    def test_commit_mismatch_returns_1(self, tmp_path):
+        store = self._store(tmp_path)
+        self._write_ingest_report(store, commit="stale")
+        code, record = rcb.run_ingest(
+            store_root=store, confirm_budget=True, runner=self._fake_runner()[0],
+            hash_snapshot=lambda: "fp", head_reader=lambda: "abc123", repo_root=tmp_path,
+        )
+        assert code == 1
+        assert record["config_commit_matches_head"] is False
+        assert record["rcb4_gate"] is False
+
+    def test_production_hash_changed_returns_1(self, tmp_path):
+        store = self._store(tmp_path)
+        self._write_ingest_report(store)
+        hashes = iter(["before", "after-different"])
+        code, record = rcb.run_ingest(
+            store_root=store, confirm_budget=True, runner=self._fake_runner()[0],
+            hash_snapshot=lambda: next(hashes), head_reader=lambda: "abc123", repo_root=tmp_path,
+        )
+        assert code == 1
+        assert record["production_data_db_unchanged"] is False
+
+    def test_ingest_subprocess_failure_returns_1(self, tmp_path):
+        store = self._store(tmp_path)
+        runner, _ = self._fake_runner(returncode=1, stderr="boom")
+        code, record = rcb.run_ingest(
+            store_root=store, confirm_budget=True, runner=runner,
+            hash_snapshot=lambda: "fp", head_reader=lambda: "abc123", repo_root=tmp_path,
+        )
+        assert code == 1
+        assert record["ingest_returncode"] == 1
+        assert "boom" in record["ingest_stderr_tail"]
+
+    def test_cli_refuses_without_confirm_budget(self, tmp_path):
+        store = self._store(tmp_path)
+        code = rcb.main(["ingest", "--store-root", str(store)])
+        assert code == 2
