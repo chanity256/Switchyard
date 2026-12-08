@@ -876,6 +876,13 @@ def _load_run(run_dir: Path) -> tuple[dict[str, Any], list[dict[str, Any]]]:
         for line in records_path.read_text(encoding="utf-8").splitlines()
         if line.strip()
     ]
+    # last-wins 去重（与运行器 run_benchmark 同语义）：--resume 补跑会在
+    # records.jsonl 留下同一 (question_id, group) 的多条记录（旧 error 行 +
+    # 补跑新行）；聚合与 errored 计数只看每对最终记录，防计数虚增。
+    deduped: dict[tuple[str, str], dict[str, Any]] = {}
+    for record in records:
+        deduped[(str(record["question_id"]), str(record["group"]))] = record
+    records = list(deduped.values())
     runner.apply_judge_scores(records, scores_path)
     for record in records:
         if "stratum" not in record:
@@ -959,7 +966,18 @@ def summarize(
         return next(iter(values))
 
     collection = _same("collection")
-    git_head = _same("git_head")
+    # 一致性门按 §3.6 口径比较「配置快照本体」（settings 载荷）。git_head 只是
+    # 出处记录：分层长跑期间合入 docs-only 提交会使各层记录的 HEAD 合法地不同，
+    # 而配置文件未变——以 settings 载荷的一致性取代 git_head 相等（RCB5 实测勘误）。
+    settings_bodies = {
+        json.dumps(config.get("settings"), sort_keys=True, ensure_ascii=False) for config in configs
+    }
+    if len(settings_bodies) != 1:
+        raise CorpusBuildError(
+            f"runs disagree on settings payload ({len(settings_bodies)} distinct) "
+            f"(summarize requires one snapshot / collection / config, §3.6)"
+        )
+    git_head = str(configs[0].get("git_head", ""))
     manifest_sha = _same("snapshot_manifest_sha256")
     if manifest_sha in ("", "None"):
         raise CorpusBuildError(

@@ -1407,6 +1407,43 @@ class TestSummarize:
         with pytest.raises(rcb.CorpusBuildError, match="mismatch"):
             rcb.summarize(run_dirs, expected_manifest_sha256="b" * 64)
 
+    def test_git_head_may_differ_when_settings_identical(self, tmp_path):
+        # §3.6 一致性门比较配置快照本体，不比较 git_head：分层长跑跨 docs-only
+        # 提交时各层记录的 HEAD 合法不同（RCB5 实测勘误）。
+        run_dirs = []
+        for i, head in enumerate(("aaa1111", "bbb2222", "ccc3333")):
+            run_dir = tmp_path / f"run-head{i}"
+            _write_run(run_dir, records=[_sum_record(f"x{i}", "Hybrid-Prod", "repo")], git_head=head)
+            run_dirs.append(run_dir)
+        summary = rcb.summarize(run_dirs)
+        # 只造了 repo 层记录 → 3 组对比 × 2 指标 = 6 项；关键是不再因 git_head 不同而失败
+        assert len(summary["tests"]) == 6
+
+    def test_disagreeing_settings_payload_fails(self, tmp_path):
+        run_dir_a = tmp_path / "run-a"
+        run_dir_b = tmp_path / "run-b"
+        _write_run(run_dir_a, records=[_sum_record("x1", "Hybrid-Prod", "repo")])
+        _write_run(run_dir_b, records=[_sum_record("x2", "Hybrid-Prod", "repo")])
+        config = json.loads((run_dir_b / "config_snapshot.json").read_text(encoding="utf-8"))
+        config["settings"] = {"llm.model": "other-model"}
+        (run_dir_b / "config_snapshot.json").write_text(json.dumps(config), encoding="utf-8")
+        with pytest.raises(rcb.CorpusBuildError, match="settings payload"):
+            rcb.summarize([run_dir_a, run_dir_b])
+
+    def test_duplicate_pair_rows_dedup_last_wins(self, tmp_path):
+        # RCB5 实测勘误：--resume 补跑留同一 (question, group) 的旧 error 行 +
+        # 新 ok 行；summarize 必须按 last-wins 去重，errored 计数不虚增。
+        run_dir = tmp_path / "run-dup"
+        old_err = dict(_sum_record("x1", "Sirchmunk-FAST", "repo"))
+        old_err["status"] = "error"
+        old_err["error"] = "agentic search failed: AgenticSearchTimeoutError"
+        old_err["rounds"] = []
+        new_ok = _sum_record("x1", "Sirchmunk-FAST", "repo")
+        _write_run(run_dir, records=[old_err, new_ok])
+        summary = rcb.summarize([run_dir])
+        fast = next(g for g in summary["strata"]["repo"]["groups"] if g["group"] == "Sirchmunk-FAST")
+        assert fast["errored"] == 0 and fast["questions"] == 1
+
     def test_record_missing_stratum_fails(self, tmp_path):
         run_dir = tmp_path / "run-bad"
         bad = _sum_record("x1", "Hybrid-Prod", "repo")
