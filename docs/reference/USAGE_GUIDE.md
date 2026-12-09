@@ -224,6 +224,7 @@ observability:
 - **常用查看**：`tail -f logs/app/api-$(date +%F).log`；`grep -h '"routes": "chat"' logs/traces/traces-*.jsonl`。
 - **`RAG_LOG_ROOT`**：设置后，配置里的相对日志路径相对它解析。测试套件自动把它指向临时目录，所以跑 `pytest` 不会写仓库 `logs/`；临时手动试验也可以 `RAG_LOG_ROOT=/tmp/x python scripts/query.py ...`。
 - **旧的单文件迁移**：升级前的 `logs/traces.jsonl` 不再被读取。先 `python scripts/migrate_traces.py --dry-run` 看统计，再去掉 `--dry-run` 执行：按日拆分到 `logs/traces/`，剔除测试产生的记录，原文件改名为 `traces.jsonl.migrated` 保留。
+- **巨记录详情上限**：`GET /api/v1/traces/{trace_id}` 的 `stages` 按原顺序最多返回前 200 条。`stage_count` 始终是完整记录总数，`returned_stage_count` 是本次返回数，`omitted_stage_count` 是省略数；`timings` 在截断前基于完整记录计算。历史 JSONL 不需要迁移或改写。新摄取中连续的 `image_storage.put` 会在写入侧聚合成汇总 stage，保留图片数、替换数和累计耗时。
 
 ---
 

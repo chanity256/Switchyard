@@ -17,6 +17,7 @@ router = APIRouter(prefix="/traces", tags=["traces"])
 # 瀑布图阶段口径。
 _INGEST_STAGES = ["load", "split", "transform", "embed", "store", "upsert"]
 _QUERY_STAGES = ["query_processing", "dense_retrieval", "sparse_retrieval", "fusion", "hybrid", "rerank"]
+_DETAIL_STAGE_LIMIT = 200
 
 
 def _matches(record: dict[str, Any], needle: str) -> bool:
@@ -85,8 +86,12 @@ def get_trace(trace_id: str, traces: TraceService = Depends(get_trace_service)) 
     else:
         timings = _query_timings(traces, record)
     summary = TraceSummary.from_record(record)
+    stages = record.get("stages") or []
+    returned_stages = stages[:_DETAIL_STAGE_LIMIT]
     return TraceDetail(
         **summary.model_dump(),
-        stages=[StageRecord(**stage) for stage in record.get("stages") or []],
+        stages=[StageRecord(**stage) for stage in returned_stages],
+        returned_stage_count=len(returned_stages),
+        omitted_stage_count=len(stages) - len(returned_stages),
         timings=[StageTiming(stage=item["stage"], elapsed_ms=item["elapsed_ms"]) for item in timings],
     )
