@@ -1,12 +1,12 @@
-<!-- 规格定位：Trace 页面性能优化（TRACE_PERF）的开发规格。基线：诊断与真实浏览器复核已完成，TP1 写入聚合与 TP2 详情有界返回已交付；继承 DEV_SPEC 的 Trace / ImageStorage 契约、LG 的按日 Trace 日志与缓存、WC/WP 的 Web UI Trace API 和列表分页契约。 -->
+<!-- 规格定位：Trace 页面性能优化（TRACE_PERF）的开发规格。基线：诊断与真实浏览器复核已完成，TP1–TP3 已交付；继承 DEV_SPEC 的 Trace / ImageStorage 契约、LG 的按日 Trace 日志与缓存、WC/WP 的 Web UI Trace API 和列表分页契约。 -->
 
 # Trace 页面性能优化规格（TRACE_PERF）
 
-> 版本：0.3 — TP2 交付（2026-12-09）；任务前缀 TP。由分析文档 v0.2 单文件晋升，原诊断详细内容完整保留在第 8–13 章
+> 版本：0.4 — TP3 交付（2026-12-09）；任务前缀 TP。由分析文档 v0.2 单文件晋升，原诊断详细内容完整保留在第 8–13 章
 >
 > 起源与决策依据：`analysis/TRACE_PERF_DIAGNOSIS.md` v0.2（单文件晋升，历史路径与原文见 git 历史）；用户明确要求保留详细内容并流转为开发中规格。契约依据 [01_DEV_SPEC_frozen.md](../frozen/01_DEV_SPEC_frozen.md) F1/F2/G5、C13，[04_INGESTION_ROBUSTNESS_SPEC_frozen.md](../frozen/04_INGESTION_ROBUSTNESS_SPEC_frozen.md)，[06_WEBUI_CHAT_SPEC_frozen.md](../frozen/06_WEBUI_CHAT_SPEC_frozen.md)，[07_LOGGING_SPEC_frozen.md](../frozen/07_LOGGING_SPEC_frozen.md)，[08_WEBUI_PARITY_SPEC_frozen.md](../frozen/08_WEBUI_PARITY_SPEC_frozen.md) WP0
 >
-> 基线：巨型 Ingestion trace 的写入、详情 API、前端渲染与切页卸载因果链已经真实浏览器复核；`diagnose_trace_perf.py` 可复跑。TP0–TP2 已完成，TP3–TP4 未实施
+> 基线：巨型 Ingestion trace 的写入、详情 API、前端渲染与切页卸载因果链已经真实浏览器复核；`diagnose_trace_perf.py` 可复跑。TP0–TP3 已完成，TP4 未实施
 >
 > 日期：2026-12-09
 
@@ -149,18 +149,18 @@ ImageStorage.put（逐图片业务行为不变）
 | TP0 | 诊断与基线固化：脚本复测、真实浏览器巨记录 / 普通 Query 对照、根因勘误、诊断全文保留并立项 | 第 8–13 章包含完整实测与口径限制；TP 前缀无冲突；规格结构与 MOC / README 索引通过校验 | [x] 2026-12-09 |
 | TP1 | 写入侧聚合连续 `image_storage.put`，保留计数与累计耗时，其他 stage 和 ImageStorage 业务语义不变 | §4.1 写入测试全绿；合成高频 put 的 trace stage 数有界，timings 不丢失，既有 ImageStorage 测试全绿 | [x] 2026-12-09：新增 5 例聚合契约测试；相关 Python 回归 69 + 48 + 38 项全绿，红线 0 违规 |
 | TP2 | 详情 API 前 200 条有界返回，新增 returned / omitted 计数，完整 stage_count / timings 保留 | §4.1 API 用例全绿；历史巨记录无需迁移即返回有界 stages；列表 API 契约不变 | [x] 2026-12-09：新增 4 例 API 测试；相关回归 16 + 38 项全绿；真实巨记录 58,523 / 返回 200 / 省略 58,323，源记录与列表契约不变 |
-| TP3 | 前端截断提示与单 stage 展开时懒生成 JSON，类型 / normalize 兼容旧后端 | §4.1 vitest 与 Playwright 全绿；真实组件挂载 stage 数 ≤200，既有展示和 aria 语义不回归 | [ ] |
+| TP3 | 前端截断提示与单 stage 展开时懒生成 JSON，类型 / normalize 兼容旧后端 | §4.1 vitest 与 Playwright 全绿；真实组件挂载 stage 数 ≤200，既有展示和 aria 语义不回归 | [x] 2026-12-09：新增 5 项 vitest + 1 项 Playwright；全套 vitest 290、Playwright 29 全绿，typecheck / lint / e2e typecheck / build 全绿 |
 | TP4 | 全量回归、真实巨记录 Performance 对照、USAGE_GUIDE / MOC / README 回写与规格收口 | §4 所有必跑项通过并记录实测；§6 全部勾选；无未解释秒级 StageList 长任务；回写完成后方可冻结 | [ ] |
 
-> 进度备注：TP0 完成规格流转；TP1 已在 `TraceContext.record_stage` 交付连续 put 聚合，1,000 次合成 put 仅保留 1 个 stage，图片数、替换数、顶层与 details 耗时均完整累加；保留单次 put 的 `replaced` 展示兼容字段，第二个及后续连续 put 起设置 `aggregated=true`。TP2 详情路由在完整记录上计算 summary / timings 后仅序列化前 200 条，新增 returned / omitted 计数且不修改 TraceService 缓存；真实巨记录实测完整 58,523、返回 200、省略 58,323，源记录仍为 58,523。TP3–TP4 未实施。
+> 进度备注：TP0 完成规格流转；TP1 已在 `TraceContext.record_stage` 交付连续 put 聚合，1,000 次合成 put 仅保留 1 个 stage，图片数、替换数、顶层与 details 耗时均完整累加；保留单次 put 的 `replaced` 展示兼容字段，第二个及后续连续 put 起设置 `aggregated=true`。TP2 详情路由在完整记录上计算 summary / timings 后仅序列化前 200 条，新增 returned / omitted 计数且不修改 TraceService 缓存；真实巨记录实测完整 58,523、返回 200、省略 58,323，源记录仍为 58,523。TP3 两个 Trace 页传入完整 / 返回 / 省略计数，StageList 初始只渲染 summary，首次展开单项时才生成 JSON，重复展开复用缓存；旧后端按 stages.length / 0 兼容。离线 Playwright 实证 200 个 disclosure、初始 0 个 pre、单项展开与切页卸载正常。TP4 未实施。
 
 ## 6. 验收清单
 
 - [x] 原诊断、脚本数据、真实浏览器数据、根因与复现方法完整保留在规格中
 - [x] 连续逐图片 put 不再生成数万条 stage，聚合后的图片计数和累计耗时正确
 - [x] 历史巨记录详情最多返回 200 个 stage，完整 `stage_count` 和 timings 不受截断影响
-- [ ] 前端只挂载有界 stage 节点，折叠不生成 details JSON，截断提示和单项展开可用
-- [ ] 列表分页、Query 专用详情、ImageStorage 持久化、TraceService 缓存等既有契约无回归
+- [x] 前端只挂载有界 stage 节点，折叠不生成 details JSON，截断提示和单项展开可用
+- [x] 列表分页、Query 专用详情、ImageStorage 持久化、TraceService 缓存等既有契约无回归
 - [ ] 离线 Python / 前端检查与 Playwright 全绿，真实巨记录加载和切页完成 Performance 对照
 - [ ] USAGE_GUIDE、MOC、README 和本规格实测结果回写完成，再按编号纪律冻结
 
