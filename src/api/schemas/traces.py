@@ -87,4 +87,6 @@ class TraceSummary(BaseModel):
 
 class TraceDetail(TraceSummary):
     stages: list[StageRecord] = Field(default_factory=list)
+    returned_stage_count: int = 0
+    omitted_stage_count: int = 0
     timings: list[StageTiming] = Field(default_factory=list)

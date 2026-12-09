@@ -1,3 +1,5 @@
+import { useState, type SyntheticEvent } from "react";
+
 import MetricCard from "./MetricCard";
 import { Badge } from "./Section";
 import DataTable, { EmptyState, type Column } from "./DataTable";
@@ -49,40 +51,73 @@ export function StageWaterfall({ rows }: { rows: readonly WaterfallRow[] }) {
  * Generic expandable stage list. Works for any stage: `method` / `provider` become badges,
  * primitive details a one-line summary, the full `details` JSON sits behind the toggle.
  */
-export function StageList({ stages }: { stages: readonly StageRecord[] }) {
-  if (stages.length === 0) return <EmptyState message="No stages recorded." />;
+function StageListItem({ stage }: { stage: StageRecord }) {
+  const [cached, setCached] = useState<{ stage: StageRecord; json: string } | null>(null);
+  const provider = stageProvider(stage);
+  const summary = scalarDetails(stage.details);
+  const detailsJson = cached?.stage === stage ? cached.json : null;
+
+  function generateDetails(event: SyntheticEvent<HTMLDetailsElement>) {
+    if (!event.currentTarget.open || detailsJson !== null) return;
+    const hasDetails = Object.keys(stage.details).length > 0;
+    setCached({
+      stage,
+      json: JSON.stringify(hasDetails ? stage.details : stage, null, 2),
+    });
+  }
+
+  return (
+    <details
+      onToggle={generateDetails}
+      className="rounded-lg border border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-800"
+    >
+      <summary className="flex cursor-pointer flex-wrap items-center gap-2 px-3 py-2 text-sm">
+        <span className="font-mono text-xs font-medium text-slate-800 dark:text-slate-100">
+          {stage.stage || "(unnamed)"}
+        </span>
+        {stage.method && <Badge tone="blue">{stage.method}</Badge>}
+        {provider && <Badge tone="green">{provider}</Badge>}
+        <span className="text-xs tabular-nums text-slate-500 dark:text-slate-400">
+          {formatMs(stageElapsedMs(stage))}
+        </span>
+        {summary.map(([key, value]) => (
+          <span key={key} className="text-xs text-slate-500 dark:text-slate-400">
+            {key}={value}
+          </span>
+        ))}
+      </summary>
+      {detailsJson !== null && (
+        <pre className="max-h-96 overflow-auto border-t border-slate-100 p-3 text-xs text-slate-700 dark:border-slate-700 dark:text-slate-200">
+          {detailsJson}
+        </pre>
+      )}
+    </details>
+  );
+}
+
+export function StageList({
+  stages,
+  stageCount = stages.length,
+  returnedStageCount = stages.length,
+  omittedStageCount = 0,
+}: {
+  stages: readonly StageRecord[];
+  stageCount?: number;
+  returnedStageCount?: number;
+  omittedStageCount?: number;
+}) {
   return (
     <div className="space-y-2">
-      {stages.map((stage, index) => {
-        const provider = stageProvider(stage);
-        const summary = scalarDetails(stage.details);
-        const hasDetails = Object.keys(stage.details).length > 0;
-        return (
-          <details
-            key={`${stage.stage}-${index}`}
-            className="rounded-lg border border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-800"
-          >
-            <summary className="flex cursor-pointer flex-wrap items-center gap-2 px-3 py-2 text-sm">
-              <span className="font-mono text-xs font-medium text-slate-800 dark:text-slate-100">
-                {stage.stage || "(unnamed)"}
-              </span>
-              {stage.method && <Badge tone="blue">{stage.method}</Badge>}
-              {provider && <Badge tone="green">{provider}</Badge>}
-              <span className="text-xs tabular-nums text-slate-500 dark:text-slate-400">
-                {formatMs(stageElapsedMs(stage))}
-              </span>
-              {summary.map(([key, value]) => (
-                <span key={key} className="text-xs text-slate-500 dark:text-slate-400">
-                  {key}={value}
-                </span>
-              ))}
-            </summary>
-            <pre className="max-h-96 overflow-auto border-t border-slate-100 p-3 text-xs text-slate-700 dark:border-slate-700 dark:text-slate-200">
-              {hasDetails ? JSON.stringify(stage.details, null, 2) : JSON.stringify(stage, null, 2)}
-            </pre>
-          </details>
-        );
-      })}
+      {stageCount > returnedStageCount && (
+        <p className="text-xs text-slate-500 dark:text-slate-400">
+          Showing first {returnedStageCount} of {stageCount} stages; {omittedStageCount} omitted.
+        </p>
+      )}
+      {stages.length === 0 ? (
+        <EmptyState message="No stages recorded." />
+      ) : (
+        stages.map((stage, index) => <StageListItem key={`${stage.stage}-${index}`} stage={stage} />)
+      )}
     </div>
   );
 }

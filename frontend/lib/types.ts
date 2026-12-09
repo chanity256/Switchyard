@@ -72,6 +72,8 @@ export interface StageTiming {
 
 export interface TraceDetail extends TraceSummary {
   stages: StageRecord[];
+  returned_stage_count: number;
+  omitted_stage_count: number;
   timings: StageTiming[];
 }
 

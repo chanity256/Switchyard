@@ -70,9 +70,12 @@ function normalizeTiming(raw: unknown): StageTiming {
 
 export function normalizeTraceDetail(raw: unknown): TraceDetail {
   const r = isRecord(raw) ? raw : {};
+  const stages = list(r.stages).map(normalizeStage);
   return {
     ...normalizeTraceSummary(raw),
-    stages: list(r.stages).map(normalizeStage),
+    stages,
+    returned_stage_count: num(r.returned_stage_count) ?? stages.length,
+    omitted_stage_count: num(r.omitted_stage_count) ?? 0,
     timings: list(r.timings).map(normalizeTiming),
   };
 }

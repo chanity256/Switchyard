@@ -24,6 +24,49 @@ TRACE_TYPE_INGESTION = "ingestion"
 _VALID_TRACE_TYPES = (TRACE_TYPE_QUERY, TRACE_TYPE_INGESTION)
 
 
+def _is_image_storage_put(record: dict[str, Any]) -> bool:
+    details = record.get("details")
+    return (
+        record.get("stage") == "storage"
+        and record.get("method") == "image_storage"
+        and isinstance(details, dict)
+        and details.get("action") == "put"
+    )
+
+
+def _merge_image_storage_put(previous: dict[str, Any], current: dict[str, Any]) -> None:
+    previous_details = previous["details"]
+    current_details = current["details"]
+    previous_replacements = int(
+        previous_details.get(
+            "replaced_images", 1 if previous_details.get("replaced") else 0
+        )
+    )
+    current_replacements = int(
+        current_details.get(
+            "replaced_images", 1 if current_details.get("replaced") else 0
+        )
+    )
+    previous["elapsed_ms"] = round(
+        float(previous.get("elapsed_ms", 0.0))
+        + float(current.get("elapsed_ms", 0.0)),
+        3,
+    )
+    previous_details["images"] = int(previous_details.get("images", 1)) + int(
+        current_details.get("images", 1)
+    )
+    previous_details["replaced_images"] = previous_replacements + current_replacements
+    previous_details["elapsed_ms"] = round(
+        float(previous_details.get("elapsed_ms", 0.0))
+        + float(current_details.get("elapsed_ms", 0.0)),
+        3,
+    )
+    previous_details["replaced"] = current_details.get(
+        "replaced", bool(current_replacements)
+    )
+    previous_details["aggregated"] = True
+
+
 class TraceContext:
     """请求级追踪上下文（显式调用模式，低侵入）。"""
 
@@ -57,7 +100,14 @@ class TraceContext:
         elapsed = round((now - self._last_mark) * 1000, 3)
         record: dict[str, Any] = {"stage": stage, "elapsed_ms": elapsed}
         record.update(data)
-        self.stages.append(record)
+        if (
+            self.stages
+            and _is_image_storage_put(self.stages[-1])
+            and _is_image_storage_put(record)
+        ):
+            _merge_image_storage_put(self.stages[-1], record)
+        else:
+            self.stages.append(record)
         self._last_mark = now
 
     def get_stage(self, stage: str) -> dict[str, Any] | None:

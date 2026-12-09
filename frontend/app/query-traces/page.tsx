@@ -177,7 +177,12 @@ function QueryDetail({ trace }: { trace: TraceDetail }) {
       )}
 
       <Section title="Stage details">
-        <StageList stages={trace.stages} />
+        <StageList
+          stages={trace.stages}
+          stageCount={trace.stage_count}
+          returnedStageCount={trace.returned_stage_count}
+          omittedStageCount={trace.omitted_stage_count}
+        />
       </Section>
     </div>
   );

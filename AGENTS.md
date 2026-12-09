@@ -34,6 +34,7 @@
 - `docs/frozen/25_SIRCHMUNK_HYBRID_BENCHMARK_FOLLOWUP_SPEC_frozen.md` — SBF 系列评测后续套件（Suite C 新鲜度与 TCO + HotpotQA 外部锚点）；改动 `scripts/benchmark_sbf_*.py`、HotpotQA 抽样协议或引用其结论前先读。
 - `docs/frozen/26_LONGDOC_HYBRID_BENCHMARK_SPEC_frozen.md` — LB 系列 LongDoc（PageIndex 树检索）与 Hybrid Search 对比评测；改动 `scripts/benchmark_longdoc_vs_hybrid.py` / `benchmark_blind_judge.py` 或引用其结论前先读。
 - `docs/frozen/27_SIRCHMUNK_HYBRID_REAL_CORPUS_BENCHMARK_SPEC_frozen.md` — RCB 系列 Sirchmunk 与 Hybrid 真实语料对比评测；改动 `scripts/benchmark_rcb.py` 或引用其结论前先读。
+- `docs/frozen/28_TRACE_PERF_SPEC_frozen.md` — TP 系列 Trace 页面性能优化（详情前 200 条有界返回 + 连续图片 put 聚合 + 前端懒展开；不迁移历史 JSONL）；改动 `src/core/trace/trace_context.py`、`src/api/routes/traces.py`、Trace schemas 或前端 `StageList` / 两个 Trace 页面前先读。
 
 **[docs/MOC.md](docs/MOC.md) 是 docs/ 目录的索引文档（MOC, Map of Content）**：在 docs/ 下增删文档后，必须同步更新 MOC.md 的对应条目；根目录 README 的「开发文档」导航表同步维护。
 
@@ -43,7 +44,7 @@
 source .venv/bin/activate            # 主项目 venv
 
 # 测试（全量离线，零网络，默认必须全绿）
-pytest tests -q                      # 看计数用 pytest tests -o addopts="" -q；当前 3793 passed / 38 skipped / 1 xfailed（2026-12-09 于干净 worktree 未 build frontend/out 实测全绿；主工作树跑全量前先还原未提交的 settings.yaml 改动；xfail 为 QA N-05 已知缺陷）
+pytest tests -q                      # 看计数用 pytest tests -o addopts="" -q；当前 3803 passed / 38 skipped / 1 xfailed（2026-12-09 于干净 worktree 实测全绿；主工作树跑全量前先还原未提交的 settings.yaml 改动；xfail 为 QA N-05 已知缺陷）
 pytest tests/unit/test_xxx.py -q     # 单文件
 pytest tests/unit/test_xxx.py::test_name   # 单用例
 pytest tests/e2e_web -q              # Web UI 假后端启动冒烟（frontend/out 未构建则 skip）
