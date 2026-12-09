@@ -72,7 +72,7 @@ def test_load_settings_from_repo_config() -> None:
     repo_config = Path(__file__).resolve().parents[2] / "config" / "settings.yaml"
     settings = load_settings(repo_config)
     assert settings.llm.provider == "openai"
-    assert settings.llm.model == "deepseek-v4.1-flash"  # OpenCode Go Chat 端点（见 config/settings.yaml）
+    assert settings.llm.model == "deepseek-flash"  # DeepSeek 官方 API（2026-12-07 切换，见 config/settings.yaml）
     assert settings.embedding.model == "qwen3-embedding-8b"  # OpenCode Console 嵌入端点（见 config/settings.yaml）
     assert settings.embedding.dimensions == 2048
     assert settings.vector_store.backend == "chroma"

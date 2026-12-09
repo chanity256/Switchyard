@@ -246,6 +246,8 @@ Sirchmunk 是 modelscope 开源的「**无索引 Agentic 检索**」引擎：用
 
 **SBF 系列增补（2026-12-06，新鲜度与 TCO）**：① **语料更新后立即重摄取**——实测陈旧窗口内 Hybrid 在新增内容问题上召回全灭（asr@5 0.000 vs 重摄取后 0.950），而增量重摄取仅约 38 s（15 文件），运维代价可忽略；② **collection 定界的 Agentic 不免索引**——`collection` 定界从摄取历史推导，摄取历史未更新时 Sirchmunk 同样检索不到新文件（实测 0.000），要享受「免索引读盘」的新鲜度必须用显式 `paths` 定界（FAST@paths 0.650 / DEEP@paths 0.850，仍低于重建后的 Hybrid 0.950）；③ **索引成本约 49 次查询摊平**（token 维度，建库 embedding 下界 34 万 vs 每查询省 0.7 万），时间维度 Hybrid 每查询慢于 FAST、从不摊平——低频查询的语料才值得权衡是否免索引。
 
+**RCB 系列增补（2026-12-08，真实语料交叉验证）**：在仓库文档 / HotpotQA / 10-K 三层真实语料（516 文件）上复现了「默认档选 Hybrid」的结论（repo 层有据性 Hybrid-Prod 显著优于 Sirchmunk 两档，16:0 / 37:0），并新增两条可操作口径：① **真实多跳/长文档语料上 Sirchmunk 的首要失败模式是 30s 预算超时**（HotpotQA 类多跳题 96% 格超时；10-K 类长文档 62%）——若确需用 Agentic 处理此类语料，先上调 `agentic_search.timeout_s`（120s 实测完成率回升至 96–100%，多跳维基题正确率可达 63%）；② **大 PDF（10-K 级）即使放宽超时答案质量仍低**（19.5%），受 Sirchmunk 单文件读上限与 PDF snippet 缺陷限制，此类语料继续用 Hybrid（有据性 0.714 且全覆盖）。详见报告 §14。
+
 **当前状态**：主项目侧适配（S1）已完成并合入；sidecar 已在 2026-10-05 实际跑通并完成旁路对比，**闸门 G0 未通过**，`agentic_search` 保持 `enabled: false` 默认关闭。G0 终裁后经显式指令重启：S2（HybridSearch 可选第三路 + `--agentic` CLI）与 S3（source 级 A/B 评估框架 + Dashboard agentic 展示）均已交付（2026-10-06），但**默认关闭口径不变**，真实 sidecar A/B 实测数据未执行（受 `RAG_AGENTIC_INTEGRATION` 门控与 G0 结论约束）。结论与数据见 `03_SIRCHMUNK_INTEGRATION_SPEC_frozen.md` 第 7 章与 S3 阶段进度备注。
 
 ---
