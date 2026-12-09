@@ -34,6 +34,7 @@
 - `docs/frozen/25_SIRCHMUNK_HYBRID_BENCHMARK_FOLLOWUP_SPEC_frozen.md` — SBF 系列 Sirchmunk/Hybrid 对比评测后续套件（Suite C 新鲜度与 TCO + Suite B HotpotQA 外部锚点，已收口冻结，2026-12-06：SBF0–SBF5 交付，任务表 6/6、验收清单 5/5；由 SB followups 台账 #1/#2 拆分移交）：`scripts/benchmark_sbf_suite_c.py` / `benchmark_sbf_hotpotqa.py`、TCO 与 $Q^*$ 纯函数、HotpotQA 抽样/池化协议、运行器 `--sirchmunk-paths` / `--group-labels` 与官方口径 EM/F1 的权威来源；实测结论（陈旧窗口 Hybrid 召回全灭、collection 定界的 Sirchmunk 同样陈旧、$Q^*$≈49 次查询、官方 EM 偏向短答案）见报告 §12/§13；改动这些脚本、HotpotQA 抽样协议或引用其结论前先读，125 题扩量留待 D5。
 - `docs/frozen/26_LONGDOC_HYBRID_BENCHMARK_SPEC_frozen.md` — LB 系列 LongDoc（PageIndex 树检索）与 Hybrid Search 生产对比评测（已收口冻结，2026-12-07：LB0–LB5 交付，任务表 6/6 + LB6 门控未触发裁决记录（2026-12-06 用户裁决搁置）、验收清单 10/10）：对比方法学（Chat 同源四对照组、证据上限归一、chunk 重放页行回溯、去标识盲审 + `paired_p`）与实测结论（C 类传统 RAG 题 Hybrid 显著优 paired_p 0.0005、10-K 横截面无显著差异但 LongDoc 引用忠实度全面领先；Hybrid 维持默认、longdoc 不进 Mode Router、不改造 evaluate.py）的权威来源，结果报告见 `docs/analysis/longdoc-vs-hybrid-benchmark.md`；改动 `scripts/benchmark_longdoc_vs_hybrid.py` / `benchmark_blind_judge.py` 或引用其结论前先读。
 - `docs/frozen/27_SIRCHMUNK_HYBRID_REAL_CORPUS_BENCHMARK_SPEC_frozen.md` — RCB 系列 Sirchmunk 与 Hybrid 真实语料对比评测（已收口冻结，2026-12-09：RCB0–RCB5 交付；RCB6 人工抽检已完成（合并池 253 条：repo 0.961 / hotpotqa 0.965 过 0.85 门、L2 采信，tenk 0.821 未达、L2 降级参考，见报告 §14.5），任务表与验收清单不再改动）：三层白名单合并快照（SB1 快照 24 份仓库文件 / HotpotQA 50 题池化段落 / AAPL、NVDA、BRK、WMT 2024 财年 10-K）+ 146 题 × 5 组 × 3 轮 + 18 项预注册 McNemar/Holm 的权威来源；实测结论（repo 层 L1 有据性 Hybrid-Prod 显著优 16:0 / 37:0 复现 SB4、30s 预算覆盖坍缩、hotpotqa 参数化污染、tenk 层 `anchor_hit_norm` 口径伪影、D12 120s 对照臂探索性附录）见 `docs/analysis/SIRCHMUNK_VS_HYBRID_BENCHMARK_REPORT.md` §14；改动 `scripts/benchmark_rcb.py` 或引用其结论前先读。
+- `docs/frozen/28_TRACE_PERF_SPEC_frozen.md` — TP 系列 Trace 页面性能优化（已收口冻结，2026-12-09：TP0–TP4 全部交付）：连续 `image_storage.put` 写入聚合、详情 API 前 200 条有界返回（完整 stage_count / timings 与 returned / omitted 计数）、前端有界渲染与单项懒展开的权威来源；不迁移历史 JSONL，不改列表分页、ImageStorage 业务与 Query 专用详情契约；真实巨记录 Performance 对照见 §14。改动 `src/core/trace/trace_context.py`、`src/api/routes/traces.py`、Trace schemas 或前端 `StageList` / 两个 Trace 页面前先读。
 
 **[docs/MOC.md](docs/MOC.md) 是 docs/ 目录的索引文档（MOC, Map of Content）**：在 docs/ 下增删文档后，必须同步更新 MOC.md 的对应条目；根目录 README 的「开发文档」导航表同步维护。
 
@@ -43,7 +44,7 @@
 source .venv/bin/activate            # 主项目 venv
 
 # 测试（全量离线，零网络，默认必须全绿）
-pytest tests -q                      # 看计数用 pytest tests -o addopts="" -q；当前 3793 passed / 38 skipped / 1 xfailed（2026-12-09 于干净 worktree 未 build frontend/out 实测全绿；主工作树跑全量前先还原未提交的 settings.yaml 改动；xfail 为 QA N-05 已知缺陷）
+pytest tests -q                      # 看计数用 pytest tests -o addopts="" -q；当前 3803 passed / 38 skipped / 1 xfailed（2026-12-09 于干净 worktree 实测全绿；主工作树跑全量前先还原未提交的 settings.yaml 改动；xfail 为 QA N-05 已知缺陷）
 pytest tests/unit/test_xxx.py -q     # 单文件
 pytest tests/unit/test_xxx.py::test_name   # 单用例
 pytest tests/e2e_web -q              # Web UI 假后端启动冒烟（frontend/out 未构建则 skip）

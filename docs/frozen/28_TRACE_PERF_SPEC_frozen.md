@@ -1,12 +1,18 @@
-<!-- 规格定位：Trace 页面性能优化（TRACE_PERF）的开发规格。基线：诊断与真实浏览器复核已完成，TP1–TP3 已交付；继承 DEV_SPEC 的 Trace / ImageStorage 契约、LG 的按日 Trace 日志与缓存、WC/WP 的 Web UI Trace API 和列表分页契约。 -->
+<!-- 规格定位：Trace 页面性能优化（TRACE_PERF）的已冻结规格。TP0–TP4 全部收口；继承 DEV_SPEC 的 Trace / ImageStorage 契约、LG 的按日 Trace 日志与缓存、WC/WP 的 Web UI Trace API 和列表分页契约。 -->
 
 # Trace 页面性能优化规格（TRACE_PERF）
 
-> 版本：0.4 — TP3 交付（2026-12-09）；任务前缀 TP。由分析文档 v0.2 单文件晋升，原诊断详细内容完整保留在第 8–13 章
+> **📌 冻结记录**
+>
+> - 冻结时间：2026-12-09
+> - 完成概要：TP0–TP4 全部收口；交付连续逐图片 put 写入聚合、详情 API 前 200 条有界返回、前端有界渲染与单项懒展开，并完成全量离线回归及真实巨记录 Performance 对照。
+> - 遗留：无；历史 JSONL 保持原样，诊断脚本继续作为只读近似复测工具。
+
+> 版本：1.0 — 冻结版（2026-12-09）；任务前缀 TP。由分析文档 v0.2 单文件晋升，原诊断详细内容完整保留在第 8–13 章，TP4 实测收口记录见第 14 章
 >
 > 起源与决策依据：`analysis/TRACE_PERF_DIAGNOSIS.md` v0.2（单文件晋升，历史路径与原文见 git 历史）；用户明确要求保留详细内容并流转为开发中规格。契约依据 [01_DEV_SPEC_frozen.md](../frozen/01_DEV_SPEC_frozen.md) F1/F2/G5、C13，[04_INGESTION_ROBUSTNESS_SPEC_frozen.md](../frozen/04_INGESTION_ROBUSTNESS_SPEC_frozen.md)，[06_WEBUI_CHAT_SPEC_frozen.md](../frozen/06_WEBUI_CHAT_SPEC_frozen.md)，[07_LOGGING_SPEC_frozen.md](../frozen/07_LOGGING_SPEC_frozen.md)，[08_WEBUI_PARITY_SPEC_frozen.md](../frozen/08_WEBUI_PARITY_SPEC_frozen.md) WP0
 >
-> 基线：巨型 Ingestion trace 的写入、详情 API、前端渲染与切页卸载因果链已经真实浏览器复核；`diagnose_trace_perf.py` 可复跑。TP0–TP3 已完成，TP4 未实施
+> 基线：巨型 Ingestion trace 的写入、详情 API、前端渲染与切页卸载因果链已经真实浏览器复核；`diagnose_trace_perf.py` 可复跑。TP0–TP4 已完成，冻结后任务表与验收清单不再改动
 >
 > 日期：2026-12-09
 
@@ -20,6 +26,7 @@
 - 6 验收清单
 - 7 实现合入后的回写清单
 - 8–13 原诊断详细内容（结论、脚本数据、浏览器复核、根因、修复方向、复现方法）
+- 14 TP4 全量回归与真实巨记录收口实测
 
 ## 1. 项目概述与决策依据
 
@@ -150,9 +157,9 @@ ImageStorage.put（逐图片业务行为不变）
 | TP1 | 写入侧聚合连续 `image_storage.put`，保留计数与累计耗时，其他 stage 和 ImageStorage 业务语义不变 | §4.1 写入测试全绿；合成高频 put 的 trace stage 数有界，timings 不丢失，既有 ImageStorage 测试全绿 | [x] 2026-12-09：新增 5 例聚合契约测试；相关 Python 回归 69 + 48 + 38 项全绿，红线 0 违规 |
 | TP2 | 详情 API 前 200 条有界返回，新增 returned / omitted 计数，完整 stage_count / timings 保留 | §4.1 API 用例全绿；历史巨记录无需迁移即返回有界 stages；列表 API 契约不变 | [x] 2026-12-09：新增 4 例 API 测试；相关回归 16 + 38 项全绿；真实巨记录 58,523 / 返回 200 / 省略 58,323，源记录与列表契约不变 |
 | TP3 | 前端截断提示与单 stage 展开时懒生成 JSON，类型 / normalize 兼容旧后端 | §4.1 vitest 与 Playwright 全绿；真实组件挂载 stage 数 ≤200，既有展示和 aria 语义不回归 | [x] 2026-12-09：新增 5 项 vitest + 1 项 Playwright；全套 vitest 290、Playwright 29 全绿，typecheck / lint / e2e typecheck / build 全绿 |
-| TP4 | 全量回归、真实巨记录 Performance 对照、USAGE_GUIDE / MOC / README 回写与规格收口 | §4 所有必跑项通过并记录实测；§6 全部勾选；无未解释秒级 StageList 长任务；回写完成后方可冻结 | [ ] |
+| TP4 | 全量回归、真实巨记录 Performance 对照、USAGE_GUIDE / MOC / README 回写与规格收口 | §4 所有必跑项通过并记录实测；§6 全部勾选；无未解释秒级 StageList 长任务；回写完成后方可冻结 | [x] 2026-12-09：干净 worktree 禁网回归 3,803 passed / 38 skipped / 1 xfailed，红线 0；真实巨记录 200 stages / 2,374 DOM，加载与切页均无 ≥50 ms RunTask；文档回写并冻结为 28 号 |
 
-> 进度备注：TP0 完成规格流转；TP1 已在 `TraceContext.record_stage` 交付连续 put 聚合，1,000 次合成 put 仅保留 1 个 stage，图片数、替换数、顶层与 details 耗时均完整累加；保留单次 put 的 `replaced` 展示兼容字段，第二个及后续连续 put 起设置 `aggregated=true`。TP2 详情路由在完整记录上计算 summary / timings 后仅序列化前 200 条，新增 returned / omitted 计数且不修改 TraceService 缓存；真实巨记录实测完整 58,523、返回 200、省略 58,323，源记录仍为 58,523。TP3 两个 Trace 页传入完整 / 返回 / 省略计数，StageList 初始只渲染 summary，首次展开单项时才生成 JSON，重复展开复用缓存；旧后端按 stages.length / 0 兼容。离线 Playwright 实证 200 个 disclosure、初始 0 个 pre、单项展开与切页卸载正常。TP4 未实施。
+> 进度备注：TP0 完成规格流转；TP1 已在 `TraceContext.record_stage` 交付连续 put 聚合，1,000 次合成 put 仅保留 1 个 stage，图片数、替换数、顶层与 details 耗时均完整累加；保留单次 put 的 `replaced` 展示兼容字段，第二个及后续连续 put 起设置 `aggregated=true`。TP2 详情路由在完整记录上计算 summary / timings 后仅序列化前 200 条，新增 returned / omitted 计数且不修改 TraceService 缓存；真实巨记录实测完整 58,523、返回 200、省略 58,323，源记录仍为 58,523。TP3 两个 Trace 页传入完整 / 返回 / 省略计数，StageList 初始只渲染 summary，首次展开单项时才生成 JSON，重复展开复用缓存；旧后端按 stages.length / 0 兼容。离线 Playwright 实证 200 个 disclosure、初始 0 个 pre、单项展开与切页卸载正常。TP4 在 HEAD 的干净 worktree 完成 CI 等价禁网全量回归，3,803 passed / 38 skipped / 1 xfailed（QA N-05 已知缺陷），红线 0 违规；前端 290 项 vitest、29 项 Playwright 及 typecheck / lint / e2e typecheck / build 均保持全绿。真实巨记录详情响应由 8,064,395 bytes 降至 28,700 bytes，返回 200 / 省略 58,323；页面由 58,523 个 details / 585,802 个 DOM 降至 200 / 2,374，初始 pre 为 0。DevTools trace 的初次加载与切到 Overview 均无 ≥50 ms RunTask，切页最长 RunTask 27.7 ms、navigation loadEventEnd 59.0 ms；普通 Hybrid + Chat Query Trace 的 Dense / Sparse / Rerank / Chat / fused sections 与切页均正常。USAGE_GUIDE、MOC、README、AGENTS 与本规格已回写，规格冻结为 28 号。
 
 ## 6. 验收清单
 
@@ -161,8 +168,8 @@ ImageStorage.put（逐图片业务行为不变）
 - [x] 历史巨记录详情最多返回 200 个 stage，完整 `stage_count` 和 timings 不受截断影响
 - [x] 前端只挂载有界 stage 节点，折叠不生成 details JSON，截断提示和单项展开可用
 - [x] 列表分页、Query 专用详情、ImageStorage 持久化、TraceService 缓存等既有契约无回归
-- [ ] 离线 Python / 前端检查与 Playwright 全绿，真实巨记录加载和切页完成 Performance 对照
-- [ ] USAGE_GUIDE、MOC、README 和本规格实测结果回写完成，再按编号纪律冻结
+- [x] 离线 Python / 前端检查与 Playwright 全绿，真实巨记录加载和切页完成 Performance 对照
+- [x] USAGE_GUIDE、MOC、README 和本规格实测结果回写完成，再按编号纪律冻结
 
 ## 7. 实现合入后的回写清单
 
@@ -247,3 +254,25 @@ ImageStorage.put（逐图片业务行为不变）
 - DevTools Network：打开 Ingestion Traces，观察默认请求 `/api/v1/traces/f8749013…`，真实响应约 8.06 MB。
 - DevTools Performance：录制“打开详情 → 点击切换页面”，可见加载长任务与卸载长任务。
 - 对照打开 Query Traces：当前最新记录只有 4 个 stage，可用于区分普遍页面问题与单个巨记录触发的问题。
+
+## 14. TP4 全量回归与真实巨记录收口实测（2026-12-09）
+
+环境沿用 §4.2 与第 10 章：真实 `frontend/out` + FastAPI + 同一份 `logs/traces`，临时配置关闭 sidecar / Chat，未修改仓库配置，未启动真实模型或 sidecar。Python 回归在 HEAD 的干净 worktree 中运行，避免工作区未提交配置影响结果。下列浏览器数据是同一本机的单次收口测量，与第 10 章基线作量级对照，不设跨硬件绝对延迟门。
+
+| 指标 | 原基线 | TP4 收口实测 |
+|---|---:|---:|
+| 巨记录完整 stage 数 | 58,523 | 58,523（源 JSONL 未改） |
+| 详情返回 / 省略 stage 数 | 58,523 / 0 | 200 / 58,323 |
+| 详情 HTTP 响应 | 8,064,395 bytes | 28,700 bytes |
+| 浏览器详情资源耗时 | 240.4 ms | 17.6 ms |
+| 页面 `<details>` 数 | 58,523 | 200 |
+| 全页 DOM 元素数 | 585,802 | 2,374 |
+| 初始 `<pre>` 数 | 58,523 | 0 |
+| 初次加载 ≥50 ms RunTask | 2,804 ms、1,540 ms | 无 |
+| 切到 Overview navigation loadEventEnd | 805.9 ms | 59.0 ms |
+| 切页 ≥50 ms RunTask | 480 ms、272 ms | 无；最长 27.7 ms |
+
+- 干净 worktree 执行 CI 等价禁网命令，结果为 **3,803 passed / 38 skipped / 1 xfailed**（173.89 s；xfail 为 QA N-05 已知缺陷），`python scripts/check_redlines.py` 为 0 违规。前端全套 290 项 vitest、29 项 Playwright、typecheck / lint / e2e typecheck / build 已在 TP3 最终代码状态全绿，TP4 未再改业务代码。
+- 真实页面初始未展开任何 stage；单项展开后仅有 1 个 open disclosure 和 1 个 `<pre>`，关闭后保留已生成内容，再次展开复用。切到 Overview 后 `<details>` 为 0，页面与浏览器 console 无未捕获错误。
+- 普通 Query Trace 对照选用 `2d1189cd874e422490c5349239ab3e69`（Hybrid + Chat）：Dense、Sparse、Rerank before / after、Chat stages、Final / fused results 与 Stage details 均存在，10 个 disclosure 初始均未展开，切到 Overview 正常。
+- `diagnose_trace_perf.py` 已原样复跑并保持只读：Python 近似详情校验 + 序列化 310.7 ms / 8.53 MiB，`json.loads` 47.7 ms，全部 stage `json.dumps(indent=2)` 93.5 ms。这些数字仍按 §8–9 的近似口径解读，不能替代上述真实 HTTP 与浏览器数据。

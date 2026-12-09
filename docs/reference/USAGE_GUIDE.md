@@ -225,6 +225,7 @@ observability:
 - **`RAG_LOG_ROOT`**：设置后，配置里的相对日志路径相对它解析。测试套件自动把它指向临时目录，所以跑 `pytest` 不会写仓库 `logs/`；临时手动试验也可以 `RAG_LOG_ROOT=/tmp/x python scripts/query.py ...`。
 - **旧的单文件迁移**：升级前的 `logs/traces.jsonl` 不再被读取。先 `python scripts/migrate_traces.py --dry-run` 看统计，再去掉 `--dry-run` 执行：按日拆分到 `logs/traces/`，剔除测试产生的记录，原文件改名为 `traces.jsonl.migrated` 保留。
 - **巨记录详情上限**：`GET /api/v1/traces/{trace_id}` 的 `stages` 按原顺序最多返回前 200 条。`stage_count` 始终是完整记录总数，`returned_stage_count` 是本次返回数，`omitted_stage_count` 是省略数；`timings` 在截断前基于完整记录计算。历史 JSONL 不需要迁移或改写。Web UI 的 Stage details 会显示“展示前 N / 共 M / 省略 K”的提示，折叠时只渲染阶段摘要，展开单项时才生成并挂载该项 JSON，重复展开复用已生成内容。新摄取中连续的 `image_storage.put` 会在写入侧聚合成汇总 stage，保留图片数、替换数和累计耗时。
+- **巨记录性能复核**：2026-12-09 对既有 58,523-stage Ingestion 记录实测，详情响应为 28,700 bytes，页面为 200 个 disclosures / 2,374 个 DOM 元素，初始无 `<pre>`；打开详情和切到 Overview 的 DevTools trace 均无 ≥50 ms RunTask。该结果来自本机单次测量，完整口径见 [28_TRACE_PERF_SPEC_frozen.md](../frozen/28_TRACE_PERF_SPEC_frozen.md) §14。
 
 ---
 
