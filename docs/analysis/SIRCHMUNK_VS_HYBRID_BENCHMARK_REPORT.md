@@ -2,7 +2,7 @@
 
 > 起源：[SIRCHMUNK_HYBRID_BENCHMARK_SPEC_frozen.md](../frozen/SIRCHMUNK_HYBRID_BENCHMARK_SPEC_frozen.md)（SB 系列，SB8 交付物）与 [25_SIRCHMUNK_HYBRID_BENCHMARK_FOLLOWUP_SPEC_frozen.md](../frozen/25_SIRCHMUNK_HYBRID_BENCHMARK_FOLLOWUP_SPEC_frozen.md)（SBF 系列，SBF5 交付物；原 SB6/SB7 经拆分移交承接）。
 > 数据：逐题明细 / judge / 抽检均落 gitignored `cache/benchmarks/sb/`（`sb4-suite-a`、`sb5-suite-d`、`sb5-suite-d2`）与 `cache/benchmarks/sbf/`（`sbf-c-20261206`、`sbf-b-25`）；本报告只含聚合指标与脱敏案例（§8 隐私纪律）。
-> 日期：2026-12-06（Suite A / D 于 2026-12-06 实测收口；v0.2 同日按 SBF 系列更新：追加 §12 Suite C、§13 Suite B，§11 局限与 §9 归因表相应更新）。
+> 日期：2026-12-06（Suite A / D 于 2026-12-06 实测收口；v0.2 同日按 SBF 系列更新：追加 §12 Suite C、§13 Suite B，§11 局限与 §9 归因表相应更新）；v0.3 2026-12-09 按 RCB 系列更新：追加 §14 真实语料对比（含 D12 120s 对照臂附录），§1 选档建议与 §11 局限相应更新。
 
 ## 1. 结论速览（选档建议）
 
@@ -14,6 +14,7 @@
 | 不建议 | Closed-Book | 无检索支撑，61% 拒答 + judge 0.517，仅作记忆底线基线 |
 | 语料更新后的运维纪律（SBF §12） | **更新后立即重摄取** | 陈旧窗口内 Hybrid 召回近乎全失（ΔQ 上 asr@5 0.000 vs 重摄后 0.950，p_holm 2.3e-5）；增量重摄取仅 38 s，代价极小 |
 | 索引成本的摊薄点（SBF §12） | 低频查询语料可考虑免索引 | 建库成本（200 s + 34 万 embedding token 下界）约 49 次查询在 token 维度摊平；时间维度 Hybrid 每查询慢于 FAST，$Q^*$ 不存在 |
+| 真实语料交叉验证（RCB §14） | **Hybrid 结论在真实语料上复现** | repo 层有据性 Hybrid-Prod 显著优于两 Sirchmunk 档（16:0 / 37:0，Holm 后 p≤5.2e-4）；真实语料上新增「覆盖坍缩」失败模式（30s 预算下 Sirchmunk 大面积超时，FAST/DEEP 存活格少而准）；120s 对照臂证明超时主要是预算瓶颈（完成率回升至 95.7–100%），但 tenk 层 19.5% 的答案质量暴露大 PDF 证据抽取的结构性限制 |
 
 **核心一句话**：在这套 1.34 MB / 31 文件的自建多格式语料上，生产 Hybrid（真实 embedding + cross-encoder 精排）在**检索有据性**上以 28:1、28:4 的配对胜负比显著优于 Sirchmunk 两档；Sirchmunk 的价值在延迟与规模斜率，而非检索质量；其 judge 高分（FAST 0.750）与 L1 低分（r@5 0.387）的背离由「未命中金标仍作答且常被判对」解释（§6），引用可靠性不能只看答案流畅度。
 
@@ -140,11 +141,13 @@ recall@5：
 
 ## 11. 局限
 
-- Suite C / Suite B 已由 SBF 系列补测（§12 / §13）；本报告结论仍限于单语料快照与自建题集（Suite A），HotpotQA 为 distractor 池化语料而非 fullwiki（§13）。
-- Judge 与人工抽检均为「答案表面正确」口径；引用有据性的严格人工审计未做（L1 指标部分覆盖）。
+- Suite A 的「自建语料」局限已由 RCB 系列在真实语料上重做并复现主结论（§14）；本报告 §3–§9 数字仍限于 `sb1-public-20261205` 单语料快照与自建题集。Suite C / Suite B 已由 SBF 系列补测（§12 / §13）；HotpotQA 为 distractor 池化语料而非 fullwiki（§13、§14）。
+- Judge 与人工抽检均为「答案表面正确」口径；引用有据性的严格人工审计未做（L1 指标部分覆盖）。RCB 的 judge 人工抽检（合并池 253 条）标注进行中，L2 采信结论待一致率回填（§14）。
+- RCB tenk 层主基准与 120s 对照臂并行运行（用户裁决），其描述性延迟列受并行负载影响轻微失真；18 项预注册检验均为正确率类，不受影响。
 - Suite D 并发侧 Hybrid 仅测纯检索（零 LLM），端到端生成并发受 OpenCode 限流影响未建模。
 - Suite C 的 ΔQ 仅 20 题，显著性检验以预注册 6 项为限；TCO 曲线为线性外推（仅单价实测），未含 sidecar 启动与缓存预热。
 - Suite B 有据率代理（句级锚点对 chunk 级证据的子串匹配）受切分断句影响全组为 0，系度量伪影，不作为结论（§13）。
+- RCB 的 `anchor_hit_norm` 对 Sirchmunk 两组三层恒 0（其证据为文件级引用 / DEEP 对 PDF 的 snippet 恒空），tenk 层预注册 L1 检验因此只反映 Hybrid 侧命中，已单列口径伪影（§14）。
 
 ## 12. Suite C：新鲜度与 TCO（SBF2，2026-12-06）
 
@@ -197,3 +200,80 @@ recall@5：
 **次级观察**（描述性）：DEEP 在英文多跳短答案上 EM 0.640 / judge 0.840 均为四组最高，与其「多跳深探索」定位一致；FAST 的 L1（asr@5 0.120）与 judge（0.600）再次呈现「定位弱、答得像」的背离；有据率代理（句级锚点对 chunk 级证据子串匹配）全组为 0，经抽查为 chunk 切分断句导致的度量伪影，已列入 §11 局限，不作结论。
 
 **扩量裁决**：125 题扩量（约 1,900 万 token）与显著性检验未触发，留待后续按需经 D5 确认（`sample_ids.json` 抽样协议与冻结清单可直接复用）。
+
+## 14. 真实语料对比（RCB 系列，2026-12-08）
+
+**设置**：run `rcb5-repo` / `rcb5-hotpotqa` / `rcb5-tenk`（专用 sidecar 8599 实例 + 独立 store `rcb1-merged`）。语料为三层白名单合并快照（516 文件：SB1 的 24 份仓库文件 @ `9c87564` / HotpotQA 50 题池化段落 488 篇 / AAPL、NVDA、BRK、WMT 2024 财年 10-K 共 540 页），collection `sb_rcb1-merged` 4,932 chunks，三方一致性断言 0 差异。146 题（repo 72 / hotpotqa 50 / tenk 24）× 5 组 × 3 轮；judge 为 **DeepSeek `deepseek-flash`**（D11 切换；SB4 为 glm-5.3-Flash-2，跨系列 L2 对比含判据模型差异）；`timeout_s=30` 生产口径（R5：超时计失败并单列，不调高）。分层长跑经 `--resume` 分片补跑；跨层汇总由 `benchmark_rcb.py summarize` 输出（`a94c375` 勘误：一致性门按配置快照本体比较、records 按 last-wins 去重）。生产 `data/db` 全程零写入（指纹 273→271 的变化为环境性纯删除，与基准无关）。
+
+### 14.1 按层矩阵（judge = 3 轮多数正确率；L1 按层取 repo/hotpotqa = 全支撑召回@5，tenk = `anchor_hit_norm`）
+
+**repo 层**（72 题，6 桶 × 12）：
+
+| 组 | judge | asr@5 | r@5 | 拒答率 | 存活题数 / 超时格 | p50 ms |
+|---|---|---|---|---|---|---|
+| Closed-Book | 0.593 | — | — | 0.54 | 72 / 0 | 3045 |
+| Hybrid-NoRerank | 0.469 | 0.676 | 0.711 | 0.04 | 72 / 0 | 4707 |
+| Hybrid-Prod | 0.519 | **0.699** | 0.734 | 0.10 | 72 / 0 | 6602 |
+| Sirchmunk-FAST | 0.743 | 0.318 | 0.360 | 0.16 | 43 / **29** | 21842 |
+| Sirchmunk-DEEP | 0.600 | 0.101 | 0.106 | 0.02 | 63 / **9** | 15622 |
+
+**hotpotqa 层**（50 题，bridge / comparison 各 25）：
+
+| 组 | judge | asr@5 | r@5 | 官方 EM | 官方 F1 | 存活 / 超时格 | p50 ms |
+|---|---|---|---|---|---|---|---|
+| Closed-Book | **0.812** | — | — | 0.06 | 0.198 | 50 / 0 | 1832 |
+| Hybrid-NoRerank | 0.786 | 0.800 | 0.900 | 0.00 | 0.129 | 50 / 0 | 3942 |
+| Hybrid-Prod | **0.882** | **0.880** | 0.940 | 0.00 | 0.138 | 50 / 0 | 4834 |
+| Sirchmunk-FAST | 1.0（n=2） | 0.5 | 0.75 | 0.00 | 0.017 | 2 / **48** | 12073 |
+| Sirchmunk-DEEP | —（n=0） | 1.0 | 1.0 | 0.5 | 0.833 | 2 / **48** | 16682 |
+
+**tenk 层**（24 题，6 桶）：
+
+| 组 | judge | ahn | asr@5 | r@5 | 拒答率 | 存活 / 超时格 | p50 ms |
+|---|---|---|---|---|---|---|---|
+| Closed-Book | 0.400 | — | — | — | 0.04 | 24 / 0 | 2775 |
+| Hybrid-NoRerank | 0.500 | **0.714** | 0.792 | 0.833 | 0.08 | 24 / 0 | 7743 |
+| Hybrid-Prod | 0.467 | **0.714** | 0.792 | 0.833 | 0.12 | 24 / 0 | 9677 |
+| Sirchmunk-FAST | 0.600（n=10） | 0.0 | 0.567 | 0.567 | 0.10 | 10 / **14** | 16503 |
+| Sirchmunk-DEEP | 0.000（n=1） | 0.0 | 0.333 | 0.333 | 0.00 | 1 / **23** | 19634 |
+
+注：tenk 主基准与 D12 对照臂并行运行，本层延迟列受并行负载轻微失真（§11）；检验均为正确率类，不受影响。
+
+### 14.2 18 项预注册检验（精确 McNemar + Holm；L1 / L2 只取可答题）
+
+**Holm 后显著仅 2 项，均在 repo 层 L1（`all_supporting_recall@5`）**：
+
+| 层 | 比较 | 指标 | n | 胜负（A:B） | p_raw | p_holm |
+|---|---|---|---|---|---|---|
+| repo | Hybrid-Prod vs FAST | asr@5 | 35 | **16:0** | 3.0e-5 | **5.2e-4** |
+| repo | Hybrid-Prod vs DEEP | asr@5 | 52 | **37:0** | ≈0 | **<1e-5** |
+| repo | FAST vs DEEP | asr@5 | 30 | 9:1 | 2.1e-2 | 0.344（n.s.） |
+| repo | 三组两两 | judge_accuracy（3 项） | 30–44 | — | 0.33–1.0 | 均 n.s. |
+| hotpotqa | 三组两两（6 项） | asr@5 / judge | 0–2 | — | — | 均 n.s.（Sirchmunk 配对格被超时排除后检验力归零） |
+| tenk | 三组两两（6 项） | ahn / judge | 1–9 | — | — | 均 n.s.（同上，且 n 极小） |
+
+n 的坍缩本身是结果的一部分：30s 口径下 hotpotqa Sirchmunk 超时率 96%（96/100 格）、tenk 62%（37/60 格），配对检验的可用题对所剩无几——按 R5 如实报告，不调高超时。
+
+### 14.3 与 SB4 的对照及口径差异
+
+1. **主结论复现**：自建语料上「Hybrid 检索有据性显著优（28:1 / 28:4）」在真实仓库文档上以相近幅度复现（16:0 / 37:0）；且 judge 口径两系列一致地不显著——「L1 优势被 Sirchmunk 作答质量掩盖」的机制在真实语料同样成立。
+2. **新失败模式：覆盖坍缩**。SB4 语料小、无超时；真实语料上 Sirchmunk 的失败首先表现为 30s 预算内走不完检索循环（尤其多跳外部知识题），存活格少而准（repo FAST judge 0.743 但只覆盖 43/72 题）。
+3. **参数化污染实证（R3）**：hotpotqa 层 Closed-Book 裸考 judge 0.812——HotpotQA 答案位于生成模型训练分布内，无检索也能答对近半以上；该层 judge 对比必须扣除此基线（Hybrid-Prod 0.882 的净增益有限）。
+4. **L1 口径差异**：repo / hotpotqa 沿用 asr@5（与 SB4 同）；tenk 按题面点名公司、文档级命中无区分度，预注册改 `anchor_hit_norm`（D10，字母数字规范化）。**口径伪影**：`anchor_hit_norm` 依赖证据片段文本，Sirchmunk 证据为文件级引用（DEEP 对 PDF snippet 恒空，R8 上游缺陷），故其 ahn 三层恒 0——tenk 层 Sirchmunk 的 L1 结论不可用，只有 Hybrid 侧（0.714）可比；此伪影已列入 §11。
+5. **长文档表格/多跳**：SB4 中 FAST 多跳全支撑召回 0.028 的崩塌在真实 repo 多跳题上重现（DEEP asr@5 0.101）；tenk 层 DEEP 存活格 judge 0.000 且轮间一致性 0.0，与其「深探索」定位相反，归因 R4/R8 结构性限制。
+
+### 14.4 D12 对照臂：120 秒超时探索性附录（不进预注册检验）
+
+**设置**：独立 sidecar（8601）+ store 配置副本 `timeout_s=120`，仅 Sirchmunk 两组、每格 1 轮；范围 = repo / hotpotqa 主基准失败格题目 + tenk 全量 24 题（用户裁决）；与主基准并行。judge 同管线（探索性参考，未单独人工校准，待 RCB6 合并池一致率回填后佐证）。
+
+| 层 | 完成率 | judge 正确率 | 与 30s 主基准对照 |
+|---|---|---|---|
+| repo（35 题失败格 × 2 组） | 95.7%（67/70） | 43.1%（DEEP 0.500 / FAST 0.367） | 失败格的 30s 尝试全部失败 |
+| hotpotqa（50 题失败格 × 2 组） | **100%**（100/100） | **63.0%**（FAST 0.680 / DEEP 0.580） | 30s 下 96% 格超时 |
+| tenk（全量 24 题 × 2 组） | 97.9%（47/48） | 19.5%（FAST 0.190 / DEEP 0.200） | 30s 下 62% 格超时 |
+
+**归因**：30s 预算对 Sirchmunk 是主要失败原因（放宽到 120s 后完成率 96–100%），hotpotqa 层放宽即解决（63% 正确率）；但 tenk 层放宽后正确率仍仅 19.5%——大 PDF 上 FAST 单文件 3 万字符读上限与 DEEP snippet 恒空是更深的产品局限，超时只是第一层瓶颈。选档含义：若启用 Sirchmunk 处理真实多跳/长文档语料，应先上调 `agentic_search.timeout_s` 并接受 tenk 类语料的能力边界。
+
+### 14.5 RCB6 状态注记
+
+全量盲判已完成（主基准 801 / 462 / 219 条 + 对照臂 58 / 100 / 41 条，0 失败、0 indeterminate）；人工抽检（合并池 253 条：repo 129 / hotpotqa 85 / tenk 39，含 D12 臂条目）标注进行中，逐层一致率（门槛 0.85）与 L2 采信结论将补录本节。
