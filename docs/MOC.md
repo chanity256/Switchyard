@@ -150,6 +150,7 @@ docs/ 文档分两类：
 | [WEBUI_PARITY_AUDIT.md](analysis/WEBUI_PARITY_AUDIT.md) | WebUI 双轨功能等价核验（WC10.1）：Streamlit 七页 ↔ Next 页面 ↔ API 路由逐项矩阵、缺口清单与严重度、Streamlit 退役待决事项 |
 | [SIRCHMUNK_WEBUI_CHAT_REUSE_ANALYSIS.md](analysis/SIRCHMUNK_WEBUI_CHAT_REUSE_ANALYSIS.md) | Sirchmunk WebUI/Chat 复用分析：Chat 实现流程盘点、可复用资产清单（多轮三步法、消息协议、FastAPI 骨架、前端交互）、不抄清单（假流式等）、前端技术栈与传输通道两个待拍板决策 |
 | [SIRCHMUNK_VS_HYBRID_BENCHMARK_REPORT.md](analysis/SIRCHMUNK_VS_HYBRID_BENCHMARK_REPORT.md) | Sirchmunk vs Hybrid 生产对比基准报告（SB8 交付物，2026-12-06）：72 题 × 5 组逐桶 L1 矩阵与 6 预注册检验（Hybrid-Prod 全支撑召回@5 显著优于 FAST/DEEP 28:1 / 28:4）、judge 一致率 0.9481、拒答归因（「检索弱 / 作答自信」背离机制）、Suite D 延迟/并发/超时梯度、成本与缺陷归因、选档建议（默认 Hybrid、极致延迟选 FAST）与局限（SB6/SB7 未跑）；v0.3（2026-12-09）追加 §14 真实语料交叉验证（RCB 归档：三层 146 题按层矩阵、18 项检验 Holm 后 repo 层 L1 显著 2 项、SB4 对照与 L1 口径差异、D12 120s 对照臂附录；RCB6 人工抽检完成：一致率 repo 0.961 / hotpotqa 0.965 过 0.85 门（L2 采信），tenk 0.821 未达、L2 降级为参考（judge 偏严方向性已记录），详见 §14.5） |
+| [TRACE_PERF_DIAGNOSIS.md](analysis/TRACE_PERF_DIAGNOSIS.md) | Web UI Traces 页面切换卡顿诊断（TRACE_PERF，v0.1，2026-12-09，止于分析 / 优化待排期）：根因为单条巨 trace——《红楼梦》PDF 摄取记录 58,402 个逐 chunk `storage` stage（8.7 MB），详情响应 8.53 MB、前端 StageList 渲染 5 万+ DOM 子树且切页卸载再次阻塞主线程；后端 TraceService 实测非瓶颈（热缓存 ~0.1 ms）；附实测各环节数字、修复方向（写入侧聚合 / 读取侧截断 / 前端懒渲染）与复测脚本 `diagnose_trace_perf.py`；优化在 `feat/diagnose-trace` 分支进行 |
 
 ## backlog/ — 候选功能与遗留台账
 
