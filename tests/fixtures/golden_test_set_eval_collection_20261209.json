@@ -1,0 +1,61 @@
+{
+  "test_cases": [
+    {
+      "query": "How to configure Azure OpenAI model settings?",
+      "expected_chunk_ids": ["cb73e07b5de20bfaf3240eb662787b69743952dcbcab229fa5c8e126dbf61b24_0005_988fc00f"],
+      "expected_sources": ["chinese_table_chart_doc.pdf"]
+    },
+    {
+      "query": "What is BM25 scoring algorithm?",
+      "expected_chunk_ids": ["148b71f5c9162dd2a6507e2bc7e4532e85f43af17f1c2de468be7ba2316007df_0006_df4bf3d1"],
+      "expected_sources": ["chinese_technical_doc.pdf"]
+    },
+    {
+      "query": "文档分块策略有哪些",
+      "expected_chunk_ids": ["148b71f5c9162dd2a6507e2bc7e4532e85f43af17f1c2de468be7ba2316007df_0004_3aeb04a2"],
+      "expected_sources": ["chinese_technical_doc.pdf"]
+    },
+    {
+      "query": "How does hybrid retrieval combine dense and sparse rankings?",
+      "expected_chunk_ids": ["81d8141b708464255e5dc6f5fd68205bd1b56f662b377b1feddcbd02b9839efe_0007_8c10b962"],
+      "expected_sources": ["complex_technical_doc.pdf"]
+    },
+    {
+      "query": "What is this sample PDF document for?",
+      "expected_chunk_ids": ["b6cc294aacce6c495bf4cee5ecd99b5c6508214bcc4375288b9c5917900384f8_0000_b032fc1c"],
+      "expected_sources": ["simple.pdf"]
+    }
+  ],
+  "metadata": {
+    "description": "GOLDEN_SET_REFRESH_SPEC (docs/specs/GOLDEN_SET_REFRESH_SPEC.md) GS2 修正版 golden set：原 tests/fixtures/golden_test_set.json 的 expected_chunk_ids 与当前索引 0/5 脱钩（pypdf → MarkItDown 后分块边界与内容哈希漂移），本文件按当前库内实际 embedding_id 从文档原文重标，题目语义不变。",
+    "generated_at": "2026-12-09",
+    "generated_by": "GS0–GS2（GOLDEN_SET_REFRESH_SPEC）",
+    "bound_index": {
+      "chroma_path": "data/db/chroma",
+      "chroma_mtime": "2026-12-09 15:10:55",
+      "collections": ["eval"],
+      "note": "期望 id 与该索引版本强绑定：重摄 / 改 chunk_size / overlap / 换 loader / 换 embedding 模型重切后失效，届时按 GOLDEN_SET_REFRESH_SPEC 流程另起新文件重标。"
+    },
+    "ingestion": {
+      "loader": "markitdown",
+      "splitter": "recursive",
+      "chunk_size": 1000,
+      "chunk_overlap": 200
+    },
+    "fixture_sha256_prefix": {
+      "chinese_technical_doc.pdf": "148b71f5",
+      "chinese_table_chart_doc.pdf": "cb73e07b",
+      "complex_technical_doc.pdf": "81d8141b",
+      "simple.pdf": "b6cc294a",
+      "chinese_long_doc.pdf": "ba1a7022"
+    },
+    "query_rewrites": [
+      {
+        "query": "How does hybrid retrieval combine dense and sparse rankings?",
+        "original_query": "How does RRF fusion combine dense and sparse rankings?",
+        "reason": "D2 裁决（GS1）：所指 chunk（81d8141b…_0007_8c10b962）当前文本讲 hybrid dense+sparse 融合但无 \"RRF\" 字样，改写仅对齐原文用词；原文归属与题目语义不变，非迁就检索排序。"
+      }
+    ],
+    "expected_sources_note": "expected_sources 仅作注释，不参与评分（CustomEvaluator 只消费 expected_chunk_ids）。"
+  }
+}

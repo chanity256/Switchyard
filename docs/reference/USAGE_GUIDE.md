@@ -191,6 +191,8 @@ python scripts/evaluate.py --evaluator custom --top-k 5   # 纯离线指标
 python scripts/evaluate.py --retrieval-mode hybrid+agentic --agentic-trigger always   # agentic A/B（需 sidecar 启用）
 ```
 
+> 修正版题集 `tests/fixtures/golden_test_set_eval_collection_20261209.json`（GOLDEN_SET_REFRESH_SPEC）：其 `expected_chunk_ids` 与当前索引版本强绑定（`metadata.bound_index`），目标文档仅属 `eval` 集合——用 `--collection eval` 跑；D4 裁决（2026-12-09）将其作为 `evaluation.golden_test_set` 默认值（该配置变更经用户裁决不随规格 PR 入库，仓库默认值以 `config/settings.yaml` 为准；配置未切换时用 `--test-set <abs>` 显式传入）。重摄 / 改切分配置 / 换 embedding 模型后 id 失效，届时按该规格流程重标新文件。
+
 ### 2.7 Query Playground「在线检索」页（S4）
 
 Web UI「检索」分组 → Query Playground：三模式在线查询，不写代码、不敲 CLI 也能检索。Deep 模式走同步检索、**没有实时进度日志**（有意规避 SX5.3 线程泄漏，见 [10.6](#106-agentic_progress_stream-与-sidecar-线程泄漏警告)）。
