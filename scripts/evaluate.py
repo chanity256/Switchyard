@@ -167,13 +167,14 @@ def resolve_test_set_path(args: argparse.Namespace, settings: Settings) -> Path:
 
 
 def build_runner(settings: Settings, evaluator_backend: str) -> EvalRunner:
-    if evaluator_backend == "composite":
-        evaluator = CompositeEvaluator.from_settings(settings)
-    elif evaluator_backend == "ragas":
-        evaluator = EvaluatorFactory.create("ragas")
-    else:
-        evaluator = CustomEvaluator()
-    return EvalRunner(settings, evaluator=evaluator)
+    """EV4：装配统一委托 assembly（与 EvaluationService 同源，消除双入口分裂）。"""
+    from observability.evaluation.assembly import (
+        build_default_runner,
+        evaluator_for_backend as _assemble_evaluator,
+    )
+
+    evaluator = _assemble_evaluator(evaluator_backend, settings)
+    return build_default_runner(settings, evaluator)
 
 
 def render_report(report: EvalReport, out: Callable[[str], None] = print) -> None:
@@ -187,14 +188,26 @@ def render_report(report: EvalReport, out: Callable[[str], None] = print) -> Non
         out("  (no metrics)")
     out("─" * 60)
     for i, q in enumerate(report.per_query, start=1):
-        hit = q.metrics.get("hit_rate") == 1.0
-        status = "✓ hit" if hit else ("✗ miss" if not q.error else "✗ error")
+        # EV4：有 error 记 ✗ error；有 hit_rate 沿用 hit/miss；纯 ragas 报告无
+        # hit_rate，成功用例记 ✓ ok 并打印逐条指标（不再误标 ✗ miss）。
+        if q.error:
+            status = "✗ error"
+        elif "hit_rate" in q.metrics:
+            status = "✓ hit" if q.metrics.get("hit_rate") == 1.0 else "✗ miss"
+        else:
+            status = "✓ ok"
         out(f"[{i}] {status}  {q.query}")
         if q.error:
             out(f"    error: {q.error}")
         else:
             mrr = q.metrics.get("mrr")
-            out(f"    mrr={mrr:.3f}  retrieved={q.retrieved_ids[:5]}" if mrr is not None else f"    retrieved={q.retrieved_ids[:5]}")
+            if mrr is not None:
+                out(f"    mrr={mrr:.3f}  retrieved={q.retrieved_ids[:5]}" if mrr is not None else f"    retrieved={q.retrieved_ids[:5]}")
+            elif q.metrics:
+                metrics_str = "  ".join(f"{k}={v:.3f}" for k, v in sorted(q.metrics.items()))
+                out(f"    {metrics_str}  retrieved={q.retrieved_ids[:5]}")
+            else:
+                out(f"    retrieved={q.retrieved_ids[:5]}")
     out("═" * 60)
 
 
