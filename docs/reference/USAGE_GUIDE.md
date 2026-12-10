@@ -192,7 +192,7 @@ python scripts/evaluate.py --evaluator ragas --collection eval   # RAGAS 生成�
 python scripts/evaluate.py --retrieval-mode hybrid+agentic --agentic-trigger always   # agentic A/B（需 sidecar 启用）
 ```
 
-> **评估后端三选一**（`--evaluator` / Web UI「Evaluator backend」，见 [EVALUATION_RAGAS_SPEC](../specs/EVALUATION_RAGAS_SPEC.md)）：
+> **评估后端三选一**（`--evaluator` / Web UI「Evaluator backend」，见 [30_EVALUATION_RAGAS_SPEC_frozen](../frozen/30_EVALUATION_RAGAS_SPEC_frozen.md)）：
 > - `custom`：纯离线三项工程指标（hit_rate / mrr / hit_at_k），零依赖零 token，只看检索命中时用它；
 > - `ragas`：RAGAS 生成质量指标（faithfulness / answer_relevancy / context_precision，按用例 `expected_answer` 有无自动选指标与参考答案）。需先装可选依赖组 `pip install -e ".[eval]"`（`ragas==0.4.4`，会升级 langchain-core，装后须重跑切分 drift guard 与全量禁网 pytest，见该规格 D2）；显式选择即启用答案生成 + RAGAS Judge（复用 `settings.llm` / `settings.embedding`，**产生真实 LLM/embedding 调用费用**）；ragas 未安装或 API Key 占位符未解析时在执行前快速报错，不消耗答案生成 token；
 > - `composite`：按 `evaluation.backends` 组合；`evaluation.ragas.enabled=false`（代码默认）时跳过 ragas 成员、保持离线零 token，置 `true` 后 composite 的 ragas 成员也启用答案生成与 Judge。

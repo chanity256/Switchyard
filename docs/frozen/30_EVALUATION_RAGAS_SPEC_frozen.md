@@ -2,9 +2,15 @@
 
 # RAGAS 评估链路答案生成与 Judge 装配规格（EVALUATION_RAGAS）
 
+> **📌 冻结记录**
+>
+> - 冻结时间：2026-12-10
+> - 完成概要：EV0–EV7 共 8 项任务全部收口——EV0 依赖/API 探针 + D1–D5 终裁；EV1 `[eval]` 可选依赖组与 `ragas_adapters.py` Judge 桥接（10/10）；EV2 `RagasEvaluator` 真实契约（SingleTurnSample 数据集 / D4 指标选择 / NaN 过滤，26/26）；EV3 `AnswerGenerator.generate()` 与 `EvalRunner` 答案链路（43/43）；EV4 `evaluation.ragas` 配置开关 + `assembly.py` Web UI/CLI 装配单一来源（16/16）；EV5 题集 5 条 `expected_answer`（D5 纪律）；EV6 全量禁网 3852 passed + 前端三件套 + 安装 `[eval]` 后切分 drift guard 零漂移 + USAGE_GUIDE/README/MOC 回写；EV7 门控真实冒烟（经用户批准）：门控集成测试 2/2、CLI 与 Web UI 同源 API 实跑均 `evaluated=5 / failed=0`，指标全部有限且在 [0,1]（实测分数见 §5 EV7 行）。验收清单 10/10。
+> - 遗留：无派生台账——ragas v1.0 legacy 指标迁移（`ragas.metrics.collections`）备忘见 §5 进度备注；用户 8600 端口旧代码 Web UI 实例需重启后方为修复后行为（§5 EV7 行）。
+
 > 版本：0.1 — 立项版（2026-12-09）；任务前缀 EV。由原 backlog 草案审查修订后单文件晋升为可执行规格（10 项原提案漏洞/自相矛盾勘误见 §1.3）
 >
-> 起源与决策依据：由 `docs/backlog/evaluation-ragas-answer-generation_backlog.md` 单文件晋升（草案为 2026-12-09 会话调研产物，未曾入库，原文不在 git 历史；三问与 10 项审查勘误均并入第 1 章）。契约依据：[01_DEV_SPEC_frozen.md](../frozen/01_DEV_SPEC_frozen.md)（H1–H3 评估器与运行器契约）、[08_WEBUI_PARITY_SPEC_frozen.md](../frozen/08_WEBUI_PARITY_SPEC_frozen.md)（WP1/WP2 Evaluation 页与 `POST /evaluations` 契约）、[20_CROSS_ENCODER_RERANKER_SPEC_frozen.md](../frozen/20_CROSS_ENCODER_RERANKER_SPEC_frozen.md)（可选依赖组与惰性装配先例）、[29_GOLDEN_SET_REFRESH_SPEC_frozen.md](../frozen/29_GOLDEN_SET_REFRESH_SPEC_frozen.md)（D1/D5 golden set 维护纪律）、[sirchmunk-hybrid-benchmark_backlog_frozen.md](../frozen/sirchmunk-hybrid-benchmark_backlog_frozen.md)（§53 在案记录）
+> 起源与决策依据：由 `docs/backlog/evaluation-ragas-answer-generation_backlog.md` 单文件晋升（草案为 2026-12-09 会话调研产物，未曾入库，原文不在 git 历史；三问与 10 项审查勘误均并入第 1 章）。契约依据：[01_DEV_SPEC_frozen.md](01_DEV_SPEC_frozen.md)（H1–H3 评估器与运行器契约）、[08_WEBUI_PARITY_SPEC_frozen.md](08_WEBUI_PARITY_SPEC_frozen.md)（WP1/WP2 Evaluation 页与 `POST /evaluations` 契约）、[20_CROSS_ENCODER_RERANKER_SPEC_frozen.md](20_CROSS_ENCODER_RERANKER_SPEC_frozen.md)（可选依赖组与惰性装配先例）、[29_GOLDEN_SET_REFRESH_SPEC_frozen.md](29_GOLDEN_SET_REFRESH_SPEC_frozen.md)（D1/D5 golden set 维护纪律）、[sirchmunk-hybrid-benchmark_backlog_frozen.md](sirchmunk-hybrid-benchmark_backlog_frozen.md)（§53 在案记录）
 >
 > 基线：`main`（29 号规格 GS0–GS5 已合入）；当前 `.venv` 未安装 `ragas` / `datasets` / `langchain-openai`（仅有 `langchain-core 1.5.4`）；`config/settings.yaml` 的 `evaluation.backends` 默认 `[ragas, custom]`；前置决策 D1–D5 已于 2026-12-10 经 EV0 探针实证 + 用户裁决落盘（见 §1.4），EV1 起可动工
 >
@@ -67,7 +73,7 @@ ragas metrics require a non-empty 'answer' kwarg (the generated answer being eva
 | 5 | §1.1 / §1.2 ③ 将「显示 succeed」归因为「每条检索查询显示 succeed」 | 核对前端 [EvalReportView.tsx](../../frontend/components/evaluation/EvalReportView.tsx) 与 `eval_runner.py`：绿标 `succeeded` 是整个后台 `TaskModel.status`；且异常分支 `retrieved_ids=[]` 反而把已检索成功的结果抹空了 | §1.2 纠正归因；EV3 在评估阶段失败时保留已拿到的 `retrieved_ids`（检索阶段失败仍为空） |
 | 6 | §2.1 EV1 称「复用 `AnswerGenerator` + 同步 `llm.chat()`」，未处理同步接口、空检索与答案落盘 | `AnswerGenerator` 仅有流式 `stream()` 无同步 `generate()`；未定义空检索（`results=[]`）送进 RAGAS 的行为；`QueryEvalResult` 无 `answer` 字段导致无法排查低分原因 | EV3 明确复用 `AnswerGenerator.select()` + `build_messages()` + `llm.chat()`（或增同步 `generate()`）、空检索短路口径、以及 `QueryEvalResult.answer` 只增可选字段 |
 | 7 | 未识别既有单测构造签名约束 | [test_evaluation_service.py](../../tests/unit/test_evaluation_service.py) 的 `FakeEvalRunner.__init__(self, s, hybrid_search=None, evaluator=None)` 不收 `llm=` 参数；[test_eval_runner.py](../../tests/unit/test_eval_runner.py) 传 `settings=object()` | §4.2 逐条登记既有测试语义；`_default_runner_factory` 在不需要答案生成时不传新关键字参数，且 `EvalRunner` 对裸 `object()` settings 容错 |
-| 8 | §2.2 EV6 要求「29 号规格选用表同步」 | **违反文档治理红线**：[29_GOLDEN_SET_REFRESH_SPEC_frozen.md](../frozen/29_GOLDEN_SET_REFRESH_SPEC_frozen.md) 已冻结，只读不可修改 | EV6 改为更新常驻文档 [USAGE_GUIDE.md](../reference/USAGE_GUIDE.md) 与 `README.md`，绝不回改 29 号冻结规格 |
+| 8 | §2.2 EV6 要求「29 号规格选用表同步」 | **违反文档治理红线**：[29_GOLDEN_SET_REFRESH_SPEC_frozen.md](29_GOLDEN_SET_REFRESH_SPEC_frozen.md) 已冻结，只读不可修改 | EV6 改为更新常驻文档 [USAGE_GUIDE.md](../reference/USAGE_GUIDE.md) 与 `README.md`，绝不回改 29 号冻结规格 |
 | 9 | §2.1 EV5 要求改 `tests/fixtures/golden_test_set.json`；§2.2 顺序把 EV4 与 EV5 写反 | 违反 29 号冻结规格 D1（不动原历史 fixture）与 D5（参考答案须据原文人工核对，不得抄 LLM 输出）；任务编号顺序笔误 | EV5 严守 29 号规格 D1/D5（不动原 `golden_test_set.json`），决策 D5 明确带参考答案题集形态；重排任务编号为 EV0–EV7 |
 | 10 | §2.1 EV2 称「`settings.llm` 未配置提前报错」且缺失隐私注记 | `settings.llm` 在 `settings.py` 是必填节不会为 `None`，实际故障是 API Key `${...}` 占位符未解析 / provider 未注册 / `ragas` 未安装；且缺失外发第三方隐私边界说明 | §3.3 改为校验 `ragas` 可用性与凭据/工厂可构造性；补齐 §8 隐私注记 |
 
@@ -121,7 +127,7 @@ ragas metrics require a non-empty 'answer' kwarg (the generated answer being eva
 - **不改 `CustomEvaluator` 及三项工程指标语义**：`hit_rate` / `mrr` / `hit_at_k` 计算逻辑与输出逐字节不变。
 - **不改 `POST /api/v1/evaluations` HTTP 契约与 Web UI 前端组件**：`EvaluationRequest` / `TaskModel` / `EvalReportView` / `EvalHistory` 均已动态消费指标键与错误列（源码核实 `EvalReportView.tsx:20-27`、`EvalHistory.tsx:114-121`），本规格不新增前端答案预览抽屉或进度条改版（如需后续单独立项）。
 - **不覆盖 `scripts/evaluate.py --retrieval-mode agentic|hybrid+agentic`（`run_mode_eval`）**：该路径面向检索 A/B 对比（S3.1），不在本规格改造范围内。
-- **不回改任何已冻结规格**：尤其不修改 [29_GOLDEN_SET_REFRESH_SPEC_frozen.md](../frozen/29_GOLDEN_SET_REFRESH_SPEC_frozen.md) 正文，也不修改原历史 fixture [golden_test_set.json](../../tests/fixtures/golden_test_set.json)。
+- **不回改任何已冻结规格**：尤其不修改 [29_GOLDEN_SET_REFRESH_SPEC_frozen.md](29_GOLDEN_SET_REFRESH_SPEC_frozen.md) 正文，也不修改原历史 fixture [golden_test_set.json](../../tests/fixtures/golden_test_set.json)。
 - **不引入独立 Judge 模型配置节（`evaluation.judge_llm`）与其他框架（DeepEval 等）**：首期复用 `settings.llm` / `settings.embedding`，保持配置极简。
 - **不把 `ragas` / `datasets` 引入主依赖或 CI 禁网环境**：离线单元测试永不依赖 `ragas` 已安装，永不触网。
 
