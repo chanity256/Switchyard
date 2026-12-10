@@ -1,28 +1,35 @@
-"""EvalRunner（阶段 H3）。
+"""EvalRunner（阶段 H3；EV 系列 EVALUATION_RAGAS_SPEC EV3 答案生成链路）。
 
 读取 golden test set（JSON），逐条驱动 ``HybridSearch`` 检索，
 用 ``BaseEvaluator``（默认 ``CustomEvaluator``）计算指标，聚合为
 ``EvalReport``。
 
-golden test set 格式（spec H3）::
+golden test set 格式（spec H3；EV3 增补可选 ``expected_answer``）::
 
     {
       "test_cases": [
         {
           "query": "如何配置 Azure OpenAI？",
           "expected_chunk_ids": ["chunk_abc_001", "chunk_abc_002"],
-          "expected_sources": ["config_guide.pdf"]
+          "expected_sources": ["config_guide.pdf"],
+          "expected_answer": "基于原文人工核对的参考答案（可选，RAGAS reference）"
         }
       ]
     }
 
 设计要点：
-- ``hybrid_search`` / ``evaluator`` 可注入（离线单测 fake 检索栈）；
-  缺省按 ``Settings`` 创建 ``HybridSearch`` 与 ``CompositeEvaluator``。
-- 单条 query 检索失败（如 ``HybridSearchError``）记录 error 后继续，
-  不中断整批评估。
+- ``hybrid_search`` / ``evaluator`` / ``answer_generator`` 可注入（离线单测
+  fake 检索栈）；缺省按 ``Settings`` 创建 ``HybridSearch`` 与
+  ``CustomEvaluator``，``answer_generator`` 缺省 ``None``（custom 路径零
+  LLM、零 token，行为与 H3 基线逐字节一致）。
+- **答案生成链路（EV3）**：装配了 ``answer_generator`` 时，先检索、再经
+  ``AnswerGenerator`` 生成答案并把真原文 ``contexts`` 一并传给评估器
+  （RAGAS 生成质量指标需要）；空检索短路（不调 LLM，答案为固定未命中文案）。
+- 单条 query 异常记录 error 后继续，不中断整批评估；**评估阶段失败保留
+  已检索到的 ``retrieved_ids``（及已生成的 ``answer``）**，仅检索本身失败
+  才置空 ``retrieved_ids``（EV3 容错修正）。
 - 报告聚合：逐指标取均值（hit_rate / mrr / hit_at_k 等数值指标），
-  附 per-query 明细（retrieved_ids / golden_ids / metrics / error）。
+  附 per-query 明细（retrieved_ids / golden_ids / metrics / error / answer）。
 """
 
 from __future__ import annotations
@@ -32,6 +39,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Sequence
 
+from core.chat.answer_generator import NOT_FOUND_MESSAGE
 from core.query_engine.hybrid_search import HybridSearch, HybridSearchError
 from core.settings import Settings
 from core.trace.trace_context import TRACE_TYPE_QUERY, TraceContext
@@ -47,31 +55,44 @@ logger = get_logger(__name__)
 
 @dataclass
 class GoldenTestCase:
-    """单条黄金测试用例。"""
+    """单条黄金测试用例。
+
+    ``expected_answer``（EV3，可选）：基于原文人工核对的参考答案文本，
+    作 RAGAS ``reference``（D4/D5 终裁）；缺失时 RAGAS 走无参考指标降级。
+    """
 
     query: str
     expected_chunk_ids: list[str]
     expected_sources: list[str] = field(default_factory=list)
+    expected_answer: str | None = None
 
 
 @dataclass
 class QueryEvalResult:
-    """单条 query 的评估明细。"""
+    """单条 query 的评估明细。
+
+    ``answer``（EV3，可选）：装配答案生成时本条生成的答案文本；未装配时为
+    ``None`` 且 ``to_dict()`` 不产出该键（保持 H3 既有 5 键契约）。
+    """
 
     query: str
     retrieved_ids: list[str]
     expected_chunk_ids: list[str]
     metrics: dict[str, float]
     error: str | None = None
+    answer: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        data: dict[str, Any] = {
             "query": self.query,
             "retrieved_ids": list(self.retrieved_ids),
             "expected_chunk_ids": list(self.expected_chunk_ids),
             "metrics": dict(self.metrics),
             "error": self.error,
         }
+        if self.answer is not None:
+            data["answer"] = self.answer
+        return data
 
 
 @dataclass
@@ -117,7 +138,17 @@ def load_golden_test_set(path: str | Path) -> list[GoldenTestCase]:
         sources = case.get("expected_sources", [])
         if not isinstance(sources, list) or not all(isinstance(s, str) for s in sources):
             raise ValueError(f"test_cases[{i}].expected_sources must be a list of strings")
-        parsed.append(GoldenTestCase(query=query, expected_chunk_ids=expected, expected_sources=sources))
+        expected_answer = case.get("expected_answer")
+        if expected_answer is not None and not isinstance(expected_answer, str):
+            raise ValueError(f"test_cases[{i}].expected_answer must be a string or null")
+        parsed.append(
+            GoldenTestCase(
+                query=query,
+                expected_chunk_ids=expected,
+                expected_sources=sources,
+                expected_answer=expected_answer,
+            )
+        )
     return parsed
 
 
@@ -129,11 +160,16 @@ class EvalRunner:
         settings: Settings,
         hybrid_search: HybridSearch | None = None,
         evaluator: BaseEvaluator | None = None,
+        *,
+        answer_generator: Any | None = None,
     ) -> None:
         # 注入判定必须 is not None（对齐 C14 纪律）。
         self._settings = settings
         self._hybrid_search = hybrid_search if hybrid_search is not None else HybridSearch(settings)
         self._evaluator = evaluator if evaluator is not None else CustomEvaluator()
+        # 答案生成器（EV3）：缺省 None（custom/离线路径零 LLM、零 token）；
+        # ragas 路径由装配层（EV4 共享装配）注入 AnswerGenerator。
+        self._answer_generator = answer_generator
 
     @property
     def hybrid_search(self) -> HybridSearch:
@@ -142,6 +178,10 @@ class EvalRunner:
     @property
     def evaluator(self) -> BaseEvaluator:
         return self._evaluator
+
+    @property
+    def answer_generator(self) -> Any | None:
+        return self._answer_generator
 
     def run(
         self,
@@ -161,13 +201,50 @@ class EvalRunner:
 
         for case in cases:
             trace = TraceContext(trace_type=TRACE_TYPE_QUERY)
+            # 检索阶段：失败置空 retrieved_ids 并隔离（H3 既有语义）。
             try:
                 results = self._hybrid_search.search(
                     case.query, top_k=top_k, filters=filters, trace=trace
                 )
-                retrieved_ids = [r.chunk_id for r in results]
+            except Exception as exc:  # 单条失败隔离。
+                logger.warning("eval case failed: %s: %s", case.query, exc)
+                per_query.append(
+                    QueryEvalResult(
+                        query=case.query,
+                        retrieved_ids=[],
+                        expected_chunk_ids=case.expected_chunk_ids,
+                        metrics={},
+                        error=str(exc),
+                    )
+                )
+                continue
+
+            retrieved_ids = [r.chunk_id for r in results]
+
+            # 答案生成阶段（EV3）：装配了 answer_generator 才生成；空检索短路不调 LLM。
+            answer: str | None = None
+            eval_kwargs: dict[str, Any] = {}
+            if self._answer_generator is not None:
+                selected = self._answer_generator.select(results)
+                if not selected:
+                    answer = NOT_FOUND_MESSAGE  # 空检索固定未命中文案，不调 LLM。
+                    eval_kwargs["contexts"] = []
+                else:
+                    answer = self._answer_generator.generate(case.query, selected, trace=trace)
+                    eval_kwargs["contexts"] = [r.text for r in selected]
+                eval_kwargs["answer"] = answer
+                if case.expected_answer is not None:
+                    eval_kwargs["expected_answer"] = case.expected_answer
+
+            # 评估阶段：失败保留已检索到的 retrieved_ids 与已生成的 answer（EV3 容错修正）。
+            try:
                 metrics = self._evaluator.evaluate(
-                    case.query, retrieved_ids, case.expected_chunk_ids, top_k=top_k
+                    case.query,
+                    retrieved_ids,
+                    case.expected_chunk_ids,
+                    top_k=top_k,
+                    trace=trace,
+                    **eval_kwargs,
                 )
                 metrics = {k: float(v) for k, v in metrics.items()}
                 per_query.append(
@@ -176,6 +253,7 @@ class EvalRunner:
                         retrieved_ids=retrieved_ids,
                         expected_chunk_ids=case.expected_chunk_ids,
                         metrics=metrics,
+                        answer=answer,
                     )
                 )
                 evaluated += 1
@@ -186,10 +264,11 @@ class EvalRunner:
                 per_query.append(
                     QueryEvalResult(
                         query=case.query,
-                        retrieved_ids=[],
+                        retrieved_ids=retrieved_ids,
                         expected_chunk_ids=case.expected_chunk_ids,
                         metrics={},
                         error=str(exc),
+                        answer=answer,
                     )
                 )
 

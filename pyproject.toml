@@ -44,6 +44,14 @@ ingest-formats = [
 rerank = [
     "sentence-transformers>=3.0",
 ]
+# RAGAS 生成质量评估（EV 系列，EVALUATION_RAGAS_SPEC D2 终裁）；不进主依赖、不进
+# CI（禁网不装）。ragas 自身传递依赖拉入 datasets / langchain 系约 40 个包，并把
+# langchain-core 升级到 1.9+（主 venv 唯一消费方 langchain-text-splitters 兼容）；
+# 安装后须重跑摄取切分 drift guard 与全量禁网 pytest 验证零行为漂移（D2 附带条件）。
+# 未安装时 ragas 后端在执行前被可用性预检拦截（RagasEvaluator 保持延迟导入降级）。
+eval = [
+    "ragas==0.4.4",
+]
 
 [project.scripts]
 switchyard-mcp-server = "mcp_server.server:main"

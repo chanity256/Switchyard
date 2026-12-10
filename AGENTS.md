@@ -36,6 +36,7 @@
 - `docs/frozen/27_SIRCHMUNK_HYBRID_REAL_CORPUS_BENCHMARK_SPEC_frozen.md` — RCB 系列 Sirchmunk 与 Hybrid 真实语料对比评测；改动 `scripts/benchmark_rcb.py` 或引用其结论前先读。
 - `docs/frozen/28_TRACE_PERF_SPEC_frozen.md` — TP 系列 Trace 页面性能优化（详情前 200 条有界返回 + 连续图片 put 聚合 + 前端懒展开；不迁移历史 JSONL）；改动 `src/core/trace/trace_context.py`、`src/api/routes/traces.py`、Trace schemas 或前端 `StageList` / 两个 Trace 页面前先读。
 - `docs/frozen/29_GOLDEN_SET_REFRESH_SPEC_frozen.md` — GS 系列 Golden Set 修正与索引版本绑定（修正版题集绑定 `metadata.bound_index` 索引版本）；改动 `tests/fixtures/` 下的 golden set / 评估题集、重摄 fixture 语料或改 `evaluation.golden_test_set` 配置前先读。
+- `docs/frozen/30_EVALUATION_RAGAS_SPEC_frozen.md` — EV 系列 RAGAS 评估链路答案生成与 Judge 装配（`[eval]` 可选依赖、`ragas_adapters.py` Judge 桥接、`evaluation.ragas` 配置开关、`observability/evaluation/assembly.py` Web UI/CLI 装配单一来源）；改动 `src/observability/evaluation/`（评估器/运行器/装配）、`AnswerGenerator` 评估用法、`scripts/evaluate.py` 或 `[eval]` 依赖组前先读。
 
 **[docs/MOC.md](docs/MOC.md) 是 docs/ 目录的索引文档（MOC, Map of Content）**：在 docs/ 下增删文档后，必须同步更新 MOC.md 的对应条目；根目录 README 的「开发文档」导航表同步维护。
 

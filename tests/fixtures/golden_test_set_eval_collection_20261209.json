@@ -3,27 +3,32 @@
     {
       "query": "How to configure Azure OpenAI model settings?",
       "expected_chunk_ids": ["cb73e07b5de20bfaf3240eb662787b69743952dcbcab229fa5c8e126dbf61b24_0005_988fc00f"],
-      "expected_sources": ["chinese_table_chart_doc.pdf"]
+      "expected_sources": ["chinese_table_chart_doc.pdf"],
+      "expected_answer": "按第五章配置参考，在 settings.yaml 中配置 LLM：llm.provider=azure、llm.model=gpt-4o；Embedding：embedding.provider=azure、embedding.model=text-embedding-ada-002。"
     },
     {
       "query": "What is BM25 scoring algorithm?",
       "expected_chunk_ids": ["148b71f5c9162dd2a6507e2bc7e4532e85f43af17f1c2de468be7ba2316007df_0006_df4bf3d1"],
-      "expected_sources": ["chinese_technical_doc.pdf"]
+      "expected_sources": ["chinese_technical_doc.pdf"],
+      "expected_answer": "BM25（Best Matching 25）是经典的概率检索模型，基于词频（TF）和逆文档频率（IDF）计算文档与查询的相关性；对精确关键词匹配（如专有名词）很有效，本项目使用 jieba 分词 + rank_bm25 库实现中文 BM25 检索。"
     },
     {
       "query": "文档分块策略有哪些",
       "expected_chunk_ids": ["148b71f5c9162dd2a6507e2bc7e4532e85f43af17f1c2de468be7ba2316007df_0004_3aeb04a2"],
-      "expected_sources": ["chinese_technical_doc.pdf"]
+      "expected_sources": ["chinese_technical_doc.pdf"],
+      "expected_answer": "常见分块方法有四种：固定长度切分（按字符数或 Token 数等分，适合结构简单的纯文本）、递归字符切分（按分隔符优先级递归切分，通用文档推荐）、语义分块（基于 Embedding 相似度判断边界，适合长文档）、Markdown 切分（按标题层级切分，适合 Markdown/技术文档）。"
     },
     {
       "query": "How does hybrid retrieval combine dense and sparse rankings?",
       "expected_chunk_ids": ["81d8141b708464255e5dc6f5fd68205bd1b56f662b377b1feddcbd02b9839efe_0007_8c10b962"],
-      "expected_sources": ["complex_technical_doc.pdf"]
+      "expected_sources": ["complex_technical_doc.pdf"],
+      "expected_answer": "The hybrid approach combines dense vector similarity search with sparse BM25 ranking, leveraging semantic understanding of neural embeddings while preserving the precision of keyword matching; the results from both methods are merged and reranked using a cross-encoder model for optimal relevance."
     },
     {
       "query": "What is this sample PDF document for?",
       "expected_chunk_ids": ["b6cc294aacce6c495bf4cee5ecd99b5c6508214bcc4375288b9c5917900384f8_0000_b032fc1c"],
-      "expected_sources": ["simple.pdf"]
+      "expected_sources": ["simple.pdf"],
+      "expected_answer": "It is a sample PDF document for testing the PDF loader: it contains multiple paragraphs of text to verify that the MarkItDown conversion works correctly and that the document is parsed into Markdown format with the title extracted and metadata populated."
     }
   ],
   "metadata": {
@@ -56,6 +61,7 @@
         "reason": "D2 裁决（GS1）：所指 chunk（81d8141b…_0007_8c10b962）当前文本讲 hybrid dense+sparse 融合但无 \"RRF\" 字样，改写仅对齐原文用词；原文归属与题目语义不变，非迁就检索排序。"
       }
     ],
+    "expected_answers_note": "EV5（EVALUATION_RAGAS_SPEC）增补可选 expected_answer：逐条据 bound_index 索引版本中对应 expected_chunk_ids 的 chroma:document 原文人工核对撰写（D5 纪律：答案取自文档原文，不取自检索结果或 LLM 输出；81d8141b…_0007 原文无 \"RRF\" 字样故答案不含该词）；query / expected_chunk_ids / expected_sources / bound_index 均未改动。",
     "expected_sources_note": "expected_sources 仅作注释，不参与评分（CustomEvaluator 只消费 expected_chunk_ids）。"
   }
 }
