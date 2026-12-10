@@ -140,7 +140,7 @@ def patch_evaluator_types(monkeypatch: pytest.MonkeyPatch):
 
 def test_preflight_raises_when_ragas_missing(monkeypatch):
     _install_ragas_available(monkeypatch, available=False)
-    with pytest.raises(RuntimeError, match='pip install -e "\.\[eval\]"'):
+    with pytest.raises(RuntimeError, match=r'pip install -e "\.\[eval\]"'):
         preflight_ragas(_make_settings(ragas_enabled=False))
 
 
