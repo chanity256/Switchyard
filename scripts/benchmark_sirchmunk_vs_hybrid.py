@@ -764,7 +764,10 @@ def run_sirchmunk(
         "sources_a2": sirchmunk_sources_a2(citations, agentic.get("evidence_files") or []),
         "evidence_texts": [str(c.get("text") or "") for c in citations],
         "evidence_pairs": [
-            (str(c.get("source") or c.get("source_path") or ""), str(c.get("text") or ""))
+            (
+                relativize_to_project_root(str(c.get("source") or c.get("source_path") or "")),
+                str(c.get("text") or ""),
+            )
             for c in citations
         ],
         "elapsed_ms": elapsed_ms,

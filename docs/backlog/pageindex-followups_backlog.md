@@ -31,6 +31,7 @@
 - **现象**：`mode=DEEP` 检索 PDF（`examples/documents/2023-annual-report.pdf`，222 页）返回 summary 但 source snippet 恒为空（"No source snippet was recorded"）；另一分支报 `ConfidenceDecision` 参数缺失。同一问题集对 Markdown 文档正常。
 - **影响**：依赖 snippet 的下游（本项目 agentic 引用证据）对 PDF 拿不到任何证据，该路被迫判无效。
 - **建议**：核查 DEEP 路径的 snippet 记录环节对 PDF 文档类型的处理；`ConfidenceDecision` 缺参分支补充默认值或显式报错。
+- **后续（2026-12-13）**：源码根因已定位并修复——`ConfidenceDecision` 缺参由上游 PR `modelscope/sirchmunk#188` 覆盖（勿重复提报）；snippet 恒空系 `_agentic_retrieve()` 三个分页抽取分支漏调证据记录 + `_make_answer_cluster()` 只透出合成答案（根因实证与修复契约见 [31_SIRCHMUNK_DEEP_PDF_EVIDENCE_SPEC_frozen.md](../frozen/31_SIRCHMUNK_DEEP_PDF_EVIDENCE_SPEC_frozen.md) §1.2.3、§3.3.1）。修复已在本地分支 `fix/deep-pdf-evidence` 验证：DEEP 对 PDF 返回逐页原文片段（`[<文件名> p.<页码>]` 前缀）、`read_file_ids` 非空、`rich` 不再出现空证据提示（:8594 独立端口冒烟，SPE5）；**已向上游提交 PR [modelscope/sirchmunk#189](https://github.com/modelscope/sirchmunk/pull/189)**（2026-12-13，SPE7），合入状态见 sirchmunk-hybrid-benchmark-followups 台账 §4。
 
 ### 2.3 pageindex：DocStore 不按内容去重（规格 10.7 #5）
 

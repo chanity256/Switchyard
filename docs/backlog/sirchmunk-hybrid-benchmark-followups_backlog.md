@@ -19,3 +19,9 @@
 - **现状**：`ConfidencePolicy.fuse()` 空决策兜底缺 `supporting_routes` 位置参数（DEEP 低置信路径 500）；**已提上游 PR [modelscope/sirchmunk#188](https://github.com/modelscope/sirchmunk/pull/188)**（2026-12-06：一行修复 + `tests/test_confidence_fusion.py` 两条回归测试，红绿双向验证——`2a9b98e` 原版复现 `TypeError`，修复后通过；分支 `fix/confidence-empty-rrf-decision` 推自 fork `chanity256/sirchmunk`）。
 - **行动**：等上游 review / 合入（**用户裁决 2026-12-06：PR 保留、持续跟踪，不关闭**）；合入前本机检出保持修复，sidecar 重建时注意不要被上游版本覆盖丢失该修复。
 - **优先级**：高（已出 PR，剩上游合入跟踪）。
+
+### 4. 上游 PDF 证据链修复 PR 跟踪（SPE7）
+
+- **现状**：**已提上游 PR [modelscope/sirchmunk#189](https://github.com/modelscope/sirchmunk/pull/189)**（2026-12-13：`fix/deep-pdf-evidence` 推自 fork `chanity256/sirchmunk`，基于 `b314e11`、3 commits，不含 #188 内容；DEEP PDF 分页分支逐页证据记录 + exact 分支补记 + 回退簇原文透出，`LENS_DEEP_PAGINATED_EVIDENCE` / `LENS_ANSWER_CLUSTER_RAW_SNIPPETS` 双开关默认开启可单项回滚；diff 4 文件 +853/−12，含新增 23 例离线单测与 1 处既有断言翻转）。验证与已知局限见 [../frozen/31_SIRCHMUNK_DEEP_PDF_EVIDENCE_SPEC_frozen.md](../frozen/31_SIRCHMUNK_DEEP_PDF_EVIDENCE_SPEC_frozen.md) §5 SPE3–SPE6 行与 PR 说明。
+- **行动**：等上游 review / 合入；合入后上游若发布新版本，本机 `:8584` 主检出与 `.venv-sirchmunk` 可同步更新并撤销本地 #188 补丁（被 #189 之外的上游变更覆盖时注意保全）。
+- **优先级**：高（已出 PR，剩上游合入跟踪）。
