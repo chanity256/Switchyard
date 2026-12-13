@@ -353,6 +353,72 @@ class TestRunners:
         with pytest.raises(DeepDisabledError):
             sb.run_sirchmunk(tool_deep, "问题？", mode="DEEP", collection="sb_x")
 
+
+class TestEvidencePairsRelativization:
+    """SPE4：evidence_pairs 来源必须与 A1/A2 同一坐标系（相对项目根）。
+
+    修复前 evidence_pairs 写入 sidecar 返回的绝对路径，而 gold_sources 按
+    相对路径查 ``anchor_hit_norm`` 的 ``by_source``，Sirchmunk 两组
+    ``anchor_hit_norm`` 结构性恒 0（SPE 规格 §1.2.3 #④）。
+    """
+
+    def test_run_sirchmunk_relativizes_evidence_pair_sources(
+        self, monkeypatch, tmp_path,
+    ):
+        monkeypatch.setenv("RAG_PROJECT_ROOT", str(tmp_path))
+        doc = tmp_path / "tenk" / "annual.pdf"
+        tool = _FakeAgenticTool(
+            citations=[{"source": str(doc), "text": "Total net sales 391,035"}],
+            evidence_files=[],
+        )
+
+        outcome = sb.run_sirchmunk(tool, "问题？", mode="DEEP", collection="sb_x")
+
+        assert outcome["evidence_pairs"] == [
+            ("tenk/annual.pdf", "Total net sales 391,035"),
+        ]
+        # 与 sources_a1 同一坐标系（同一函数归一）
+        assert outcome["sources_a1"] == ["tenk/annual.pdf"]
+
+    def test_anchor_hit_norm_hits_after_relativization(self, monkeypatch, tmp_path):
+        monkeypatch.setenv("RAG_PROJECT_ROOT", str(tmp_path))
+        doc = tmp_path / "tenk" / "annual.pdf"
+        snippet = "Total net sales for the fiscal year were 391,035 million dollars"
+        tool = _FakeAgenticTool(
+            citations=[{"source": str(doc), "text": snippet}],
+            evidence_files=[],
+        )
+        outcome = sb.run_sirchmunk(tool, "问题？", mode="DEEP", collection="sb_x")
+
+        # 修复前：绝对路径查相对 gold_sources，结构性恒 0.0
+        assert sb.anchor_hit_norm(
+            outcome["evidence_pairs"], {"tenk/annual.pdf"},
+            ["Total net sales for the fiscal year were 391,035"],
+        ) == 1.0
+
+    def test_evidence_pair_text_untouched(self, monkeypatch, tmp_path):
+        monkeypatch.setenv("RAG_PROJECT_ROOT", str(tmp_path))
+        doc = tmp_path / "docs" / "notes.md"
+        text = "  原文 摘录 with spacing  "
+        tool = _FakeAgenticTool(citations=[{"source": str(doc), "text": text}], evidence_files=[])
+
+        outcome = sb.run_sirchmunk(tool, "问题？", mode="FAST", collection="sb_x")
+
+        # 只归一来源，文本逐字透传（与 Hybrid 侧口径一致）
+        assert outcome["evidence_pairs"] == [("docs/notes.md", text)]
+
+    def test_external_absolute_path_preserved(self, monkeypatch, tmp_path):
+        monkeypatch.setenv("RAG_PROJECT_ROOT", str(tmp_path))
+        external = "/opt/external-corpus/other.md"
+        tool = _FakeAgenticTool(
+            citations=[{"source": external, "text": "text"}], evidence_files=[],
+        )
+
+        outcome = sb.run_sirchmunk(tool, "问题？", mode="FAST", collection="sb_x")
+
+        # 项目根外的绝对路径原样保留（relativize 既有语义）
+        assert outcome["evidence_pairs"] == [(external, "text")]
+
     def test_run_question_with_judge_and_a1(self):
         components = {
             "tool": _FakeAgenticTool(
