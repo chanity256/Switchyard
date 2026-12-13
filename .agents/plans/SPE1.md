@@ -1,6 +1,6 @@
 # Plan: SPE1 — Sirchmunk 分页与 exact 分支证据记录修复
 
-> 规格依据：docs/specs/SIRCHMUNK_DEEP_PDF_EVIDENCE_SPEC.md §3.3.1 第 0–3 项（v0.2）。
+> 规格依据：docs/frozen/31_SIRCHMUNK_DEEP_PDF_EVIDENCE_SPEC_frozen.md §3.3.1 第 0–3 项（v0.2）。
 > 代码位置：sirchmunk worktree `../sirchmunk-spe`（分支 `fix/deep-pdf-evidence`，基线 `b314e11`）。
 > 审批：D1–D7 已获 Owner 批准（2026-12-13，SPE0 记录）；上游 AGENTS.md §§2.2/2.3/3 二次确认随本计划落档。
 

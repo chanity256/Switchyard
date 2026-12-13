@@ -1,6 +1,6 @@
 # Plan: SPE2 — `_make_answer_cluster()` 真实原文摘录透出
 
-> 规格依据：docs/specs/SIRCHMUNK_DEEP_PDF_EVIDENCE_SPEC.md §3.3.1 第 4 项 + D6。
+> 规格依据：docs/frozen/31_SIRCHMUNK_DEEP_PDF_EVIDENCE_SPEC_frozen.md §3.3.1 第 4 项 + D6。
 > 代码位置：sirchmunk worktree `../sirchmunk-spe`（分支 `fix/deep-pdf-evidence`，接续 SPE1 commit `2d5d84a`）。
 
 ## Files to change
