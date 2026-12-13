@@ -6,7 +6,9 @@
 
 from __future__ import annotations
 
+import re
 import sys
+from types import ModuleType
 from typing import Any
 
 import pytest
@@ -53,6 +55,8 @@ class TestHappyPath:
         assert all(isinstance(v, float) for v in metrics.values())
 
     def test_dataset_passed_to_evaluate_fn(self):
+        # EV2 数据集契约升级：SingleTurnSample 字段名；golden chunk id 不再充当
+        # 参考答案（reference 缺省 None），见 EVALUATION_RAGAS_SPEC §1.3 #1 / §4.2。
         captured: dict[str, Any] = {}
 
         def capture(**kwargs):
@@ -68,10 +72,10 @@ class TestHappyPath:
             contexts=["ctx1", "ctx2"],
         )
         assert captured["dataset"] == {
-            "question": ["q"],
-            "answer": ["a"],
-            "contexts": [["ctx1", "ctx2"]],
-            "ground_truth": [["chunk_2"]],
+            "user_input": "q",
+            "response": "a",
+            "contexts": ["ctx1", "ctx2"],
+            "reference": None,
         }
         assert captured["metrics"] == _fake_metrics()
 
@@ -110,7 +114,7 @@ class TestHappyPath:
 
         evaluator = _make_evaluator(capture)
         evaluator.evaluate("q", ["c1", "c2"], ["c1"], answer="a")
-        assert captured["dataset"]["contexts"] == [["c1", "c2"]]
+        assert captured["dataset"]["contexts"] == ["c1", "c2"]
 
     def test_top_k_truncates_contexts(self):
         captured: dict[str, Any] = {}
@@ -123,7 +127,7 @@ class TestHappyPath:
         evaluator.evaluate(
             "q", ["c1", "c2", "c3"], ["c1"], answer="a", top_k=2
         )
-        assert captured["dataset"]["contexts"] == [["c1", "c2"]]
+        assert captured["dataset"]["contexts"] == ["c1", "c2"]
 
     def test_non_numeric_results_filtered(self):
         evaluator = _make_evaluator(
@@ -174,7 +178,7 @@ class TestGracefulDegradation:
         monkeypatch.setitem(sys.modules, "ragas", None)
         monkeypatch.setitem(sys.modules, "ragas.metrics", None)
         evaluator = RagasEvaluator()  # 构造不触发导入。
-        with pytest.raises(ImportError, match=RAGAS_INSTALL_HINT):
+        with pytest.raises(ImportError, match=re.escape(RAGAS_INSTALL_HINT)):
             evaluator.evaluate("q", ["c1"], ["c1"], answer="a")
 
     def test_importable_without_ragas_installed(self):
@@ -218,3 +222,186 @@ class TestFactoryIntegration:
 
     def test_available_backends_contains_ragas(self):
         assert "ragas" in EvaluatorFactory.available_backends()
+
+
+# ---------------------------------------------------------------------------
+# EV2（EVALUATION_RAGAS_SPEC）：expected_answer 参考答案 / NaN 过滤 / 预检探针
+# ---------------------------------------------------------------------------
+
+
+class _FakeEvaluationResult:
+    """模拟 ``ragas.dataset_schema.EvaluationResult``：仅暴露 ``.scores``。"""
+
+    def __init__(self, scores: list[dict[str, Any]]) -> None:
+        self.scores = scores
+
+
+def _install_ragas_metrics_stub(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    """注入最小 ``ragas`` / ``ragas.metrics`` stub，驱动 D4 默认指标选择路径。"""
+    f, ar, cp = object(), object(), object()
+
+    class _LLMContextPrecisionWithoutReference:
+        name = "llm_context_precision_without_reference"
+
+    no_ref = _LLMContextPrecisionWithoutReference()
+    metrics_mod = ModuleType("ragas.metrics")
+    metrics_mod.faithfulness = f
+    metrics_mod.answer_relevancy = ar
+    metrics_mod.context_precision = cp
+    metrics_mod.LLMContextPrecisionWithoutReference = _LLMContextPrecisionWithoutReference
+    ragas_mod = ModuleType("ragas")
+    ragas_mod.metrics = metrics_mod
+    monkeypatch.setitem(sys.modules, "ragas", ragas_mod)
+    monkeypatch.setitem(sys.modules, "ragas.metrics", metrics_mod)
+    return {"faithfulness": f, "answer_relevancy": ar, "context_precision": cp, "no_ref": no_ref}
+
+
+class TestExpectedAnswerContract:
+    """D4 终裁：expected_answer 非空 → reference；缺失/空 → None 且不报错。"""
+
+    def _capture(self, **evaluate_kwargs):
+        captured: dict[str, Any] = {}
+
+        def capture(**kwargs):
+            captured.update(kwargs)
+            return {"faithfulness": 0.5}
+
+        evaluator = _make_evaluator(capture)
+        metrics = evaluator.evaluate(
+            "q", ["c1"], ["golden_1"], answer="a", **evaluate_kwargs
+        )
+        return captured, metrics
+
+    def test_expected_answer_forwarded_as_reference(self):
+        captured, metrics = self._capture(expected_answer="RRF is a rank fusion method.")
+        assert captured["dataset"]["reference"] == "RRF is a rank fusion method."
+        assert metrics == {"faithfulness": 0.5}
+
+    def test_expected_answer_absent_reference_none(self):
+        captured, _ = self._capture()
+        assert captured["dataset"]["reference"] is None
+
+    @pytest.mark.parametrize("blank", ["", "   "])
+    def test_blank_expected_answer_treated_as_absent(self, blank):
+        captured, _ = self._capture(expected_answer=blank)
+        assert captured["dataset"]["reference"] is None
+
+    def test_non_str_expected_answer_type_error(self):
+        evaluator = _make_evaluator(_ok_evaluate)
+        with pytest.raises(TypeError, match="expected_answer"):
+            evaluator.evaluate("q", ["c1"], ["c1"], answer="a", expected_answer=123)
+
+    def test_trace_details_record_has_reference(self):
+        captured_trace = TraceContext()
+
+        def capture(**kwargs):
+            return {"faithfulness": 0.5}
+
+        evaluator = _make_evaluator(capture)
+        evaluator.evaluate(
+            "q", ["c1"], ["c1"], answer="a", expected_answer="ref", trace=captured_trace
+        )
+        stage = captured_trace.get_stage("evaluation")
+        assert stage["details"]["has_reference"] is True
+
+
+class TestDefaultMetricsSelection:
+    """默认 metrics_fn 按 D4 依参考答案选指标；注入 metrics_fn 时保持零参契约。"""
+
+    def test_default_with_reference_uses_three_metrics(self, monkeypatch):
+        stub = _install_ragas_metrics_stub(monkeypatch)
+        captured: dict[str, Any] = {}
+
+        def capture(**kwargs):
+            captured.update(kwargs)
+            return {}
+
+        evaluator = RagasEvaluator(evaluate_fn=capture)  # metrics_fn 缺省 → D4 路径。
+        evaluator.evaluate("q", ["c1"], ["c1"], answer="a", expected_answer="ref")
+        assert captured["metrics"] == [
+            stub["faithfulness"],
+            stub["answer_relevancy"],
+            stub["context_precision"],
+        ]
+
+    def test_default_without_reference_downgrades_precision(self, monkeypatch):
+        stub = _install_ragas_metrics_stub(monkeypatch)
+        captured: dict[str, Any] = {}
+
+        def capture(**kwargs):
+            captured.update(kwargs)
+            return {}
+
+        evaluator = RagasEvaluator(evaluate_fn=capture)
+        evaluator.evaluate("q", ["c1"], ["c1"], answer="a")
+        # 前两项为模块级单例（同一性成立）；无参考 metric 由生产代码每次新构造，
+        # 按指标名比较（用户授权修正 2026-12-10，消除构造位置耦合）。
+        assert captured["metrics"][0] is stub["faithfulness"]
+        assert captured["metrics"][1] is stub["answer_relevancy"]
+        assert captured["metrics"][2].name == stub["no_ref"].name
+
+    def test_injected_metrics_fn_stays_zero_arg(self, monkeypatch):
+        """注入 metrics_fn（H1 零参契约）不被 D4 路径改写。"""
+        captured: dict[str, Any] = {}
+
+        def capture(**kwargs):
+            captured.update(kwargs)
+            return {}
+
+        evaluator = RagasEvaluator(metrics_fn=_fake_metrics, evaluate_fn=capture)
+        evaluator.evaluate("q", ["c1"], ["c1"], answer="a", expected_answer="ref")
+        assert captured["metrics"] == _fake_metrics()
+
+
+class TestFiniteFiltering:
+    """EV2：NaN/±Inf 过滤与 EvaluationResult 提取。"""
+
+    def test_nan_and_inf_values_filtered_from_dict(self):
+        evaluator = _make_evaluator(
+            lambda **kw: {"faithfulness": 0.5, "bad_nan": float("nan"), "bad_inf": float("inf")}
+        )
+        metrics = evaluator.evaluate("q", ["c1"], ["c1"], answer="a")
+        assert metrics == {"faithfulness": 0.5}
+
+    def test_single_element_list_score_unwrapped(self):
+        evaluator = _make_evaluator(lambda **kw: {"faithfulness": [0.85]})
+        metrics = evaluator.evaluate("q", ["c1"], ["c1"], answer="a")
+        assert metrics == {"faithfulness": 0.85}
+
+    def test_evaluation_result_scores_extracted(self):
+        evaluator = _make_evaluator(
+            lambda **kw: _FakeEvaluationResult([{"faithfulness": 0.9, "answer_relevancy": 0.8}])
+        )
+        metrics = evaluator.evaluate("q", ["c1"], ["c1"], answer="a")
+        assert metrics == {"faithfulness": 0.9, "answer_relevancy": 0.8}
+
+    def test_evaluation_result_all_nan_raises_runtime_error(self):
+        evaluator = _make_evaluator(
+            lambda **kw: _FakeEvaluationResult([{"faithfulness": float("nan")}])
+        )
+        with pytest.raises(RuntimeError, match="no finite metrics"):
+            evaluator.evaluate("q", ["c1"], ["c1"], answer="a")
+
+    def test_dict_all_non_numeric_returns_empty_h1_semantics(self):
+        """注入路径（dict stub）全空返回 {}，保持 H1 既有语义不抛错。"""
+        evaluator = _make_evaluator(lambda **kw: {"report": object(), "text": "x"})
+        metrics = evaluator.evaluate("q", ["c1"], ["c1"], answer="a")
+        assert metrics == {}
+
+
+class TestIsRagasAvailable:
+    def test_returns_false_when_not_installed(self, monkeypatch):
+        import importlib.util
+
+        from observability.evaluation import ragas_evaluator
+
+        monkeypatch.setattr(importlib.util, "find_spec", lambda name: None)
+        assert ragas_evaluator.is_ragas_available() is False
+
+    def test_returns_true_when_installed(self, monkeypatch):
+        import importlib.util
+
+        from observability.evaluation import ragas_evaluator
+
+        monkeypatch.setattr(importlib.util, "find_spec", lambda name: object())
+        assert ragas_evaluator.is_ragas_available() is True

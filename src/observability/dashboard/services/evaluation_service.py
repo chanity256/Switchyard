@@ -40,16 +40,17 @@ RunnerFactory = Callable[[Settings, BaseEvaluator], Any]
 
 
 def evaluator_for_backend(backend: str, settings: Settings) -> BaseEvaluator:
-    """按后端名构建评估器（composite 经 settings.evaluation.backends 组合）。"""
-    if backend == "composite":
-        return CompositeEvaluator.from_settings(settings)
-    if backend == "ragas":
-        from libs.evaluator.evaluator_factory import EvaluatorFactory
+    """按后端名装配评估器（EV4：装配逻辑统一委托 assembly，Web UI / CLI 同源）。
 
-        return EvaluatorFactory.create("ragas")
-    if backend == "custom":
-        return CustomEvaluator()
-    raise ValueError(f"unknown evaluator backend: {backend!r}")
+    Raises:
+        ValueError: 后端未知。
+        RuntimeError: ragas 路径预检失败（未安装 / 凭据占位符未解析）。
+    """
+    if backend not in EVALUATOR_BACKENDS:
+        raise ValueError(f"unknown evaluator backend: {backend!r}")
+    from observability.evaluation.assembly import evaluator_for_backend as _assemble
+
+    return _assemble(backend, settings)
 
 
 def resolve_test_set_path(path: str | Path) -> Path:
@@ -67,10 +68,10 @@ def default_test_set_path(settings: Settings) -> Path:
 
 
 def _default_runner_factory(settings: Settings, evaluator: BaseEvaluator) -> Any:
-    from core.query_engine.hybrid_search import HybridSearch
-    from observability.evaluation.eval_runner import EvalRunner
+    """EV4：装配统一委托 assembly（按 evaluator 是否需要答案注入 AnswerGenerator）。"""
+    from observability.evaluation.assembly import build_default_runner
 
-    return EvalRunner(settings, hybrid_search=HybridSearch(settings), evaluator=evaluator)
+    return build_default_runner(settings, evaluator)
 
 
 class EvaluationService:

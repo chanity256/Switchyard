@@ -142,6 +142,51 @@ def test_works_with_default_chat_stream_fallback():
     assert list(AnswerGenerator(_SyncOnly()).stream("q", _results(1))) == ["whole answer [1]"]
 
 
+# -- EV3（EVALUATION_RAGAS_SPEC）：同步 generate() -----------------------------
+
+
+class _ChatRecordingLLM(BaseLLM):
+    def __init__(self, content: str = "sync answer [1]"):
+        self.content = content
+        self.chat_calls: list[dict[str, Any]] = []
+
+    def chat(self, messages, *, trace=None, **kwargs) -> ChatResponse:
+        self.chat_calls.append({"messages": list(messages), "trace": trace, "kwargs": kwargs})
+        return ChatResponse(content=self.content)
+
+
+def test_generate_returns_full_answer_without_streaming():
+    llm = _ChatRecordingLLM()
+    out = AnswerGenerator(llm).generate("what is X?", _results(2), trace="T", temperature=0.2)
+    assert out == "sync answer [1]"
+    assert len(llm.chat_calls) == 1
+    call = llm.chat_calls[0]
+    assert [m.role for m in call["messages"]] == ["system", "user"]
+    assert call["messages"][-1].content == "what is X?"
+    assert call["trace"] == "T"
+    assert call["kwargs"] == {"temperature": 0.2}
+
+
+def test_generate_empty_retrieval_short_circuits_without_llm():
+    llm = _ChatRecordingLLM()
+    assert AnswerGenerator(llm).generate("q", []) == NOT_FOUND_MESSAGE
+    assert llm.chat_calls == []
+
+
+def test_generate_rejects_blank_question():
+    with pytest.raises(ValueError):
+        AnswerGenerator(_ChatRecordingLLM()).generate("  ", _results(1))
+
+
+def test_generate_and_stream_same_messages():
+    """同步与流式路径组装的消息一致（同源语义）。"""
+    res = _results(2)
+    llm_a, llm_b = _ChatRecordingLLM(), _StreamLLM()
+    AnswerGenerator(llm_a).generate("q", res)
+    list(AnswerGenerator(llm_b).stream("q", res))
+    assert llm_a.chat_calls[0]["messages"] == llm_b.stream_calls[0]["messages"]
+
+
 # -- prompt 文件 -------------------------------------------------------------
 
 

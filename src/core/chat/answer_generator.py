@@ -119,3 +119,31 @@ class AnswerGenerator:
             return
         messages = self.build_messages(question, results, history=history)
         yield from self._llm.chat_stream(messages, trace=trace, **llm_kwargs)
+
+    def generate(
+        self,
+        question: str,
+        results: Sequence[RetrievalResult],
+        *,
+        history: Sequence[ChatMessage] = (),
+        trace: Any | None = None,
+        **llm_kwargs: Any,
+    ) -> str:
+        """同步生成完整答案（EV3，评估链路用）；语义与 :meth:`stream` 同源非流式版。
+
+        检索为空时返回 :data:`NOT_FOUND_MESSAGE` 且不调用 LLM（空检索短路）；
+        非空则复用 :meth:`build_messages` 组装消息后调 ``BaseLLM.chat()``，
+        返回完整答案文本（保留 ``[n]`` 引用标记，与生产行为同源）。
+
+        Raises:
+            ValueError: ``question`` 为空。
+            TypeError: ``results`` 类型不符。
+            LLMRequestError: LLM 失败（透传）。
+        """
+        if not isinstance(question, str) or not question.strip():
+            raise ValueError("question must be a non-empty string")
+        if not self.select(results):
+            return NOT_FOUND_MESSAGE
+        messages = self.build_messages(question, results, history=history)
+        response = self._llm.chat(messages, trace=trace, **llm_kwargs)
+        return response.content

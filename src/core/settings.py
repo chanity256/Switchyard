@@ -145,9 +145,23 @@ class RerankConfig:
 
 
 @dataclass
+class RagasEvaluationConfig:
+    """RAGAS 生成质量评估开关（EV 系列 D1-a 终裁，EVALUATION_RAGAS_SPEC）。
+
+    ``enabled=false``（默认）：`composite` 后端跳过 ragas 成员，评估保持离线
+    零 token；显式选 `backend="ragas"` 始终启用答案生成 + RAGAS Judge（与
+    本开关无关）。``enabled=true``：`composite` 也启用 ragas 成员的答案生成
+    与 Judge（产生 LLM/embedding 调用费用）。
+    """
+
+    enabled: bool = False
+
+
+@dataclass
 class EvaluationConfig:
     backends: list[str]
     golden_test_set: str = "./tests/fixtures/golden_test_set.json"
+    ragas: RagasEvaluationConfig = field(default_factory=RagasEvaluationConfig)
     extra: dict[str, Any] = field(default_factory=dict)
 
 
@@ -672,10 +686,21 @@ def _build_evaluation(sec: dict[str, Any]) -> EvaluationConfig:
     backends = _require_field("evaluation", sec, "backends")
     if not isinstance(backends, list) or not backends:
         raise ConfigError("invalid field: evaluation.backends must be a non-empty list")
-    known = {"backends", "golden_test_set"}
+    ragas_sec = sec.get("ragas", {})
+    if ragas_sec is None:
+        ragas_sec = {}
+    if not isinstance(ragas_sec, dict):
+        raise ConfigError("invalid section: evaluation.ragas must be a mapping")
+    ragas_known = {"enabled"}
+    ragas_enabled = bool(ragas_sec.get("enabled", False))
+    unknown_ragas = {k for k in ragas_sec if k not in ragas_known}
+    if unknown_ragas:
+        raise ConfigError(f"invalid field: evaluation.ragas unknown keys {sorted(unknown_ragas)}")
+    known = {"backends", "golden_test_set", "ragas"}
     return EvaluationConfig(
         backends=list(backends),
         golden_test_set=_opt(sec, "golden_test_set", "./tests/fixtures/golden_test_set.json"),
+        ragas=RagasEvaluationConfig(enabled=ragas_enabled),
         extra=_extra(sec, known),
     )
 

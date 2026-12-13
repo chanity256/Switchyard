@@ -1,58 +1,113 @@
-"""RagasEvaluator（阶段 H1）。
+"""RagasEvaluator（阶段 H1；EV 系列 EVALUATION_RAGAS_SPEC EV2 真实契约修复）。
 
-封装 Ragas 评估框架，实现 ``BaseEvaluator`` 接口，提供
-RAG 生成质量指标：
+封装 Ragas 评估框架，实现 ``BaseEvaluator`` 接口，提供 RAG 生成质量指标：
 - ``faithfulness``：答案对上下文的忠实度。
 - ``answer_relevancy``：答案与问题的相关性。
-- ``context_precision``：上下文排序质量。
+- ``context_precision``：上下文排序质量（有参考）/
+  ``llm_context_precision_without_reference``（无参考降级，D4 终裁）。
 
 设计要点：
 - **优雅降级**：Ragas 未安装时不阻断导入，仅在真正执行评估时
-  抛出带安装提示的 ``ImportError``。
+  抛出带安装提示的 ``ImportError``；:func:`is_ragas_available` 供装配层
+  预检（EV4），``find_spec`` 轻量探测不触发重型导入。
 - **可注入**：``metrics_fn`` / ``evaluate_fn`` / LLM judge 均可注入，
   单元测试无需安装 ragas、无需真实网络。
-- Ragas 指标是生成质量指标，需要 ``answer``（生成答案）与
-  ``contexts``（检索上下文），经 ``evaluate()`` 的 kwargs 传入；
-  ``contexts`` 缺省回退为 ``retrieved_ids``（降级语义）。
+- **参考答案口径（D4）**：``expected_answer`` 非空时作为 ``reference``
+  传入并启用有参考三指标；缺失或为空时**绝不把 ``golden_ids`` 充当参考
+  答案**（EV2 修正：chunk id 不是文本答案），降级为无参考指标集。
+- **数据集契约（EV2，ragas 0.4.4 实测）**：统一结构化单样本 dict
+  （``user_input`` / ``response`` / ``contexts`` / ``reference``）；
+  默认 ``evaluate_fn`` 将其转换为 ``EvaluationDataset([SingleTurnSample])``
+  后调 ``ragas.evaluate``，结果类为 ``ragas.dataset_schema.EvaluationResult``
+  （取 ``.scores``）。
+- **NaN 过滤（EV2）**：``raise_exceptions=False`` 下 judge 解析失败会产出
+  全 ``NaN`` scores（EV0 冒烟实证），统一经 ``math.isfinite`` 过滤；
+  默认路径全部过滤为空时抛可读 ``RuntimeError``，避免静默空指标拉低聚合。
 """
 
 from __future__ import annotations
 
+import importlib.util
+import math
 from typing import Any, Callable, Sequence
 
 from core.trace.trace_context import TraceContext
 from libs.evaluator.base_evaluator import BaseEvaluator
 
-__all__ = ["RagasEvaluator", "RAGAS_INSTALL_HINT"]
+__all__ = ["RAGAS_INSTALL_HINT", "RagasEvaluator", "is_ragas_available"]
 
-RAGAS_INSTALL_HINT = "pip install ragas"
-
-#: 默认启用的 Ragas 指标名。
-DEFAULT_METRICS = ("faithfulness", "answer_relevancy", "context_precision")
+RAGAS_INSTALL_HINT = 'pip install -e ".[eval]"'
 
 
-def _default_metrics_fn() -> list[Any]:
-    """延迟导入 ragas.metrics，返回默认指标列表。"""
+def is_ragas_available() -> bool:
+    """轻量探测 ragas 是否已安装（``find_spec``，不触发重型导入）。"""
+    try:
+        return importlib.util.find_spec("ragas") is not None
+    except (ImportError, ValueError):  # pragma: no cover - 异常命名空间场景
+        return False
+
+
+def _default_metrics_fn(has_reference: bool) -> list[Any]:
+    """按 D4 终裁返回指标对象列表（延迟导入 ragas.metrics）。
+
+    Args:
+        has_reference: 是否提供了非空参考答案（``expected_answer``）。
+
+    Raises:
+        ImportError: ragas 未安装。
+    """
+    hint = f"ragas is not installed. install it with `{RAGAS_INSTALL_HINT}` to use the ragas evaluator backend."
     try:
         from ragas.metrics import answer_relevancy, context_precision, faithfulness
-    except ImportError as exc:  # pragma: no cover - 环境相关
-        raise ImportError(
-            f"ragas is not installed: {exc}. install it with `{RAGAS_INSTALL_HINT}` "
-            "to use the ragas evaluator backend."
-        ) from exc
-    return [faithfulness, answer_relevancy, context_precision]
-
-
-def _default_evaluate_fn(**kwargs: Any) -> dict[str, Any]:
-    """延迟导入 ragas.evaluate 并转发调用。"""
+    except ImportError as exc:
+        raise ImportError(f"{hint} ({exc})") from exc
+    if has_reference:
+        return [faithfulness, answer_relevancy, context_precision]
     try:
-        from ragas import evaluate
-    except ImportError as exc:  # pragma: no cover - 环境相关
+        from ragas.metrics import LLMContextPrecisionWithoutReference
+    except ImportError as exc:
+        raise ImportError(f"{hint} ({exc})") from exc
+    return [faithfulness, answer_relevancy, LLMContextPrecisionWithoutReference()]
+
+
+def _default_evaluate_fn(**kwargs: Any) -> Any:
+    """默认评估执行：结构化单样本 dict → ``EvaluationDataset`` → ``ragas.evaluate``。
+
+    Raises:
+        ImportError: ragas 未安装。
+    """
+    try:
+        from ragas import EvaluationDataset, evaluate
+        from ragas.dataset_schema import SingleTurnSample
+    except ImportError as exc:
         raise ImportError(
             f"ragas is not installed: {exc}. install it with `{RAGAS_INSTALL_HINT}` "
             "to use the ragas evaluator backend."
         ) from exc
-    return evaluate(**kwargs)
+    sample: dict[str, Any] = kwargs["dataset"]
+    dataset = EvaluationDataset(
+        [
+            SingleTurnSample(
+                user_input=sample["user_input"],
+                response=sample["response"],
+                retrieved_contexts=list(sample["contexts"]),
+                reference=sample.get("reference") or None,
+            )
+        ]
+    )
+    call_kwargs = {k: v for k, v in kwargs.items() if k != "dataset"}
+    return evaluate(dataset, **call_kwargs)
+
+
+def _finite_float(value: Any) -> float | None:
+    """把指标值规约为有限 ``float``；非数值 / ``NaN`` / ``±Inf`` 返回 ``None``。"""
+    if isinstance(value, (list, tuple)) and len(value) == 1:
+        value = value[0]  # ragas 单元素列表分数（如 [0.85]）解包。
+    try:
+        result = float(value)
+    except (TypeError, ValueError):
+        return None
+    return result if math.isfinite(result) else None
 
 
 class RagasEvaluator(BaseEvaluator):
@@ -64,17 +119,20 @@ class RagasEvaluator(BaseEvaluator):
         llm: Any | None = None,
         embeddings: Any | None = None,
         metrics_fn: Callable[[], list[Any]] | None = None,
-        evaluate_fn: Callable[..., dict[str, Any]] | None = None,
+        evaluate_fn: Callable[..., Any] | None = None,
     ) -> None:
         """
         Args:
-            llm: Ragas 评估用的 LLM judge（可注入 fake/真实 langchain wrapper）。
-            embeddings: 可选 embeddings（answer_relevancy 部分版本需要）。
-            metrics_fn: 返回指标列表的可调用（缺省延迟导入 ragas.metrics）。
+            llm: Ragas 评估用的 LLM judge（可注入 fake/桥接适配器）。
+            embeddings: 可选 embeddings（``answer_relevancy`` 需要；D3-a 经
+                ``build_ragas_embeddings`` 桥接项目后端）。
+            metrics_fn: 返回指标列表的零参可调用（注入时关闭 D4 按参考降级，
+                保持 H1 既有契约）；缺省走 :func:`_default_metrics_fn`。
             evaluate_fn: 执行评估的可调用（缺省延迟导入 ragas.evaluate）。
         """
         self._llm = llm
         self._embeddings = embeddings
+        self._using_default_metrics = metrics_fn is None
         self._metrics_fn = metrics_fn or _default_metrics_fn
         self._evaluate_fn = evaluate_fn or _default_evaluate_fn
 
@@ -96,20 +154,23 @@ class RagasEvaluator(BaseEvaluator):
 
         Args:
             query: 用户查询。
-            retrieved_ids: 检索返回的候选 id 列表。
-            golden_ids: 标准答案 id 列表（映射为 ground_truth）。
+            retrieved_ids: 检索返回的候选 id 列表（仅用于 contexts 降级回退）。
+            golden_ids: 标准 chunk id 列表（**不**充当参考答案，EV2 语义修正）。
             top_k: 可选截断（作用于 contexts）。
             answer: 生成答案（Ragas 指标必需），经 kwargs 传入。
-            contexts: 检索上下文文本列表，缺省回退为 retrieved_ids。
+            contexts: 检索上下文文本列表，缺省回退为 ``retrieved_ids``（降级语义）。
+            expected_answer: 可选参考答案文本（题集 ``expected_answer``）；非空时
+                启用有参考三指标，缺失/空时降级无参考指标集（D4）。
             trace: 可选 TraceContext，打点 ``evaluation`` 阶段。
 
         Returns:
             形如 ``{"faithfulness": 0.9, "answer_relevancy": 0.8,
-            "context_precision": 1.0}`` 的指标字典。
+            "context_precision": 1.0}`` 的有限 float 指标字典。
 
         Raises:
             TypeError/ValueError: 参数非法。
-            ImportError: ragas 未安装。
+            RuntimeError: 默认路径下全部指标 ``NaN``/失败被过滤为空。
+            ImportError: ragas 未安装（默认指标/执行路径）。
         """
         if not isinstance(query, str) or not query.strip():
             raise TypeError("query must be a non-empty string")
@@ -123,6 +184,13 @@ class RagasEvaluator(BaseEvaluator):
                 "(the generated answer being evaluated)"
             )
 
+        expected_answer = kwargs.get("expected_answer")
+        if expected_answer is not None and not isinstance(expected_answer, str):
+            raise TypeError(
+                f"expected_answer must be a string or None, got {type(expected_answer).__name__}"
+            )
+        has_reference = bool(expected_answer and expected_answer.strip())
+
         contexts = kwargs.get("contexts")
         if contexts is None:
             contexts = list(retrieved_ids)  # 降级：以 id 充当上下文。
@@ -131,27 +199,28 @@ class RagasEvaluator(BaseEvaluator):
 
         considered_contexts = list(contexts[:top_k] if top_k is not None else contexts)
 
-        dataset = {
-            "question": [query],
-            "answer": [answer],
-            "contexts": [considered_contexts],
-            "ground_truth": [list(golden_ids)],
+        # 统一结构化单样本契约：注入 evaluate_fn 直接消费；默认路径转 SingleTurnSample。
+        # ground_truth 语义修正（EV2）：golden chunk id 不再进入数据集。
+        sample: dict[str, Any] = {
+            "user_input": query,
+            "response": answer,
+            "contexts": considered_contexts,
+            "reference": expected_answer if has_reference else None,
         }
 
-        eval_kwargs: dict[str, Any] = {"dataset": dataset, "metrics": self._metrics_fn()}
+        if self._using_default_metrics:
+            metrics_list = _default_metrics_fn(has_reference)
+        else:
+            metrics_list = self._metrics_fn()  # type: ignore[call-arg]  # H1 零参契约。
+
+        eval_kwargs: dict[str, Any] = {"dataset": sample, "metrics": metrics_list}
         if self._llm is not None:
             eval_kwargs["llm"] = self._llm
         if self._embeddings is not None:
             eval_kwargs["embeddings"] = self._embeddings
 
         raw = self._evaluate_fn(**eval_kwargs) or {}
-
-        metrics: dict[str, float] = {}
-        for key, value in dict(raw).items():
-            try:
-                metrics[str(key)] = float(value)
-            except (TypeError, ValueError):
-                continue  # 非数值指标（如报告对象）跳过，保持 float 契约。
+        metrics = self._extract_metrics(raw)
 
         if trace is not None:
             trace.record_stage(
@@ -161,6 +230,40 @@ class RagasEvaluator(BaseEvaluator):
                     "metrics": sorted(metrics),
                     "contexts": len(considered_contexts),
                     "has_llm": self._llm is not None,
+                    "has_reference": has_reference,
                 },
             )
+        return metrics
+
+    @staticmethod
+    def _extract_metrics(raw: Any) -> dict[str, float]:
+        """从注入 dict 或 ragas ``EvaluationResult`` 提取有限 float 指标。
+
+        - dict 形态（注入路径，含单测 stub）：过滤非数值 / ``NaN`` / ``±Inf``；
+          全空返回 ``{}``（H1 既有语义，不抛错）。
+        - ``EvaluationResult`` 形态（默认路径）：取 ``.scores`` 首行；全部被过滤
+          时抛 ``RuntimeError``（EV2：避免静默空指标被误算为成功）。
+        """
+        if isinstance(raw, dict):
+            return RagasEvaluator._filter_finite(raw)
+
+        scores = getattr(raw, "scores", None)
+        if scores is None:
+            return RagasEvaluator._filter_finite(dict(raw) if isinstance(raw, dict) else {})
+        row = scores[0] if scores else {}
+        metrics = RagasEvaluator._filter_finite(dict(row))
+        if not metrics:
+            raise RuntimeError(
+                "ragas evaluation produced no finite metrics (all NaN or judge failures); "
+                "check the judge LLM/embeddings configuration and ragas installation"
+            )
+        return metrics
+
+    @staticmethod
+    def _filter_finite(row: dict[Any, Any]) -> dict[str, float]:
+        metrics: dict[str, float] = {}
+        for key, value in row.items():
+            finite = _finite_float(value)
+            if finite is not None:
+                metrics[str(key)] = finite
         return metrics

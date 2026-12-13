@@ -61,17 +61,25 @@ class TestEvaluatorForBackend:
 
         assert isinstance(evaluator_for_backend("custom", settings), CustomEvaluator)
 
-    def test_ragas(self, settings):
+    def test_ragas(self, settings, monkeypatch):
+        from observability.evaluation import assembly
         from observability.evaluation.ragas_evaluator import RagasEvaluator
 
-        assert isinstance(evaluator_for_backend("ragas", settings), RagasEvaluator)
+        # EV4 契约升级：ragas 后端装配 Judge（spec §3.2/D3-a）；离线主 venv
+        # 未安装 ragas，stub 预检 + 桥接（勘误登记于 spec §4.2）。
+        monkeypatch.setattr(assembly, "build_ragas_judge", lambda s: ("judge_llm", "judge_emb"))
+        evaluator = evaluator_for_backend("ragas", settings)
+        assert isinstance(evaluator, RagasEvaluator)
 
     def test_composite_combines_settings_backends(self, settings):
         from observability.evaluation.composite_evaluator import CompositeEvaluator
 
         evaluator = evaluator_for_backend("composite", settings)
         assert isinstance(evaluator, CompositeEvaluator)
-        assert [e.name for e in evaluator.evaluators] == settings.evaluation.backends
+        # EV4/D1-a：ragas.enabled=false（默认）时 composite 跳过 ragas 成员
+        # （零 token；勘误登记于 spec §4.2）。
+        expected = [b for b in settings.evaluation.backends if b != "ragas"]
+        assert [e.name for e in evaluator.evaluators] == expected
 
     def test_unknown_backend_value_error(self, settings):
         with pytest.raises(ValueError, match="unknown evaluator backend"):
@@ -162,7 +170,14 @@ class TestRun:
         assert runner.calls[0]["filters"] is None
 
     @pytest.mark.parametrize("backend", ["composite", "custom", "ragas"])
-    def test_backend_selects_evaluator(self, settings, tmp_path, backend):
+    def test_backend_selects_evaluator(self, settings, tmp_path, backend, monkeypatch):
+        if backend == "ragas":
+            # EV4 契约升级：ragas 后端装配 Judge（离线 stub；勘误见 spec §4.2）。
+            from observability.evaluation import assembly
+
+            monkeypatch.setattr(
+                assembly, "build_ragas_judge", lambda s: ("judge_llm", "judge_emb")
+            )
         runner = FakeRunner()
         service = _service(settings, runner)
         service.run(tmp_path / "set.json", backend=backend)
