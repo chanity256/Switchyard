@@ -364,7 +364,7 @@ v0.1 立项版经同日审查发现以下问题，已在 v0.2 全部处理；对
 
 | 编号 | 任务 | 验收标准 | 状态 |
 |---|---|---|---|
-| SPE0 | 审批门与基线锁定 | 获 Owner 对 D1–D7 的明确批准（含上游 `AGENTS.md` §§2.2、2.3、3 二次确认）；按 §3.5 建立 `fix/deep-pdf-evidence` 分支与 worktree；记录 Sirchmunk 主检出、worktree 与 Switchyard 的 git 基线及现有单测通过结果；按单题实测均值复核 D8 预算估算 | 未开始 |
+| SPE0 | 审批门与基线锁定 | 获 Owner 对 D1–D7 的明确批准（含上游 `AGENTS.md` §§2.2、2.3、3 二次确认）；按 §3.5 建立 `fix/deep-pdf-evidence` 分支与 worktree；记录 Sirchmunk 主检出、worktree 与 Switchyard 的 git 基线及现有单测通过结果；按单题实测均值复核 D8 预算估算 | 已完成（2026-12-13）：用户批准 D1–D7 + D8 预算口径（100–150 万 token，按 §1.2.2 单题 DEEP 21,435 tok × 44 题复核成立）；基线选定 `b314e11`（上游 main 已前进至 `2a9b98e`，用户裁决仍用基线 commit）；worktree `../sirchmunk-spe`（分支 `fix/deep-pdf-evidence`）+ Switchyard 侧分支 `feat/spe-deep-pdf-evidence`（worktree `reference/switchyard-spe`，基于 `fork/main`）；基线测试：上游 `test_multi_path_retrieval.py` + `test_retrieval_cost_bounds.py` 38 passed（`.venv-sirchmunk` 补装 pytest / pytest-asyncio，`PYTHONPATH=<worktree>/src`），Switchyard SPE 范围 140 passed + `check_redlines.py` 0 违规 + docs drift guard 33 passed；主检出与 `:8584` 进程全程未动 |
 | SPE1 | Sirchmunk 分页与 exact 分支证据记录修复 | worktree 内 `src/sirchmunk/search.py` 完成 §3.3.1 第 0–3 项（开关与常量、按文件聚合辅助、三个分页分支逐页记录、exact 分支补记、delta 只对非分页文件带 `file_path`），`config/env.example` 登记 `LENS_DEEP_PAGINATED_EVIDENCE`；`py_compile` 通过 | 未开始 |
 | SPE2 | `_make_answer_cluster()` 按文件透出原文摘录 | §3.3.1 第 4 项落地：`_make_answer_cluster()` 支持可选 `file_snippets`，`search()` 统一包装按 D6 排序传入，`config/env.example` 登记 `LENS_ANSWER_CLUSTER_RAW_SNIPPETS`；开关关闭与无摘录时保持原有行为 | 未开始 |
 | SPE3 | Sirchmunk 离线泛化单测 | 新增 `tests/test_deep_paginated_evidence.py` 覆盖 §4.1 第 1 项全部条目（含封顶、负例、开关关闭一致性）；`.venv-sirchmunk` + `PYTHONPATH=<worktree>/src` 下新测试与 `test_multi_path_retrieval.py`、`test_retrieval_cost_bounds.py` 全绿 | 未开始 |
