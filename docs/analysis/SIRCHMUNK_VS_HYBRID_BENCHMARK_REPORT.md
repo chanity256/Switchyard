@@ -3,7 +3,7 @@
 > 起源：[SIRCHMUNK_HYBRID_BENCHMARK_SPEC_frozen.md](../frozen/SIRCHMUNK_HYBRID_BENCHMARK_SPEC_frozen.md)（SB 系列，SB8 交付物）与 [25_SIRCHMUNK_HYBRID_BENCHMARK_FOLLOWUP_SPEC_frozen.md](../frozen/25_SIRCHMUNK_HYBRID_BENCHMARK_FOLLOWUP_SPEC_frozen.md)（SBF 系列，SBF5 交付物；原 SB6/SB7 经拆分移交承接）。
 > 数据：逐题明细 / judge / 抽检均落 gitignored `cache/benchmarks/sb/`（`sb4-suite-a`、`sb5-suite-d`、`sb5-suite-d2`）与 `cache/benchmarks/sbf/`（`sbf-c-20261206`、`sbf-b-25`）；本报告只含聚合指标与脱敏案例（§8 隐私纪律）。
 > 日期：2026-12-06（Suite A / D 于 2026-12-06 实测收口；v0.2 同日按 SBF 系列更新：追加 §12 Suite C、§13 Suite B，§11 局限与 §9 归因表相应更新）；v0.3 2026-12-09 按 RCB 系列更新：追加 §14 真实语料对比（含 D12 120s 对照臂附录），§1 选档建议与 §11 局限相应更新。
-> 后续/勘误：§14.3 #4 / §14.4 中 Sirchmunk `anchor_hit_norm` 恒 0 的评测脚本路径归一 Bug（离线重放显示修复后 FAST 只少量恢复，且部分命中来自合成答案文本）、tenk 19.5% 合并口径拆解、DEEP PDF 证据链源码根因及修复规格，以及 §14.3 #4 / §14.4 正文「R8」系错引（PDF snippet 恒空实为 SB §1.3 #9 / RCB §3.10 R4），见 [SIRCHMUNK_DEEP_PDF_EVIDENCE_SPEC.md](../specs/SIRCHMUNK_DEEP_PDF_EVIDENCE_SPEC.md) §1.2–§1.3、§1.5。
+> 后续/勘误：§14.3 #4 / §14.4 中 Sirchmunk `anchor_hit_norm` 恒 0 的评测脚本路径归一 Bug（离线重放显示修复后 FAST 只少量恢复，且部分命中来自合成答案文本）、tenk 19.5% 合并口径拆解、DEEP PDF 证据链源码根因及修复规格，以及 §14.3 #4 / §14.4 正文「R8」系错引（PDF snippet 恒空实为 SB §1.3 #9 / RCB §3.10 R4），见 [SIRCHMUNK_DEEP_PDF_EVIDENCE_SPEC.md](../specs/SIRCHMUNK_DEEP_PDF_EVIDENCE_SPEC.md) §1.2–§1.3、§1.5。实测（2026-12-13 SPE5 冒烟）：路径归一修复 + 上游证据链修复落地后，DEEP 对 PDF 返回逐页原文引用、`read_file_ids` 非空、`rich` 不再出现空证据提示（重放数值经单测与离线重放复核，见该规格 §5 SPE4/SPE5 行）。
 
 ## 1. 结论速览（选档建议）
 
