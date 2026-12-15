@@ -46,7 +46,7 @@
 |---|----------|----------|
 | 1 | 4 个 venv | `.venv` / `.venv-ocr` / `.venv-pageindex` / `.venv-sirchmunk` 的脚本 shebang 与 `pyvenv.cfg` 含旧绝对路径，改名后必须重建。当前主 venv 为 Python 3.13.13，三个 sidecar venv 为 Python 3.12.13；主 venv 已装 `dev`、`ingest-formats`、`rerank` 对应能力，重建不得丢失 |
 | 2 | SD4 两个周 automation | 两份 prompt 均含旧 REPO 路径和旧 `chanity256/MODULAR-RAG-MCP-SERVER` push / PR 地址。SD4.3 还残留旧测试基线 `2516 passed / 11 skipped / 1 xfailed`；AGENTS.md 当前口径为 frontend/out 已构建时 `3012 / 23 / 1`，未构建时 `3009 / 26 / 1`。automation memory 是否缓存旧路径尚未核实，列入 WR3 |
-| 3 | Factory 共享 worktree | `~/.factory/worktrees/61910d2d/MODULAR-RAG-MCP-SERVER`（main）沿用旧名；两份 prompt 实际操作的都是主目录 REPO，改名主目录不影响该托管 worktree，仅名称观感问题 |
+| 3 | Factory 共享 worktree | `~/.factory/worktrees/61910d2d/MODULAR-RAG-MCP-SERVER`（main）沿用旧名；两份 prompt 实际操作的都是主目录 REPO，改名主目录不影响该托管 worktree，仅名称观感问题。**2026-12-15 复查：该 worktree 目录已不存在，本项作废** |
 | 4 | IDE / Factory 会话 | 已打开的会话与 IDE 工作区指向旧绝对路径，改名后需用新路径重新打开（一次性本机操作） |
 | 5 | 运行时数据路径 | **无需处理**：RA 规格的 `resolve_project_root()` 按代码位置推导项目根（[16_ROOT_ANCHOR_SPEC_frozen.md](../frozen/16_ROOT_ANCHOR_SPEC_frozen.md)）；RN §1.2 已验证无目录名依赖，`data/`、`logs/` 随目录整体移动 |
 | 6 | `origin` 上游 remote | 只读不推（AGENTS.md D1 纪律），目录改名不影响；除非上游 `jerry-ai-dev` 仓库也改名，否则不动 |
@@ -56,9 +56,9 @@
 
 | 编号 | 决策 / 门 | 当前状态 | 解除条件 |
 |------|-----------|----------|----------|
-| D1 | 是否实际执行方案 C（目录改名 + venv 重建 + automation 修复） | **待用户明确批准**；v0.2 只完成文档编制 | 用户在执行前明确批准；未批准时只能做文档维护，不执行 WR1–WR4 |
-| D2 | 自动化死线 | 已确定 | WR3 在 2026-12-07 09:00（北京时间）前完成并读回核验；机器休眠导致的补跑也计入 WR4 观察 |
-| D3 | 旧环境保留与清理 | 已确定 | 新环境全部验收前不得删除备份；验收后的备份删除由用户另行授权 |
+| D1 | 是否实际执行方案 C（目录改名 + venv 重建 + automation 修复） | **已批准**（2026-12-15，用户会话内明确批准「批准继续」） | 已解除；WR1–WR4 按本规格执行 |
+| D2 | 自动化死线 | **死线已过（2026-12-15 复查）**：SD4.2 / SD4.3 最近一次成功 run 为 2026-12-07，12-14（周一）调度因机器休眠未跑、待机器唤醒后补跑 | WR3 改为 WR1 后尽快完成并读回核验；12-14 错过的调度与后续补跑状态计入 WR4 观察 |
+| D3 | 旧环境保留与清理 | **清理已执行**（2026-12-15，用户授权）：备份保留至全部验收通过（同日完成）后，4 个 `*-bak-20261215` 目录经用户明确授权删除，释放约 4.7 GB；旧包清单快照仍保留在 `~/switchyard-wr-baseline-20261215/` | 新环境全部验收前不得删除备份；验收后的备份删除由用户另行授权 |
 
 ## 2. 核心目标与范围
 
@@ -124,23 +124,23 @@ D1 用户批准方案 C（未批准则停止）
 
 | 编号 | 任务 | 验收标准 | 状态 |
 |------|------|----------|------|
-| WR0 | 准备：取得 D1 明确批准；关闭占用目录的进程 / 会话 / IDE，停止旧 API 与 sidecar并确认 8584–8586 空闲；确认工作树干净、automation 无进行中 run；保存四个 venv 的 Python 版本与 `pip freeze`、frontend/out 构建状态；确认三个现有 env 文件、Sirchmunk 外部仓库、网络与磁盘可用 | 基线已留在本机安全位置且不含密钥；端口无旧进程；工作树干净；无进行中 run；D1 有明确批准记录 | [ ] |
-| WR1 | 用户从父目录执行 `mv MODULAR-RAG-MCP-SERVER Switchyard`；当前会话与 IDE 用新路径重开 | 新路径下 `git status` / `git log` / 双 remote fetch 正常，分支与历史零丢失 | [ ] |
-| WR2 | 四个旧 venv 分别改名备份，在原 canonical 路径重建：主 `.venv` 用 Python 3.13 + `pip install -e ".[dev,ingest-formats,rerank]"`；三个 sidecar 用各自 `setup_venv.sh`。不得覆盖现有 env 文件，不得把其他路径建好的 venv 移来替换 | 新主 venv 禁网全量 pytest 达到 WR0 基线、红线 0 违规；三个 setup 脚本的安装与 import 自检成功；旧备份仍保留，失败可按 §3 回滚 | [ ] |
-| WR3 | 经 Factory EditAutomation 更新 SD4.2（`0b05417b-2de2-42cc-a4f1-e7505db0cf62`）与 SD4.3（`bc210885-7510-4c0e-bc85-cc7bfe895239`）：REPO 改为新路径；push / PR 改为 `chanity256/Switchyard`；SD4.3 基线同步到执行时 AGENTS.md；核查 memory 中操作性旧路径 | ReadAutomation 读回确认两份 prompt 的旧目录路径、旧 fork URL、旧测试基线零残留；memory 无会影响下次 run 的旧路径；在 2026-12-07 09:00 前完成 | [ ] |
-| WR4 | 验证收口：git 完整性；新主 venv 全量测试；三个 sidecar 分别用新 venv 启动并通过带鉴权健康检查后停止；观察下一次 SD4.2 / SD4.3 调度或补跑；回填实测结果 | §4 各项均通过且记录真实计数 / 响应 / run 状态；可选集成测试若执行必须非 skip 通过；未通过项不得标完成，备份不得删除 | [ ] |
+| WR0 | 准备：取得 D1 明确批准；关闭占用目录的进程 / 会话 / IDE，停止旧 API 与 sidecar并确认 8584–8586 空闲；确认工作树干净、automation 无进行中 run；保存四个 venv 的 Python 版本与 `pip freeze`、frontend/out 构建状态；确认三个现有 env 文件、Sirchmunk 外部仓库、网络与磁盘可用 | 基线已留在本机安全位置且不含密钥；端口无旧进程；工作树干净；无进行中 run；D1 有明确批准记录 | [x]（2026-12-15 完成：基线存 `~/switchyard-wr-baseline-20261215/`，主 venv 3.13.13 / 176 包、sidecar 3.12.13 / 83、86、100 包；frontend/out 已构建于 2026-12-09，基线口径按已构建 `3012 / 23 / 1`；端口空闲无旧进程；四个 env 文件齐全；外部 sirchmunk 仓库在 `~/Desktop/Project/Job-Search/sirchmunk`（HEAD `727a683`，改名目录外）；automation active 且无进行中 run，prompt 实读与 §1.3 #2 一致；磁盘 187 Gi 可用、pypi 连通；D1 已批准；两处未提交改动（settings.yaml 本地开关 + notes 图片链接）已 stash 留存，工作树干净） |
+| WR1 | 用户从父目录执行 `mv MODULAR-RAG-MCP-SERVER Switchyard`；当前会话与 IDE 用新路径重开 | 新路径下 `git status` / `git log` / 双 remote fetch 正常，分支与历史零丢失 | [x]（2026-12-15 完成：用户已执行改名，目录现为 `~/Desktop/Project/Job-Search/reference/Switchyard`，旧名目录已不存在；会话已用新路径重开。新路径实测 `git status` 干净、分支 `feat/wr-local-workspace-rename`、HEAD `5076bcb` 与改名前一致；`git fetch fork`（SSH）与 `git fetch origin`（HTTPS 只读）均 exit 0，`fork/main`=`01908f7`、`origin/main`=`f658c5a` 与历史一致，分支与提交零丢失） |
+| WR2 | 四个旧 venv 分别改名备份，在原 canonical 路径重建：主 `.venv` 用 Python 3.13 + `pip install -e ".[dev,ingest-formats,rerank]"`；三个 sidecar 用各自 `setup_venv.sh`。不得覆盖现有 env 文件，不得把其他路径建好的 venv 移来替换 | 新主 venv 禁网全量 pytest 达到 WR0 基线、红线 0 违规；三个 setup 脚本的安装与 import 自检成功；旧备份仍保留，失败可按 §3 回滚 | [x]（2026-12-15 完成：四个旧 venv 原地改名备份为 `*-bak-20261215` 后在 canonical 路径重建，env 文件未触碰。主 `.venv`：Python 3.13.13 + `pip install -e ".[dev,ingest-formats,rerank]"` exit 0（pip freeze 142 包 vs WR0 基线 176——旧 venv 系长期累积，含 `-e git+https://github.com/jerry-ai-dev/...` 安装与闲置包，新装为 pyproject 干净解析，验收以测试计数与红线为准）。三个 sidecar 各自 `setup_venv.sh` 安装与 import 自检成功：`.venv-sirchmunk`（sirchmunk 0.2.1+main，外部仓库检出 pinned `b314e11`）、`.venv-pageindex`（pageindex 0.7.4，pandoc 3.11 + 系统 Chrome 探测到）、`.venv-ocr`（paddlepaddle 3.3.1 / paddleocr 3.7.0 / pypdfium2 5.15.2 等精确锁定版本全部装齐）。验收：`check_redlines.py` 0 违规；CI 等价禁网全量 pytest（+junitxml 计数）**3867 passed / 0 failed / 37 skipped / 1 xfailed**（QA N-05），exit 0。与 AGENTS.md 2026-12-09 基线 3803/38/1（total 3842）比 total +63，全部来自其后合入 main 的 EV（MOC 记录 3852）与 SPE PR #74（+53）等上游提交，非 venv 环境差异；WR0 状态栏所记「已构建 3012/23/1」为 12-01 旧口径，基线实际按 AGENTS.md 12-09 口径 3803/38/1 执行。旧备份 4 个全部保留，回滚可用） |
+| WR3 | 经 Factory EditAutomation 更新 SD4.2（`0b05417b-2de2-42cc-a4f1-e7505db0cf62`）与 SD4.3（`bc210885-7510-4c0e-bc85-cc7bfe895239`）：REPO 改为新路径；push / PR 改为 `chanity256/Switchyard`；SD4.3 基线同步到执行时 AGENTS.md；核查 memory 中操作性旧路径 | ReadAutomation 读回确认两份 prompt 的旧目录路径、旧 fork URL、旧测试基线零残留；memory 无会影响下次 run 的旧路径；在 2026-12-07 09:00 前完成 | [x]（2026-12-15 完成：两份 automation 均经 EditAutomation 更新并 ReadAutomation 逐字读回核验——REPO 改为 `.../reference/Switchyard`，push 改 `git@github.com:chanity256/Switchyard.git`，PR 改 `--repo chanity256/Switchyard`，旧目录路径与旧 fork URL 零残留；SD4.3 基线同步为 AGENTS.md 2026-12-09 口径 `3803 passed / 38 skipped / 1 xfailed`。memory 核查：`~/.factory/automations/sd4-3-qa/memory/weekly-counts.md` 头部操作性 REPO 行已改新路径并在两份 memory（weekly-counts.md / weekly-log.md）加改名备注；历史 run 记录中的旧目录名与旧 PR 链接按当时记录保留不改。备注：本次为 12-14 休眠错过后补跑执行，晚于原 12-07 死线（D2 已按过期处理）） |
+| WR4 | 验证收口：git 完整性；新主 venv 全量测试；三个 sidecar 分别用新 venv 启动并通过带鉴权健康检查后停止；观察下一次 SD4.2 / SD4.3 调度或补跑；回填实测结果 | §4 各项均通过且记录真实计数 / 响应 / run 状态；可选集成测试若执行必须非 skip 通过；未通过项不得标完成，备份不得删除 | [~]（2026-12-15 完成除 SD4 下次调度观察外全部验收：git 完整性见 WR1 行；主 venv 禁网全量 pytest 3867/0/37/1 + 红线 0 违规见 WR2 行。三个 sidecar 分别以新 venv 启动、带鉴权健康检查通过后停止：sirchmunk `:8584/api/v1/search/status` 200（`status: ready` / `llm_configured: true`；无 token 返回 500，即 pageindex 台账已记录的「401 被包装成 500」上游问题）；pageindex `:8585/api/v1/status` 200（pageindex 0.7.4 / documents 28；无 token 401）；ocr `:8586/api/v1/status` 200 且预热完成后 `ready: true`（paddleocr 3.7.0 / paddlepaddle 3.3.1；无 token 401；首次检查 `ready: false` 系预热未完成即停止，重测等待 ready 后通过）。测试后进程全部回收，8584–8586 与 8600 端口确认空闲（ocr 关停瞬间 SIGSEGV 为 SD4.2 memory 已记录的已知关停现象，健康检查均在其前完成）。可选集成测试未执行（规格不强制，避免真实模型费用）。**剩余**：下一次 SD4.2 / SD4.3 周调度（cron 周一 01:00，下次 2026-12-22）run 状态待观察回填（12-14 调度因休眠错过且未补跑，经用户裁决等待自然调度、不手动触发）。旧 venv 备份 4 个在全部验收通过后经用户明确授权删除（2026-12-15，释放约 4.7 GB，见 §1.4 D3）） |
 
-> 进度备注：WR0–WR4 都是本机或 Factory 侧操作，当前仅完成规格编制，未执行。交付后回填状态与实测数据；全部收口后本规格移入 `docs/frozen/`（编号取 frozen/ 现有最大 +1）并同步 MOC.md。
+> 进度备注（2026-12-15）：WR0–WR3 已完成并回填实测数据；WR4 仅剩下一次 SD4.2 / SD4.3 调度（2026-12-22，经裁决不手动触发）的 run 状态观察；旧 venv 备份已经用户授权清理完毕。全部收口后本规格移入 `docs/frozen/`（编号取 frozen/ 现有最大 +1）并同步 MOC.md。
 
 ## 6. 验收清单
 
-- [ ] D1 有用户明确执行批准；本地目录改为 `Switchyard`，git 历史与双 remote 正常
-- [ ] 主 venv 使用 Python 3.13 且保留 dev / ingest-formats / rerank 能力，禁网全量 pytest 达到 WR0 基线、红线 0 违规
-- [ ] 三个 sidecar venv 均在原 canonical 路径重建，分别启动并通过各自带鉴权健康检查，无旧进程复用或 skip 假阳性
-- [ ] 两份 automation 的 prompt 与操作性 memory 不再依赖旧目录、旧 fork URL；SD4.3 基线与 AGENTS.md 一致
-- [ ] 2026-12-07 SD4.2 / SD4.3 调度或补跑成功；SD4.2 无候选而不开 PR 可接受，SD4.3 的测试结果已如实记录
-- [ ] 旧 venv 备份在全部验收前均保留，未未经授权清理或手动触发会开 PR 的 automation
-- [ ] 除本规格与 docs/README 索引外，无业务代码、测试、配置或 CI 改动；回写完成（§7）
+- [x] D1 有用户明确执行批准；本地目录改为 `Switchyard`，git 历史与双 remote 正常（2026-12-15，见 WR1 行）
+- [x] 主 venv 使用 Python 3.13 且保留 dev / ingest-formats / rerank 能力，禁网全量 pytest 达到 WR0 基线、红线 0 违规（3867 passed / 0 failed / 37 skipped / 1 xfailed 全绿，差异归因 12-09 后上游合入；见 WR2 行）
+- [x] 三个 sidecar venv 均在原 canonical 路径重建，分别启动并通过各自带鉴权健康检查，无旧进程复用或 skip 假阳性（sirchmunk ready / pageindex 0.7.4·28 docs / ocr 预热后 ready:true；见 WR4 行）
+- [x] 两份 automation 的 prompt 与操作性 memory 不再依赖旧目录、旧 fork URL；SD4.3 基线与 AGENTS.md 一致（3803/38/1；见 WR3 行）
+- [ ] 2026-12-07 SD4.2 / SD4.3 调度或补跑成功；SD4.2 无候选而不开 PR 可接受，SD4.3 的测试结果已如实记录（12-14 调度因机器休眠错过；待 2026-12-22 或补跑后回填）
+- [x] 旧 venv 备份在全部验收前均保留，未未经授权清理或手动触发会开 PR 的 automation（验收全部通过后备份删除已于 2026-12-15 经用户明确授权执行，见 §1.4 D3）
+- [x] 除本规格与 docs/README 索引外，无业务代码、测试、配置或 CI 改动；仓库侧回写完成（§7 的 MOC / README 已同步；Factory / 本机侧记录按 §7 约定不入仓库）
 
 ## 7. 实现合入后的回写清单
 
