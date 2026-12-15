@@ -46,7 +46,7 @@
 |---|----------|----------|
 | 1 | 4 个 venv | `.venv` / `.venv-ocr` / `.venv-pageindex` / `.venv-sirchmunk` 的脚本 shebang 与 `pyvenv.cfg` 含旧绝对路径，改名后必须重建。当前主 venv 为 Python 3.13.13，三个 sidecar venv 为 Python 3.12.13；主 venv 已装 `dev`、`ingest-formats`、`rerank` 对应能力，重建不得丢失 |
 | 2 | SD4 两个周 automation | 两份 prompt 均含旧 REPO 路径和旧 `chanity256/MODULAR-RAG-MCP-SERVER` push / PR 地址。SD4.3 还残留旧测试基线 `2516 passed / 11 skipped / 1 xfailed`；AGENTS.md 当前口径为 frontend/out 已构建时 `3012 / 23 / 1`，未构建时 `3009 / 26 / 1`。automation memory 是否缓存旧路径尚未核实，列入 WR3 |
-| 3 | Factory 共享 worktree | `~/.factory/worktrees/61910d2d/MODULAR-RAG-MCP-SERVER`（main）沿用旧名；两份 prompt 实际操作的都是主目录 REPO，改名主目录不影响该托管 worktree，仅名称观感问题 |
+| 3 | Factory 共享 worktree | `~/.factory/worktrees/61910d2d/MODULAR-RAG-MCP-SERVER`（main）沿用旧名；两份 prompt 实际操作的都是主目录 REPO，改名主目录不影响该托管 worktree，仅名称观感问题。**2026-12-15 复查：该 worktree 目录已不存在，本项作废** |
 | 4 | IDE / Factory 会话 | 已打开的会话与 IDE 工作区指向旧绝对路径，改名后需用新路径重新打开（一次性本机操作） |
 | 5 | 运行时数据路径 | **无需处理**：RA 规格的 `resolve_project_root()` 按代码位置推导项目根（[16_ROOT_ANCHOR_SPEC_frozen.md](../frozen/16_ROOT_ANCHOR_SPEC_frozen.md)）；RN §1.2 已验证无目录名依赖，`data/`、`logs/` 随目录整体移动 |
 | 6 | `origin` 上游 remote | 只读不推（AGENTS.md D1 纪律），目录改名不影响；除非上游 `jerry-ai-dev` 仓库也改名，否则不动 |
@@ -56,8 +56,8 @@
 
 | 编号 | 决策 / 门 | 当前状态 | 解除条件 |
 |------|-----------|----------|----------|
-| D1 | 是否实际执行方案 C（目录改名 + venv 重建 + automation 修复） | **待用户明确批准**；v0.2 只完成文档编制 | 用户在执行前明确批准；未批准时只能做文档维护，不执行 WR1–WR4 |
-| D2 | 自动化死线 | 已确定 | WR3 在 2026-12-07 09:00（北京时间）前完成并读回核验；机器休眠导致的补跑也计入 WR4 观察 |
+| D1 | 是否实际执行方案 C（目录改名 + venv 重建 + automation 修复） | **已批准**（2026-12-15，用户会话内明确批准「批准继续」） | 已解除；WR1–WR4 按本规格执行 |
+| D2 | 自动化死线 | **死线已过（2026-12-15 复查）**：SD4.2 / SD4.3 最近一次成功 run 为 2026-12-07，12-14（周一）调度因机器休眠未跑、待机器唤醒后补跑 | WR3 改为 WR1 后尽快完成并读回核验；12-14 错过的调度与后续补跑状态计入 WR4 观察 |
 | D3 | 旧环境保留与清理 | 已确定 | 新环境全部验收前不得删除备份；验收后的备份删除由用户另行授权 |
 
 ## 2. 核心目标与范围
@@ -124,7 +124,7 @@ D1 用户批准方案 C（未批准则停止）
 
 | 编号 | 任务 | 验收标准 | 状态 |
 |------|------|----------|------|
-| WR0 | 准备：取得 D1 明确批准；关闭占用目录的进程 / 会话 / IDE，停止旧 API 与 sidecar并确认 8584–8586 空闲；确认工作树干净、automation 无进行中 run；保存四个 venv 的 Python 版本与 `pip freeze`、frontend/out 构建状态；确认三个现有 env 文件、Sirchmunk 外部仓库、网络与磁盘可用 | 基线已留在本机安全位置且不含密钥；端口无旧进程；工作树干净；无进行中 run；D1 有明确批准记录 | [ ] |
+| WR0 | 准备：取得 D1 明确批准；关闭占用目录的进程 / 会话 / IDE，停止旧 API 与 sidecar并确认 8584–8586 空闲；确认工作树干净、automation 无进行中 run；保存四个 venv 的 Python 版本与 `pip freeze`、frontend/out 构建状态；确认三个现有 env 文件、Sirchmunk 外部仓库、网络与磁盘可用 | 基线已留在本机安全位置且不含密钥；端口无旧进程；工作树干净；无进行中 run；D1 有明确批准记录 | [x]（2026-12-15 完成：基线存 `~/switchyard-wr-baseline-20261215/`，主 venv 3.13.13 / 176 包、sidecar 3.12.13 / 83、86、100 包；frontend/out 已构建于 2026-12-09，基线口径按已构建 `3012 / 23 / 1`；端口空闲无旧进程；四个 env 文件齐全；外部 sirchmunk 仓库在 `~/Desktop/Project/Job-Search/sirchmunk`（HEAD `727a683`，改名目录外）；automation active 且无进行中 run，prompt 实读与 §1.3 #2 一致；磁盘 187 Gi 可用、pypi 连通；D1 已批准；两处未提交改动（settings.yaml 本地开关 + notes 图片链接）已 stash 留存，工作树干净） |
 | WR1 | 用户从父目录执行 `mv MODULAR-RAG-MCP-SERVER Switchyard`；当前会话与 IDE 用新路径重开 | 新路径下 `git status` / `git log` / 双 remote fetch 正常，分支与历史零丢失 | [ ] |
 | WR2 | 四个旧 venv 分别改名备份，在原 canonical 路径重建：主 `.venv` 用 Python 3.13 + `pip install -e ".[dev,ingest-formats,rerank]"`；三个 sidecar 用各自 `setup_venv.sh`。不得覆盖现有 env 文件，不得把其他路径建好的 venv 移来替换 | 新主 venv 禁网全量 pytest 达到 WR0 基线、红线 0 违规；三个 setup 脚本的安装与 import 自检成功；旧备份仍保留，失败可按 §3 回滚 | [ ] |
 | WR3 | 经 Factory EditAutomation 更新 SD4.2（`0b05417b-2de2-42cc-a4f1-e7505db0cf62`）与 SD4.3（`bc210885-7510-4c0e-bc85-cc7bfe895239`）：REPO 改为新路径；push / PR 改为 `chanity256/Switchyard`；SD4.3 基线同步到执行时 AGENTS.md；核查 memory 中操作性旧路径 | ReadAutomation 读回确认两份 prompt 的旧目录路径、旧 fork URL、旧测试基线零残留；memory 无会影响下次 run 的旧路径；在 2026-12-07 09:00 前完成 | [ ] |
