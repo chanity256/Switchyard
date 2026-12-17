@@ -53,6 +53,8 @@ ingestion:
   image_captioner:
     enabled: false           # true 时经 Vision LLM 生成图片 caption（失败保留 image_refs 不阻塞）
     prompt_path: config/prompts/image_captioning.txt
+    inject_into_text: true   # MRI4：启用且产出描述时把 caption 注入 chunk 正文（[图片描述: ...]），可被检索；false 时正文与基线一致
+    max_caption_chars: 500   # 注入正文的单条描述长度上限（超出截断加省略号；metadata 存原文）
   batch_size: 32             # 编码批大小（C10 BatchProcessor：每批一次底层调用）
   # 以下三个子节可选，整体或单字段缺失均走默认值（见 docs/frozen/04_INGESTION_ROBUSTNESS_SPEC_frozen.md 第 6 章）。
   # source_filters:            # 目录扫描 include/exclude（IR7，设计见该规格 3.8；缺省即下方默认值）

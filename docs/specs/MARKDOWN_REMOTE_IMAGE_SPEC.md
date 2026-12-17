@@ -158,7 +158,7 @@ def _handle_md_image(self, match: re.Match[str], state: _ParseState) -> str:
 |------|-----------|----------|----------|
 | D1 | 立项门：远程抓取链路是否值得做 | **待执行**（MRI0） | MRI0 实测表落盘：抽样 ≥20 个真实远程图片，可下载率 ≥ 80%、单图 P95 ≤ 10 MiB、需登录态的比例可接受；不达标则止于 MRI0，回退结论「用户先本地化」写入 USAGE_GUIDE，MRI1–MRI3 不开工（MRI4 不受影响） |
 | D2 | 默认开关 | **代码缺省已定**：`ingestion.markdown.remote_images` 节缺失或 `enabled: false` = 基线；**`settings.yaml` 取值待裁决** | MRI0 后由用户裁决 `settings.yaml` 是否写 `enabled: true`（提案记录用户倾向开启；开启即接受 §8 外发） |
-| D3 | MRI4 归属与范围 | **建议本规格承接、可先行**；待用户确认 | 用户确认：注入对所有格式生效（含 PDF 内嵌图），新增 `ingestion.image_captioner.inject_into_text`（缺省 true，仅在 Captioner 启用且产出描述时生效） |
+| D3 | MRI4 归属与范围 | **已确认**（2026-12-16，用户裁决：本规格承接、可先行） | 已解除：注入对所有格式生效（含 PDF 内嵌图），新增 `ingestion.image_captioner.inject_into_text`（缺省 true，仅在 Captioner 启用且产出描述时生效） |
 | D4 | MRI6 索引扩列 | **待裁决**（可选） | 用户裁决是否给 `image_index` 加 `source_url` / `content_sha256` 可空列；不扩列时来源 URL 只在 `images[].position` 可查 |
 | D5 | SVG / BMP 处理 | **建议跳过并记原因**（不新增依赖） | MRI0 统计 SVG / BMP 占比；占比显著时另起提案评估转换依赖 |
 
@@ -323,7 +323,7 @@ ingestion:
 | MRI1 | 远程图片抓取 | 先补抓取器关闭时的 URL 回归用例；`RemoteImageFetcher` + loader 两趟处理落地；成功产物与本地图片同构（`ImageRef.position` 含 `source_url` / `remote: true`）；失败按 §3.3 记录；§3.2 安全边界单测全绿；`fetcher=None` 时既有 29 例不变 | 未开始 |
 | MRI2 | 引用语法补齐 | 引用式 `![alt][ref]` + 定义、HTML `<img src>`、行内 `![a](url "title")`、尖括号 `<url>` 均解析出图片目标；无定义引用保留原文；本地与远程目标都适用；离线单测覆盖 | 未开始 |
 | MRI3 | 抓取缓存与去重 | `data/cache/remote_images/` 内容寻址 + manifest；缓存命中零请求；TTL 过期重抓；同文档同内容只调一次 Vision；USAGE_GUIDE 写明手动清理 | 未开始 |
-| MRI4 | 描述注入正文（D3 确认后） | Captioner 按 §3.5 注入；`inject_into_text: false` 或 Captioner 关闭时正文逐字节不变；`max_caption_chars` 生效；注入时 `chunk_version` 追加 `/caption=inject`；PDF 内嵌图同样注入（有单测）；既有 Captioner / pipeline 测试语义不变 | 未开始 |
+| MRI4 | 描述注入正文（D3 确认后） | Captioner 按 §3.5 注入；`inject_into_text: false` 或 Captioner 关闭时正文逐字节不变；`max_caption_chars` 生效；注入时 `chunk_version` 追加 `/caption=inject`；PDF 内嵌图同样注入（有单测）；既有 Captioner / pipeline 测试语义不变 | 已完成（2026-12-16）：`ImageCaptionerConfig` 增 `inject_into_text`（缺省 true）/ `max_caption_chars`（缺省 500，正 int fail-fast）；caption 逐 id 字面追加到占位符后 `[IMAGE: {id}]\n[图片描述: ...]`，metadata（`image_captions` / `image_refs` / `images`）与 offsets 不变，正文截断、metadata 存原文；`chunk_version` auto 值在 enabled+inject 时追加 `/caption=inject`；`image_captioner` 节未知键报 `ConfigError`（对齐 ragas 先例）；新增 `tests/unit/test_image_captioner_inject.py` 9 例 + `test_ingestion_config.py` 8 例；既有 fallback 15 例、pipeline、loader 语义不变；CI 等价禁网全量全绿、红线 0 违规 |
 | MRI5 | 配置节与隐私口径 | `settings.py` 配置模型 + 校验 + 未知键报错；`settings.yaml` 按 D2 裁决写入（裁决前以注释块呈现，同 `ocr` 节）；缺省节行为与基线一致 | 未开始 |
 | MRI6 | 索引扩列（D4 门控） | `image_index` 加 `source_url` / `content_sha256` 可空列，`ALTER TABLE ... ADD COLUMN` 幂等迁移；旧库平滑升级、旧行为 NULL；`list_images` 兼容 | 未开始 |
 | MRI7 | 门控真实冒烟与检索指标 | `RAG_MARKDOWN_REMOTE_IMAGE_INTEGRATION=1` 冒烟通过；记录抓取成功率 / 延迟 / Vision token；MRI0 题集在注入前后的 hit_rate / MRR 对比落盘；默认 skip | 未开始 |

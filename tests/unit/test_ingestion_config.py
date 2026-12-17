@@ -211,3 +211,81 @@ def test_source_filters_invalid_values_fail_fast(tmp_path: Path, section: str, f
 
 def test_source_filters_default_exclude_semantics_locked():
     assert IngestionSourceFiltersConfig().exclude_patterns == _DEFAULT_EXCLUDE
+
+
+# ---------------------------------------------------------------------------
+# MRI4：image_captioner.inject_into_text / max_caption_chars 与 chunk_version 追加段
+# ---------------------------------------------------------------------------
+
+
+def test_image_captioner_new_keys_defaults(tmp_path: Path):
+    captioner = load_settings(_write(tmp_path, "")).ingestion.image_captioner
+    assert captioner.enabled is False
+    assert captioner.inject_into_text is True
+    assert captioner.max_caption_chars == 500
+    assert captioner.extra == {}
+
+
+def test_image_captioner_new_keys_parse(tmp_path: Path):
+    yaml_text = (
+        "ingestion:\n"
+        "  image_captioner:\n"
+        "    enabled: true\n"
+        "    inject_into_text: false\n"
+        "    max_caption_chars: 200\n"
+    )
+    captioner = load_settings(_write(tmp_path, yaml_text)).ingestion.image_captioner
+    assert captioner.enabled is True
+    assert captioner.inject_into_text is False
+    assert captioner.max_caption_chars == 200
+
+
+@pytest.mark.parametrize(
+    "section,fragment",
+    [
+        ("ingestion:\n  image_captioner:\n    max_caption_chars: 0\n", "max_caption_chars"),
+        ("ingestion:\n  image_captioner:\n    max_caption_chars: -5\n", "max_caption_chars"),
+        ("ingestion:\n  image_captioner:\n    max_caption_chars: 1.5\n", "max_caption_chars"),
+        ("ingestion:\n  image_captioner:\n    max_caption_chars: true\n", "max_caption_chars"),
+        ("ingestion:\n  image_captioner:\n    unknown_key: 1\n", "unknown keys"),
+    ],
+)
+def test_image_captioner_invalid_values_fail_fast(tmp_path: Path, section: str, fragment: str):
+    with pytest.raises(ConfigError, match=fragment):
+        load_settings(_write(tmp_path, section))
+
+
+def test_chunk_version_appends_caption_inject_when_effective(tmp_path: Path):
+    yaml_text = (
+        "splitter:\n  chunk_size: 800\n  chunk_overlap: 100\n"
+        "ingestion:\n  image_captioner:\n    enabled: true\n    inject_into_text: true\n"
+    )
+    settings = load_settings(_write(tmp_path, yaml_text))
+    assert resolve_ingestion_versions(settings)["chunk_version"] == (
+        "recursive/800/100/refine=rule/caption=inject"
+    )
+
+
+@pytest.mark.parametrize(
+    "captioner_yaml",
+    [
+        "",  # 默认关闭
+        "ingestion:\n  image_captioner:\n    enabled: true\n    inject_into_text: false\n",
+    ],
+)
+def test_chunk_version_no_append_when_injection_inactive(tmp_path: Path, captioner_yaml: str):
+    yaml_text = "splitter:\n  chunk_size: 800\n  chunk_overlap: 100\n" + captioner_yaml
+    settings = load_settings(_write(tmp_path, yaml_text))
+    assert resolve_ingestion_versions(settings)["chunk_version"] == (
+        "recursive/800/100/refine=rule"
+    )
+
+
+def test_chunk_version_explicit_override_not_appended(tmp_path: Path):
+    yaml_text = (
+        "ingestion:\n"
+        "  image_captioner:\n    enabled: true\n"
+        "  version_policy:\n    chunk_version: c1\n"
+    )
+    settings = load_settings(_write(tmp_path, yaml_text))
+    assert resolve_ingestion_versions(settings)["chunk_version"] == "c1"

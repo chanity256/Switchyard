@@ -13,6 +13,15 @@
 
 标记约定：全部图片成功 → 移除 ``has_unprocessed_images`` 且不设置；
 任一图片失败 → 置 True。无图片的 chunk 原样透传。
+
+**描述注入正文**（MRI4，MARKDOWN_REMOTE_IMAGE_SPEC §3.5，DEV_SPEC C7 契约）：
+``ingestion.image_captioner.inject_into_text``（默认 true）且启用时，成功
+生成的 caption 追加到 chunk 正文对应占位符之后
+（``[IMAGE: {id}]\\n[图片描述: {caption}]``），使 dense 与 BM25 可检索描述
+内容。注入发生在 split 之后，不破坏占位符原子性；``image_refs`` /
+``images`` / ``image_captions`` metadata 保持不变；``max_caption_chars``
+限制注入正文中的描述长度（超出截断加省略号，metadata 存原文）。
+``inject_into_text: false`` 或未产出 caption 时正文与基线逐字节一致。
 """
 
 from __future__ import annotations
@@ -54,6 +63,8 @@ class ImageCaptioner(BaseTransform):
         prompt: str | None = None,
     ) -> None:
         self._enabled = settings.ingestion.image_captioner.enabled
+        self._inject_into_text = settings.ingestion.image_captioner.inject_into_text
+        self._max_caption_chars = settings.ingestion.image_captioner.max_caption_chars
         self._logger = get_logger("switchyard.ingestion.image_captioner")
         self._vision_llm: BaseVisionLLM | None = vision_llm
         self._llm_unavailable_reason: str | None = None
@@ -184,7 +195,32 @@ class ImageCaptioner(BaseTransform):
             metadata["image_captions"] = captions
         if failures:
             metadata["has_unprocessed_images"] = True
-        return _copy(chunk, metadata), len(captions), failures
+        text = chunk.text
+        if captions and self._inject_into_text:
+            text = self._inject_captions(chunk.text, captions)
+        return _copy(chunk, metadata, text=text), len(captions), failures
+
+    def _inject_captions(self, text: str, captions: dict[str, str]) -> str:
+        """把 caption 追加到对应占位符之后（``[IMAGE: {id}]\\n[图片描述: ...]``）。
+
+        逐 id 字面替换，不误伤其他占位符；未在正文出现的 id 跳过（保持
+        metadata 契约不变）；注入不改动 ``start_offset`` / ``end_offset``
+        （保持注入前文档级近似语义，见规格 §3.5）。
+        """
+        for image_id, caption in captions.items():
+            placeholder = f"[IMAGE: {image_id}]"
+            if placeholder not in text:
+                continue
+            replacement = f"{placeholder}\n[图片描述: {self._truncate(caption)}]"
+            text = text.replace(placeholder, replacement)
+        return text
+
+    def _truncate(self, caption: str) -> str:
+        """注入正文的描述长度上限（超出截断加省略号；metadata 存原文）。"""
+        limit = self._max_caption_chars
+        if limit <= 0 or len(caption) <= limit:
+            return caption
+        return caption[:limit] + "…"
 
     @staticmethod
     def _image_context(text: str) -> str:
@@ -195,10 +231,10 @@ class ImageCaptioner(BaseTransform):
         return compact
 
 
-def _copy(chunk: Chunk, metadata: dict) -> Chunk:
+def _copy(chunk: Chunk, metadata: dict, *, text: str | None = None) -> Chunk:
     return Chunk(
         id=chunk.id,
-        text=chunk.text,
+        text=chunk.text if text is None else text,
         metadata=metadata,
         start_offset=chunk.start_offset,
         end_offset=chunk.end_offset,

@@ -215,10 +215,19 @@ class ImageCaptionerConfig:
     默认 ``enabled=False``（保留 image_refs 并标记
     ``has_unprocessed_images``，不阻塞 ingestion）；打开后经 Vision LLM
     生成 caption 写入 ``metadata["image_captions"]``，单图失败降级。
+
+    MRI4 描述注入（MARKDOWN_REMOTE_IMAGE_SPEC §3.5）：
+    ``inject_into_text=True``（默认）且启用时，成功生成的 caption 追加进
+    chunk 正文占位符之后（``[IMAGE: {id}]\\n[图片描述: {caption}]``），使描述
+    可被 dense / BM25 检索（DEV_SPEC C7 契约）；关闭时正文与基线逐字节一致。
+    ``max_caption_chars`` 限制注入正文的描述长度（超出截断加省略号），
+    metadata 中的 caption 不截断。
     """
 
     enabled: bool = False
     prompt_path: str = "config/prompts/image_captioning.txt"
+    inject_into_text: bool = True
+    max_caption_chars: int = 500
     extra: dict[str, Any] = field(default_factory=dict)
 
 
@@ -250,7 +259,8 @@ class IngestionVersionPolicyConfig:
     否则原样使用显式字符串：
 
     - ``parser_version``：``auto`` → 实际使用的 Loader 类名（未知时 ``unknown``）。
-    - ``chunk_version``：``auto`` → ``{splitter.provider}/{chunk_size}/{chunk_overlap}/refine={llm|rule}``。
+    - ``chunk_version``：``auto`` → ``{splitter.provider}/{chunk_size}/{chunk_overlap}/refine={llm|rule}``；
+      Captioner 启用且 ``inject_into_text`` 时追加 ``/caption=inject``（MRI4）。
     - ``embedding_version``：``auto`` → ``{embedding.provider}/{embedding.model}/{dimensions|default}``。
 
     ``on_embedding_mismatch``：``stale`` = 告警并跳过；``rebuild`` = 提示需全量重建
@@ -751,10 +761,26 @@ def _build_ingestion(sec: dict[str, Any]) -> IngestionConfig:
     ic_sec = sec.get("image_captioner") or {}
     if not isinstance(ic_sec, dict):
         raise ConfigError("config section 'ingestion.image_captioner' must be a mapping")
+    raw_max_caption = _opt(ic_sec, "max_caption_chars", 500)
+    if (
+        not isinstance(raw_max_caption, int)
+        or isinstance(raw_max_caption, bool)
+        or raw_max_caption < 1
+    ):
+        raise ConfigError(
+            "config field 'ingestion.image_captioner.max_caption_chars' must be a positive integer"
+        )
+    ic_known = {"enabled", "prompt_path", "inject_into_text", "max_caption_chars"}
+    unknown_ic = {k for k in ic_sec if k not in ic_known}
+    if unknown_ic:
+        raise ConfigError(
+            f"invalid field: ingestion.image_captioner unknown keys {sorted(unknown_ic)}"
+        )
     captioner = ImageCaptionerConfig(
         enabled=bool(_opt(ic_sec, "enabled", False)),
         prompt_path=_opt(ic_sec, "prompt_path", "config/prompts/image_captioning.txt"),
-        extra=_extra(ic_sec, {"enabled", "prompt_path"}),
+        inject_into_text=bool(_opt(ic_sec, "inject_into_text", True)),
+        max_caption_chars=raw_max_caption,
     )
     raw_batch_size = _opt(sec, "batch_size", 32)
     if not isinstance(raw_batch_size, int) or isinstance(raw_batch_size, bool) or raw_batch_size < 1:
@@ -991,6 +1017,11 @@ def resolve_ingestion_versions(
         chunk = (
             f"{splitter.provider}/{splitter.chunk_size}/{splitter.chunk_overlap}/refine={refine}"
         )
+        # MRI4：描述注入改变 chunk 正文产物，配置层面生效即追加段，让
+        # version_policy 能区分新旧混库（注入只在 Captioner 实际产出描述时发生）。
+        captioner = settings.ingestion.image_captioner
+        if captioner.enabled and captioner.inject_into_text:
+            chunk = f"{chunk}/caption=inject"
     embedding = policy.embedding_version
     if embedding == VERSION_AUTO:
         emb = settings.embedding
