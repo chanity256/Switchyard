@@ -55,6 +55,24 @@ ingestion:
     prompt_path: config/prompts/image_captioning.txt
     inject_into_text: true   # MRI4：启用且产出描述时把 caption 注入 chunk 正文（[图片描述: ...]），可被检索；false 时正文与基线一致
     max_caption_chars: 500   # 注入正文的单条描述长度上限（超出截断加省略号；metadata 存原文）
+  # Markdown 远程图片抓取（MRI1/MRI5，设计见 docs/specs/MARKDOWN_REMOTE_IMAGE_SPEC.md §3.2/3.6）。
+  # 隐私提示（规格 §8）：enabled: true 时摄取一篇 MD 会向图片所在第三方图床发起 GET，
+  # 暴露本机出口 IP / User-Agent / 请求时间；不发 Referer、不带 Cookie / Authorization。
+  # 代码缺省 enabled=false（节缺失 = 基线，URL 原样保留）；此处按 D2 用户裁决（2026-12-16）默认开启。
+  # 存量语料不自动重摄，需 scripts/ingest.py --force 才获益；需登录态/签名过期的图床不受支持（401/403 记原因）。
+  markdown:
+    remote_images:
+      enabled: true          # D2 裁决（2026-12-16）：默认开启；设回 false 即完全离线路径
+      max_bytes: 10485760    # 单图 10 MiB，流式读取超出即中止（不信 Content-Length）
+      connect_timeout_s: 10
+      timeout_s: 30
+      max_redirects: 3
+      max_images_per_doc: 200  # 超出部分保留原文并记 per_doc_limit
+      concurrency: 4
+      allow_private_hosts: false  # true 放开内网图床（SSRF 边界，谨慎）
+      allowed_hosts: []      # 空 = 不限制（仍受 allow_private_hosts 约束）
+      cache_dir: data/cache/remote_images  # MRI3 缓存落地后消费（先入模型）
+      cache_ttl_days: 30     # MRI3 缓存落地后消费（先入模型）
   batch_size: 32             # 编码批大小（C10 BatchProcessor：每批一次底层调用）
   # 以下三个子节可选，整体或单字段缺失均走默认值（见 docs/frozen/04_INGESTION_ROBUSTNESS_SPEC_frozen.md 第 6 章）。
   # source_filters:            # 目录扫描 include/exclude（IR7，设计见该规格 3.8；缺省即下方默认值）

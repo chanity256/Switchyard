@@ -303,6 +303,7 @@ class IngestionPipeline:
                 document = loader.load(source)
                 image_count = len(document.image_refs)
                 ocr_details = self._ocr_trace_details(loader)
+                remote_details = self._remote_image_trace_details(loader)
                 trace.record_stage(
                     STAGE_LOAD,
                     method="pipeline",
@@ -311,6 +312,7 @@ class IngestionPipeline:
                         "text_length": len(document.text),
                         "images": image_count,
                         **({"ocr": ocr_details} if ocr_details is not None else {}),
+                        **({"remote_images": remote_details} if remote_details is not None else {}),
                     },
                 )
                 if ocr_details is not None and ocr_details.get("fallback_used"):
@@ -727,6 +729,7 @@ class IngestionPipeline:
                 loader = MarkdownLoader(
                     vault_root=str(Path(source).parent),
                     images_root=str(self._image_storage.images_root),
+                    fetcher=self._remote_image_fetcher(),
                 )
         if loader is not None:
             if suffix in _MARKDOWN_EXTENSIONS:
@@ -741,6 +744,37 @@ class IngestionPipeline:
             f"no loader registered for extension {suffix!r} (supported: {sorted(_SUPPORTED_EXTENSIONS)})",
             stage=STAGE_LOAD,
         )
+
+    def _remote_image_fetcher(self):
+        """按需构造远程图片抓取器（MRI1）；未启用时返回 ``None``（基线行为）。
+
+        抓取器在 pipeline 生命周期内惰性单例，跨多次 ``load`` 复用连接池。
+        """
+        if not self._settings.ingestion.markdown.remote_images.enabled:
+            return None
+        fetcher = getattr(self, "_remote_fetcher", None)
+        if fetcher is None:
+            from libs.loader.remote_image_fetcher import RemoteImageFetcher
+
+            cfg = self._settings.ingestion.markdown.remote_images
+            fetcher = RemoteImageFetcher(
+                max_bytes=cfg.max_bytes,
+                connect_timeout_s=cfg.connect_timeout_s,
+                timeout_s=cfg.timeout_s,
+                max_redirects=cfg.max_redirects,
+                max_images_per_doc=cfg.max_images_per_doc,
+                concurrency=cfg.concurrency,
+                allow_private_hosts=cfg.allow_private_hosts,
+                allowed_hosts=cfg.allowed_hosts,
+            )
+            self._remote_fetcher = fetcher
+        return fetcher
+
+    @staticmethod
+    def _remote_image_trace_details(loader: BaseLoader) -> dict[str, int] | None:
+        """load 阶段 trace 的远程抓取统计（MRI1 §3.3）；无统计时不出该键。"""
+        stats = getattr(loader, "last_remote_stats", None)
+        return dict(stats) if stats else None
 
     def _build_pdf_loader(self) -> PdfLoader:
         """构造 PdfLoader；`ingestion.ocr.enabled` 时装配 OCR 兜底（OCR3）。

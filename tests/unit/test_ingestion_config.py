@@ -289,3 +289,90 @@ def test_chunk_version_explicit_override_not_appended(tmp_path: Path):
     )
     settings = load_settings(_write(tmp_path, yaml_text))
     assert resolve_ingestion_versions(settings)["chunk_version"] == "c1"
+
+
+# ---------------------------------------------------------------------------
+# MRI1/MRI5：ingestion.markdown.remote_images 配置解析
+# ---------------------------------------------------------------------------
+
+
+def test_markdown_section_missing_uses_defaults(tmp_path: Path):
+    markdown = load_settings(_write(tmp_path, "")).ingestion.markdown
+    assert markdown.extra == {}
+    ri = markdown.remote_images
+    assert ri.enabled is False  # 代码缺省 = 基线（settings.yaml 按 D2 另行裁决）
+    assert ri.max_bytes == 10 * 1024 * 1024
+    assert ri.connect_timeout_s == 10.0
+    assert ri.timeout_s == 30.0
+    assert ri.max_redirects == 3
+    assert ri.max_images_per_doc == 200
+    assert ri.concurrency == 4
+    assert ri.allow_private_hosts is False
+    assert ri.allowed_hosts == []
+    assert ri.cache_dir == "data/cache/remote_images"
+    assert ri.cache_ttl_days == 30
+
+
+def test_markdown_remote_images_parse_explicit_values(tmp_path: Path):
+    yaml_text = (
+        "ingestion:\n"
+        "  markdown:\n"
+        "    remote_images:\n"
+        "      enabled: true\n"
+        "      max_bytes: 1024\n"
+        "      connect_timeout_s: 5\n"
+        "      timeout_s: 15.5\n"
+        "      max_redirects: 0\n"
+        "      max_images_per_doc: 10\n"
+        "      concurrency: 1\n"
+        "      allow_private_hosts: true\n"
+        "      allowed_hosts: ['cdn.example.com', 'pics.example.com']\n"
+        "      cache_dir: /tmp/cache\n"
+        "      cache_ttl_days: 7\n"
+    )
+    ri = load_settings(_write(tmp_path, yaml_text)).ingestion.markdown.remote_images
+    assert ri.enabled is True
+    assert ri.max_bytes == 1024
+    assert ri.connect_timeout_s == 5.0
+    assert ri.timeout_s == 15.5
+    assert ri.max_redirects == 0
+    assert ri.max_images_per_doc == 10
+    assert ri.concurrency == 1
+    assert ri.allow_private_hosts is True
+    assert ri.allowed_hosts == ["cdn.example.com", "pics.example.com"]
+    assert ri.cache_dir == "/tmp/cache"
+    assert ri.cache_ttl_days == 7
+
+
+@pytest.mark.parametrize(
+    "section,fragment",
+    [
+        ("ingestion:\n  markdown: 3\n", "ingestion.markdown"),
+        ("ingestion:\n  markdown:\n    remote_images: 'x'\n", "ingestion.markdown.remote_images"),
+        ("ingestion:\n  markdown:\n    remote_images:\n      unknown_key: 1\n", "unknown keys"),
+        ("ingestion:\n  markdown:\n    remote_images:\n      max_bytes: 0\n", "max_bytes"),
+        ("ingestion:\n  markdown:\n    remote_images:\n      max_bytes: -1\n", "max_bytes"),
+        ("ingestion:\n  markdown:\n    remote_images:\n      max_bytes: true\n", "max_bytes"),
+        ("ingestion:\n  markdown:\n    remote_images:\n      connect_timeout_s: 0\n", "connect_timeout_s"),
+        ("ingestion:\n  markdown:\n    remote_images:\n      timeout_s: -1\n", "timeout_s"),
+        ("ingestion:\n  markdown:\n    remote_images:\n      max_redirects: -1\n", "max_redirects"),
+        ("ingestion:\n  markdown:\n    remote_images:\n      max_images_per_doc: 0\n", "max_images_per_doc"),
+        ("ingestion:\n  markdown:\n    remote_images:\n      concurrency: 0\n", "concurrency"),
+        ("ingestion:\n  markdown:\n    remote_images:\n      allowed_hosts: 'cdn.example.com'\n", "allowed_hosts"),
+        ("ingestion:\n  markdown:\n    remote_images:\n      allowed_hosts: ['']\n", "allowed_hosts"),
+        ("ingestion:\n  markdown:\n    remote_images:\n      cache_dir: ''\n", "cache_dir"),
+        ("ingestion:\n  markdown:\n    remote_images:\n      cache_ttl_days: -1\n", "cache_ttl_days"),
+    ],
+)
+def test_markdown_remote_images_invalid_values_fail_fast(
+    tmp_path: Path, section: str, fragment: str
+):
+    with pytest.raises(ConfigError, match=fragment):
+        load_settings(_write(tmp_path, section))
+
+
+def test_repo_settings_yaml_remote_images_enabled_per_d2():
+    """D2 用户裁决（2026-12-16）：仓库 settings.yaml 默认开启远程图片抓取。"""
+    repo_root = Path(__file__).resolve().parents[2]
+    ri = load_settings(repo_root / "config" / "settings.yaml").ingestion.markdown.remote_images
+    assert ri.enabled is True

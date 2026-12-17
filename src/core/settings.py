@@ -38,6 +38,8 @@ __all__ = [
     "ChunkRefinerConfig",
     "MetadataEnricherConfig",
     "ImageCaptionerConfig",
+    "MarkdownConfig",
+    "MarkdownRemoteImagesConfig",
     "IngestionConfig",
     "IngestionRetryConfig",
     "IngestionVersionPolicyConfig",
@@ -326,12 +328,49 @@ class IngestionOcrConfig:
 
 
 @dataclass
+class MarkdownRemoteImagesConfig:
+    """Markdown 远程图片抓取配置（MRI1/MRI5，可选节，缺省 = 基线）。
+
+    代码缺省 ``enabled=False``：配置节缺失时 MarkdownLoader 行为与基线
+    逐字节一致（URL 引用原样保留，IR7.2 口径）；``settings.yaml`` 取值按
+    D2 用户裁决写 ``enabled: true``。安全边界与失败语义见
+    MARKDOWN_REMOTE_IMAGE_SPEC §3.2/§3.3。
+
+    ``cache_dir`` / ``cache_ttl_days`` 由 MRI3 缓存落地消费，先入模型。
+    """
+
+    enabled: bool = False
+    max_bytes: int = 10 * 1024 * 1024
+    connect_timeout_s: float = 10.0
+    timeout_s: float = 30.0
+    max_redirects: int = 3
+    max_images_per_doc: int = 200
+    concurrency: int = 4
+    allow_private_hosts: bool = False
+    allowed_hosts: list[str] = field(default_factory=list)
+    cache_dir: str = "data/cache/remote_images"
+    cache_ttl_days: int = 30
+    extra: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
+class MarkdownConfig:
+    """``ingestion.markdown`` 子节（MRI1/MRI5，可选节）。"""
+
+    remote_images: MarkdownRemoteImagesConfig = field(
+        default_factory=MarkdownRemoteImagesConfig
+    )
+    extra: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
 class IngestionConfig:
     """Ingestion Pipeline 配置（可选节，缺失时走默认值）。"""
 
     chunk_refiner: ChunkRefinerConfig = field(default_factory=ChunkRefinerConfig)
     metadata_enricher: MetadataEnricherConfig = field(default_factory=MetadataEnricherConfig)
     image_captioner: ImageCaptionerConfig = field(default_factory=ImageCaptionerConfig)
+    markdown: MarkdownConfig = field(default_factory=MarkdownConfig)
     # 编码批大小（C10 BatchProcessor 使用；批次内单次调用底层 provider）。
     batch_size: int = 32
     retry: IngestionRetryConfig = field(default_factory=IngestionRetryConfig)
@@ -782,6 +821,97 @@ def _build_ingestion(sec: dict[str, Any]) -> IngestionConfig:
         inject_into_text=bool(_opt(ic_sec, "inject_into_text", True)),
         max_caption_chars=raw_max_caption,
     )
+    md_sec = sec.get("markdown") or {}
+    if not isinstance(md_sec, dict):
+        raise ConfigError("config section 'ingestion.markdown' must be a mapping")
+    ri_sec = md_sec.get("remote_images") or {}
+    if not isinstance(ri_sec, dict):
+        raise ConfigError("config section 'ingestion.markdown.remote_images' must be a mapping")
+    ri_known = {
+        "enabled", "max_bytes", "connect_timeout_s", "timeout_s", "max_redirects",
+        "max_images_per_doc", "concurrency", "allow_private_hosts", "allowed_hosts",
+        "cache_dir", "cache_ttl_days",
+    }
+    unknown_ri = {k for k in ri_sec if k not in ri_known}
+    if unknown_ri:
+        raise ConfigError(
+            "invalid field: ingestion.markdown.remote_images unknown keys "
+            f"{sorted(unknown_ri)}"
+        )
+    raw_max_bytes = _opt(ri_sec, "max_bytes", MarkdownRemoteImagesConfig.max_bytes)
+    if (
+        not isinstance(raw_max_bytes, int)
+        or isinstance(raw_max_bytes, bool)
+        or raw_max_bytes < 1
+    ):
+        raise ConfigError(
+            "config field 'ingestion.markdown.remote_images.max_bytes' must be a positive integer"
+        )
+    raw_connect_timeout = _opt(
+        ri_sec, "connect_timeout_s", MarkdownRemoteImagesConfig.connect_timeout_s
+    )
+    raw_timeout = _opt(ri_sec, "timeout_s", MarkdownRemoteImagesConfig.timeout_s)
+    for name, value in (
+        ("connect_timeout_s", raw_connect_timeout),
+        ("timeout_s", raw_timeout),
+    ):
+        if not isinstance(value, (int, float)) or isinstance(value, bool) or value <= 0:
+            raise ConfigError(
+                f"config field 'ingestion.markdown.remote_images.{name}' must be a positive number"
+            )
+    raw_max_redirects = _opt(ri_sec, "max_redirects", MarkdownRemoteImagesConfig.max_redirects)
+    if not isinstance(raw_max_redirects, int) or isinstance(raw_max_redirects, bool) or raw_max_redirects < 0:
+        raise ConfigError(
+            "config field 'ingestion.markdown.remote_images.max_redirects' must be a non-negative integer"
+        )
+    raw_max_images = _opt(
+        ri_sec, "max_images_per_doc", MarkdownRemoteImagesConfig.max_images_per_doc
+    )
+    if not isinstance(raw_max_images, int) or isinstance(raw_max_images, bool) or raw_max_images < 1:
+        raise ConfigError(
+            "config field 'ingestion.markdown.remote_images.max_images_per_doc' "
+            "must be a positive integer"
+        )
+    raw_concurrency = _opt(ri_sec, "concurrency", MarkdownRemoteImagesConfig.concurrency)
+    if not isinstance(raw_concurrency, int) or isinstance(raw_concurrency, bool) or raw_concurrency < 1:
+        raise ConfigError(
+            "config field 'ingestion.markdown.remote_images.concurrency' must be a positive integer"
+        )
+    raw_allowed_hosts = _opt(ri_sec, "allowed_hosts", [])
+    if not isinstance(raw_allowed_hosts, list) or not all(
+        isinstance(h, str) and h.strip() for h in raw_allowed_hosts
+    ):
+        raise ConfigError(
+            "config field 'ingestion.markdown.remote_images.allowed_hosts' must be a "
+            "list of non-empty strings"
+        )
+    raw_cache_dir = _opt(ri_sec, "cache_dir", MarkdownRemoteImagesConfig.cache_dir)
+    if not isinstance(raw_cache_dir, str) or not raw_cache_dir.strip():
+        raise ConfigError(
+            "config field 'ingestion.markdown.remote_images.cache_dir' must be a non-empty string"
+        )
+    raw_cache_ttl = _opt(ri_sec, "cache_ttl_days", MarkdownRemoteImagesConfig.cache_ttl_days)
+    if not isinstance(raw_cache_ttl, int) or isinstance(raw_cache_ttl, bool) or raw_cache_ttl < 0:
+        raise ConfigError(
+            "config field 'ingestion.markdown.remote_images.cache_ttl_days' "
+            "must be a non-negative integer"
+        )
+    markdown_config = MarkdownConfig(
+        remote_images=MarkdownRemoteImagesConfig(
+            enabled=bool(_opt(ri_sec, "enabled", False)),
+            max_bytes=raw_max_bytes,
+            connect_timeout_s=float(raw_connect_timeout),
+            timeout_s=float(raw_timeout),
+            max_redirects=raw_max_redirects,
+            max_images_per_doc=raw_max_images,
+            concurrency=raw_concurrency,
+            allow_private_hosts=bool(_opt(ri_sec, "allow_private_hosts", False)),
+            allowed_hosts=[str(h) for h in raw_allowed_hosts],
+            cache_dir=raw_cache_dir,
+            cache_ttl_days=raw_cache_ttl,
+        ),
+        extra=_extra(md_sec, {"remote_images"}),
+    )
     raw_batch_size = _opt(sec, "batch_size", 32)
     if not isinstance(raw_batch_size, int) or isinstance(raw_batch_size, bool) or raw_batch_size < 1:
         raise ConfigError("config field 'ingestion.batch_size' must be a positive integer")
@@ -789,6 +919,7 @@ def _build_ingestion(sec: dict[str, Any]) -> IngestionConfig:
         chunk_refiner=refiner,
         metadata_enricher=enricher,
         image_captioner=captioner,
+        markdown=markdown_config,
         batch_size=raw_batch_size,
         retry=_build_ingestion_retry(sec.get("retry")),
         version_policy=_build_ingestion_version_policy(sec.get("version_policy")),
@@ -797,8 +928,8 @@ def _build_ingestion(sec: dict[str, Any]) -> IngestionConfig:
         extra=_extra(
             sec,
             {
-                "chunk_refiner", "metadata_enricher", "image_captioner", "batch_size",
-                "retry", "version_policy", "source_filters", "ocr",
+                "chunk_refiner", "metadata_enricher", "image_captioner", "markdown",
+                "batch_size", "retry", "version_policy", "source_filters", "ocr",
             },
         ),
     )

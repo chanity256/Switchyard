@@ -46,9 +46,13 @@ from core.types import (
     make_image_id,
 )
 from libs.loader.base_loader import BaseLoader
+from libs.loader.remote_image_fetcher import FetchResult, RemoteImageFetcher
 from observability.logger import get_logger
 
 __all__ = ["MarkdownLoader", "MarkdownLoaderError"]
+
+#: 远程图片占位 token（第 1 趟挂起、第 2 趟必被替换；``\\x00`` 不出现在合法 UTF-8 正文）。
+_REMOTE_TOKEN_TEMPLATE = "\x00MRI-REMOTE-{index}\x00"
 
 # 流式读取块大小（与 pdf_loader / file_integrity 保持一致）。
 _CHUNK_SIZE = 64 * 1024
@@ -200,10 +204,20 @@ class _ParseState:
     embeds: list[str] = field(default_factory=list)
     image_refs: list[ImageRef] = field(default_factory=list)
     missing_image_refs: list[str] = field(default_factory=list)
+    # MRI1 远程图片两趟处理：第 1 趟按文档序分配 token 与 seq，第 2 趟批量替换。
+    remote_tokens: dict[str, dict[str, Any]] = field(default_factory=dict)
+    remote_counter: int = 0
+    image_fetch_errors: list[dict[str, str]] = field(default_factory=list)
 
     def add_unique(self, bucket: list[str], value: str) -> None:
         if value and value not in bucket:
             bucket.append(value)
+
+    def add_fetch_error(self, url: str, reason: str) -> None:
+        """同 (url, reason) 只记一条，避免同 URL 多处引用刷屏。"""
+        entry = {"url": url, "reason": reason}
+        if entry not in self.image_fetch_errors:
+            self.image_fetch_errors.append(entry)
 
 
 class MarkdownLoader(BaseLoader):
@@ -214,6 +228,9 @@ class MarkdownLoader(BaseLoader):
             根目录；缺省按 ``source`` 所在目录解析。
         images_root: 图片落盘根目录（对齐 ``PdfLoader`` 的
             ``{images_root}/{doc_hash}/{image_id}.{ext}`` 约定，默认 ``data/images``）。
+        fetcher: 远程图片抓取器（MRI1，缺省 ``None`` = 基线行为，URL 引用
+            原样保留）。传入时 ``http(s)://`` 图片经两趟处理下载落盘，产物与
+            本地图片同构；确定性口径见模块 docstring 与规格 §3.1。
     """
 
     def __init__(
@@ -221,9 +238,14 @@ class MarkdownLoader(BaseLoader):
         *,
         vault_root: str | None = None,
         images_root: str | None = None,
+        fetcher: RemoteImageFetcher | None = None,
     ) -> None:
         self._vault_root = Path(vault_root) if vault_root is not None else None
         self._images_root = Path(images_root) if images_root is not None else Path("data/images")
+        self._fetcher = fetcher
+        #: 最近一次 ``load`` 的远程抓取统计（pipeline 写入 load 阶段 trace；
+        #: ``fetcher=None`` 或无远程引用时为 ``None``）。
+        self.last_remote_stats: dict[str, int] | None = None
         self._logger = get_logger("switchyard.loader.markdown")
 
     # ------------------------------------------------------------------
@@ -253,6 +275,8 @@ class MarkdownLoader(BaseLoader):
 
         title = self._resolve_title(frontmatter, body, file_path)
         text = self._process_body(body, state)
+        if state.remote_tokens:
+            text = self._resolve_remote_images(text, state)
 
         metadata: dict[str, Any] = {
             "source_path": str(path),
@@ -272,6 +296,8 @@ class MarkdownLoader(BaseLoader):
             metadata["frontmatter_parse_error"] = True
         if state.missing_image_refs:
             metadata["missing_image_refs"] = state.missing_image_refs
+        if state.image_fetch_errors:
+            metadata["image_fetch_errors"] = state.image_fetch_errors
         if state.image_refs:
             self._backfill_offsets(text, state.image_refs)
             metadata["images"] = [ref.to_dict() for ref in state.image_refs]
@@ -362,20 +388,33 @@ class MarkdownLoader(BaseLoader):
     # ------------------------------------------------------------------
 
     def _handle_embed(self, match: re.Match[str], state: _ParseState) -> str:
-        """``![[target]]``：图片引用走图片链路，笔记引用不展开仅记录。"""
+        """``![[target]]``：图片引用走图片链路，笔记引用不展开仅记录。
+
+        fetcher 注入时 URL 形态的嵌入同样走远程抓取链路（``![[https://…]]``
+        不受本地扩展名白名单约束）；``fetcher=None`` 时保持基线行为（URL
+        目标按 vault 相对路径解析、文件缺失记 missing_image_refs）。
+        """
         original = match.group(0)
         target = match.group("embed_target").strip()
+        if (
+            self._fetcher is not None
+            and ("://" in target or target.startswith("//"))
+            and target.startswith(("http://", "https://", "//"))
+        ):
+            return self._handle_remote_image(target, original, state)
         if Path(target).suffix.lower() in IMAGE_EXTENSIONS:
             return self._resolve_image(target, original, state)
         state.add_unique(state.embeds, target)
         return original  # 笔记嵌入保留文本引用，不递归展开
 
     def _handle_md_image(self, match: re.Match[str], state: _ParseState) -> str:
-        """``![alt](path)``：本地图片引用走图片链路，其余保留原文。"""
+        """``![alt](path)``：本地图片走图片链路，远程 URL 走抓取链路，其余保留原文。"""
         original = match.group(0)
         target = match.group("md_path").strip()
-        if "://" in target:
-            return original  # 外部 URL 不做本地解析
+        if "://" in target or target.startswith("//"):
+            if self._fetcher is not None and target.startswith(("http://", "https://", "//")):
+                return self._handle_remote_image(target, original, state)
+            return original  # fetcher=None（基线）或其他协议：外部 URL 不做本地解析
         if Path(target).suffix.lower() in IMAGE_EXTENSIONS:
             return self._resolve_image(target, original, state)
         state.add_unique(state.embeds, target)  # 指向笔记的嵌入引用
@@ -395,6 +434,77 @@ class MarkdownLoader(BaseLoader):
             return match.group(0)
         state.add_unique(state.wikilinks, _strip_markdown_suffix(target))
         return display or match.group(0)
+
+    # ------------------------------------------------------------------
+    # 远程图片两趟处理（MRI1）
+    # ------------------------------------------------------------------
+
+    def _handle_remote_image(self, target: str, original: str, state: _ParseState) -> str:
+        """第 1 趟：按文档序分配占位 token 与 ``make_image_id`` 的 seq（确定性）。"""
+        assert self._fetcher is not None  # 调用方已保证
+        if len(state.remote_tokens) >= self._fetcher.max_images_per_doc:
+            self._logger.warning(
+                "remote image per-doc limit (%d) reached, keep as-is: %s",
+                self._fetcher.max_images_per_doc,
+                target,
+            )
+            state.add_fetch_error(target, "per_doc_limit")
+            return original
+        seq = state.remote_counter
+        state.remote_counter += 1
+        token = _REMOTE_TOKEN_TEMPLATE.format(index=seq)
+        state.remote_tokens[token] = {"original": original, "url": target, "seq": seq}
+        return token
+
+    def _resolve_remote_images(self, text: str, state: _ParseState) -> str:
+        """第 2 趟：批量抓取（同 URL 去重）后按 token 替换，失败降级不阻塞。"""
+        assert self._fetcher is not None
+        urls = [entry["url"] for entry in state.remote_tokens.values()]
+        results = self._fetcher.fetch_batch(urls)
+        self.last_remote_stats = dict(getattr(self._fetcher, "last_stats", None) or {})
+        for token, entry in state.remote_tokens.items():
+            result: FetchResult = results[entry["url"]]
+            if not result.ok:
+                reason = result.reason or "network_error"
+                self._logger.warning(
+                    "remote image fetch failed for %s (%s); kept as-is", entry["url"], reason
+                )
+                state.add_unique(state.missing_image_refs, entry["url"])
+                state.add_fetch_error(entry["url"], reason)
+                text = text.replace(token, entry["original"])
+                continue
+            try:
+                ref = self._store_remote_image(state.doc_hash, entry["seq"], entry["url"], result)
+            except Exception as exc:  # noqa: BLE001 - 单图落盘失败降级（对齐 C3 语义）
+                self._logger.warning("remote image store failed for %s: %s", entry["url"], exc)
+                state.add_unique(state.missing_image_refs, entry["url"])
+                state.add_fetch_error(entry["url"], "network_error")
+                text = text.replace(token, entry["original"])
+                continue
+            state.image_refs.append(ref)
+            text = text.replace(token, image_placeholder(ref.id))
+        return text
+
+    def _store_remote_image(
+        self, doc_hash: str, seq: int, url: str, result: FetchResult
+    ) -> ImageRef:
+        """远程图片字节落盘 ``{images_root}/{doc_hash}/``，产物与本地图片同构。
+
+        ``position`` 写入来源 URL 与远程标记（``ImageRef`` 六字段契约不变，
+        来源 URL 落既有 ``position`` dict）；``page`` 保持 ``None``（Markdown
+        无分页语义，与 ``_store_image`` 一致）。
+        """
+        image_id = make_image_id(doc_hash, 0, seq)
+        out_dir = self._images_root / doc_hash
+        out_dir.mkdir(parents=True, exist_ok=True)
+        out_path = out_dir / f"{image_id}.{result.ext}"
+        out_path.write_bytes(result.data or b"")
+        return ImageRef(
+            id=image_id,
+            path=str(out_path),
+            page=None,
+            position={"source_url": url, "remote": True},
+        )
 
     def _resolve_image(self, target: str, original: str, state: _ParseState) -> str:
         """按 vault_root 解析图片引用：存在 → 占位符 + 落盘；缺失 → 保留原文并记录。"""
