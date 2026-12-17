@@ -156,11 +156,11 @@ def _handle_md_image(self, match: re.Match[str], state: _ParseState) -> str:
 
 | 编号 | 决策 / 门 | 当前状态 | 解除条件 |
 |------|-----------|----------|----------|
-| D1 | 立项门：远程抓取链路是否值得做 | **待执行**（MRI0） | MRI0 实测表落盘：抽样 ≥20 个真实远程图片，可下载率 ≥ 80%、单图 P95 ≤ 10 MiB、需登录态的比例可接受；不达标则止于 MRI0，回退结论「用户先本地化」写入 USAGE_GUIDE，MRI1–MRI3 不开工（MRI4 不受影响） |
-| D2 | 默认开关 | **代码缺省已定**：`ingestion.markdown.remote_images` 节缺失或 `enabled: false` = 基线；**`settings.yaml` 取值待裁决** | MRI0 后由用户裁决 `settings.yaml` 是否写 `enabled: true`（提案记录用户倾向开启；开启即接受 §8 外发） |
+| D1 | 立项门：远程抓取链路是否值得做 | **已通过**（2026-12-16，MRI0 实测，见 [markdown-remote-image-mri0.md](../analysis/markdown-remote-image-mri0.md)） | 已解除：可下载率 92% ≥ 80%、P95 4.84 MiB ≤ 10 MiB、需登录态 0%；MRI1–MRI3 开工 |
+| D2 | 默认开关 | **已裁决**（2026-12-16，用户）：仓库 `settings.yaml` 写 `enabled: true`（附 §8 隐私提示注释块，同 `ocr` 节形式）；**代码缺省不变仍为 false** | MRI5 落配置节时按此执行；存量语料需 `--force` 重摄才获益（§3.7） |
 | D3 | MRI4 归属与范围 | **已确认**（2026-12-16，用户裁决：本规格承接、可先行） | 已解除：注入对所有格式生效（含 PDF 内嵌图），新增 `ingestion.image_captioner.inject_into_text`（缺省 true，仅在 Captioner 启用且产出描述时生效） |
 | D4 | MRI6 索引扩列 | **待裁决**（可选） | 用户裁决是否给 `image_index` 加 `source_url` / `content_sha256` 可空列；不扩列时来源 URL 只在 `images[].position` 可查 |
-| D5 | SVG / BMP 处理 | **建议跳过并记原因**（不新增依赖） | MRI0 统计 SVG / BMP 占比；占比显著时另起提案评估转换依赖 |
+| D5 | SVG / BMP 处理 | **已裁定跳过并记原因**（2026-12-16，MRI0 实测：SVG 1/25 = 4%、BMP 0，占比不显著，不新增依赖） | 已解除：抓取时跳过并记 `unsupported_type` |
 
 ## 2. 核心目标与范围
 
@@ -319,7 +319,7 @@ ingestion:
 
 | 编号 | 任务 | 验收标准 | 状态 |
 |------|------|----------|------|
-| MRI0 | 立项门实测与图片题集（零代码或一次性脚本，不进 `src/`） | 对真实语料抽样 ≥20 个远程图片，落盘实测表：可下载率、需登录态比例、大小 P50 / P95、Content-Type 与 SVG / BMP 占比、签名 URL 占比、Vision 单图延迟与 token；构建 ≥15 题图片内容类问题集（与 golden set 不相交）；按 D1 门槛给出继续或回退结论 | 未开始 |
+| MRI0 | 立项门实测与图片题集（零代码或一次性脚本，不进 `src/`） | 对真实语料抽样 ≥20 个远程图片，落盘实测表：可下载率、需登录态比例、大小 P50 / P95、Content-Type 与 SVG / BMP 占比、签名 URL 占比、Vision 单图延迟与 token；构建 ≥15 题图片内容类问题集（与 golden set 不相交）；按 D1 门槛给出继续或回退结论 | 已完成（2026-12-16，经用户授权真实下载 + Vision）：抽样 25 个去重 URL（语料 29 MD / 98 处引用 / 94 去重，COS 图床 90 + api.ray.so 8），可下载率 92%（23/25）、P50 1.03 MiB / P95 4.84 MiB（max 5.66）、需登录态 0、签名 URL 0；失败 2 例均为 ray.so 动态生成（SVG / ICO）；Vision 20/20 成功，P50 13.4s、约 2.0K token/图（OpenCode Go，usage cost 0）；D1 判定**通过**、D5 维持跳过 SVG/BMP；实测表 + 20 题题集落盘 [markdown-remote-image-mri0.md](../analysis/markdown-remote-image-mri0.md) |
 | MRI1 | 远程图片抓取 | 先补抓取器关闭时的 URL 回归用例；`RemoteImageFetcher` + loader 两趟处理落地；成功产物与本地图片同构（`ImageRef.position` 含 `source_url` / `remote: true`）；失败按 §3.3 记录；§3.2 安全边界单测全绿；`fetcher=None` 时既有 29 例不变 | 未开始 |
 | MRI2 | 引用语法补齐 | 引用式 `![alt][ref]` + 定义、HTML `<img src>`、行内 `![a](url "title")`、尖括号 `<url>` 均解析出图片目标；无定义引用保留原文；本地与远程目标都适用；离线单测覆盖 | 未开始 |
 | MRI3 | 抓取缓存与去重 | `data/cache/remote_images/` 内容寻址 + manifest；缓存命中零请求；TTL 过期重抓；同文档同内容只调一次 Vision；USAGE_GUIDE 写明手动清理 | 未开始 |
