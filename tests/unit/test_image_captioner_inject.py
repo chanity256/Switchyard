@@ -62,12 +62,16 @@ def _image_chunk(
     image_ids: list[str] | None = None,
     doc_type: str = "markdown",
 ) -> Chunk:
-    """构造含 1..n 张真实图片文件的 chunk（metadata.images/image_refs 齐全）。"""
+    """构造含 1..n 张真实图片文件的 chunk（metadata.images/image_refs 齐全）。
+
+    每张图字节内容不同（MRI3 起同内容图会按内容哈希复用 caption，只调
+    一次 Vision；本夹具的「多图各自 caption」语义要求内容互异）。
+    """
     ids = image_ids or ["img_0"]
     images = []
-    for image_id in ids:
+    for index, image_id in enumerate(ids):
         img_path = tmp_path / f"{image_id}.png"
-        img_path.write_bytes(b"\x89PNG\r\n\x1a\nfakepng")
+        img_path.write_bytes(b"\x89PNG\r\n\x1a\nfakepng" + bytes([index]))
         # PDF 内嵌图形态：doc_type=pdf + page 字段；MD 形态：doc_type=markdown
         image = {"id": image_id, "path": str(img_path)}
         if doc_type == "pdf":

@@ -22,10 +22,16 @@
 ``images`` / ``image_captions`` metadata 保持不变；``max_caption_chars``
 限制注入正文中的描述长度（超出截断加省略号，metadata 存原文）。
 ``inject_into_text: false`` 或未产出 caption 时正文与基线逐字节一致。
+
+**同内容去重**（MRI3，MARKDOWN_REMOTE_IMAGE_SPEC §3.4）：同一次
+``transform`` 调用内按图片字节内容哈希复用已生成描述，相同内容的图片只调
+一次 Vision；每个 image_id 仍各自写入 metadata 与正文注入（位置语义不变）。
+跨文档不复用（上下文差异，规格 §2.2）。
 """
 
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
 from typing import Sequence
 
@@ -105,13 +111,19 @@ class ImageCaptioner(BaseTransform):
         out: list[Chunk] = []
         captioned = 0
         degraded = 0
+        deduped = 0
+        # MRI3：同一次 transform 内按图片字节内容哈希复用描述，同内容只调
+        # 一次 Vision（跨文档不复用——上下文差异，规格 §2.2）。
+        caption_cache: dict[str, str] = {}
         for chunk in chunks:
             image_refs = chunk.metadata.get("image_refs")
             if not image_refs:
                 out.append(chunk)
                 continue
             try:
-                new_chunk, ok_count, fail_count = self._caption_one(chunk)
+                new_chunk, ok_count, fail_count, dedup_count = self._caption_one(
+                    chunk, caption_cache
+                )
             except Exception as exc:
                 self._logger.warning("chunk %s caption failed, keep original: %s", chunk.id, exc)
                 metadata = dict(chunk.metadata)
@@ -130,6 +142,7 @@ class ImageCaptioner(BaseTransform):
                 continue
             captioned += ok_count
             degraded += fail_count
+            deduped += dedup_count
             out.append(new_chunk)
         if trace is not None:
             trace.record_stage(
@@ -140,6 +153,7 @@ class ImageCaptioner(BaseTransform):
                     "chunks_out": len(out),
                     "images_captioned": captioned,
                     "images_degraded": degraded,
+                    "images_deduped": deduped,
                     "enabled": self._enabled,
                 },
             )
@@ -149,8 +163,15 @@ class ImageCaptioner(BaseTransform):
     # 单 chunk 流程
     # ------------------------------------------------------------------
 
-    def _caption_one(self, chunk: Chunk) -> tuple[Chunk, int, int]:
-        """为单个含图 chunk 生成 caption，返回 (新 chunk, 成功数, 失败数)。"""
+    def _caption_one(
+        self, chunk: Chunk, caption_cache: dict[str, str] | None = None
+    ) -> tuple[Chunk, int, int, int]:
+        """为单个含图 chunk 生成 caption，返回 (新 chunk, 成功数, 失败数, 去重数)。
+
+        ``caption_cache``（内容哈希 → 描述）跨 chunk 复用：同一次 transform
+        内相同字节内容的图片只调一次 Vision（MRI3）；每个 image_id 仍写入
+        各自 chunk 的 metadata 与占位符注入（位置语义不变）。
+        """
         metadata = dict(chunk.metadata)
         image_refs = metadata.get("image_refs") or []
         images_by_id = {
@@ -161,12 +182,13 @@ class ImageCaptioner(BaseTransform):
         context = self._image_context(chunk.text)
         captions: dict[str, str] = {}
         failures = 0
+        deduped = 0
         if not self._enabled or self._vision_llm is None:
             # 降级模式：保留引用，只打标记。
             metadata["has_unprocessed_images"] = True
             if self._enabled and self._llm_unavailable_reason:
                 metadata["image_caption_fallback"] = self._llm_unavailable_reason
-            return _copy(chunk, metadata), 0, len(image_refs)
+            return _copy(chunk, metadata), 0, len(image_refs), 0
         for image_id in image_refs:
             ref = images_by_id.get(image_id)
             path = str(ref.get("path")) if ref else None
@@ -178,6 +200,12 @@ class ImageCaptioner(BaseTransform):
                 self._logger.warning("image %s file missing: %s", image_id, path)
                 failures += 1
                 continue
+            if caption_cache is not None:
+                content_sha = self._content_sha(path)
+                if content_sha is not None and content_sha in caption_cache:
+                    captions[image_id] = caption_cache[content_sha]
+                    deduped += 1
+                    continue
             try:
                 prompt = self._prompt.replace("{image_context}", context)
                 response = self._vision_llm.chat_with_image(prompt, path)
@@ -191,6 +219,8 @@ class ImageCaptioner(BaseTransform):
                 failures += 1
                 continue
             captions[image_id] = caption
+            if caption_cache is not None and content_sha is not None:
+                caption_cache[content_sha] = caption
         if captions:
             metadata["image_captions"] = captions
         if failures:
@@ -198,7 +228,15 @@ class ImageCaptioner(BaseTransform):
         text = chunk.text
         if captions and self._inject_into_text:
             text = self._inject_captions(chunk.text, captions)
-        return _copy(chunk, metadata, text=text), len(captions), failures
+        return _copy(chunk, metadata, text=text), len(captions), failures, deduped
+
+    def _content_sha(self, path: str) -> str | None:
+        """图片字节内容哈希（读取失败返回 None，调用方照常走 Vision）。"""
+        try:
+            return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+        except OSError as exc:
+            self._logger.debug("content hash failed for %s: %s", path, exc)
+            return None
 
     def _inject_captions(self, text: str, captions: dict[str, str]) -> str:
         """把 caption 追加到对应占位符之后（``[IMAGE: {id}]\\n[图片描述: ...]``）。

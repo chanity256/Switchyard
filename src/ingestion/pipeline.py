@@ -53,6 +53,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Iterator
 
+from core.project_root import resolve_data_path
 from core.settings import Settings, resolve_ingestion_versions
 from core.trace.persist import persist_trace
 from core.trace.trace_context import TRACE_TYPE_INGESTION, TraceContext
@@ -766,6 +767,10 @@ class IngestionPipeline:
                 concurrency=cfg.concurrency,
                 allow_private_hosts=cfg.allow_private_hosts,
                 allowed_hosts=cfg.allowed_hosts,
+                # MRI3：cache_dir 按项目根锚定（RA 口径，消费点解析；
+                # settings 解析层保持原始相对值，config 测试锁定该形态）。
+                cache_dir=str(resolve_data_path(cfg.cache_dir)),
+                cache_ttl_days=cfg.cache_ttl_days,
             )
             self._remote_fetcher = fetcher
         return fetcher

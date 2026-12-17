@@ -84,12 +84,14 @@ class FetchResult:
         data: 图片字节（成功时非 None）。
         ext: 魔数嗅探出的扩展名（成功时非空，保证 ``_EXT_TO_MIME`` 推断正确）。
         reason: 固定枚举失败原因（失败时非空）。
+        from_cache: 是否命中磁盘缓存（MRI3；网络下载为 ``False``）。
     """
 
     ok: bool
     data: bytes | None = None
     ext: str | None = None
     reason: str | None = None
+    from_cache: bool = False
 
 
 def _is_private_ip(ip_text: str) -> bool:
@@ -181,7 +183,11 @@ class _FetchTask:
 
 
 class RemoteImageFetcher:
-    """远程图片抓取器（同步接口、有界并发、同批 URL 去重）。"""
+    """远程图片抓取器（同步接口、有界并发、同批 URL 去重）。
+
+    注入 ``cache_dir`` 时启用磁盘缓存（MRI3）：命中零网络、TTL 过期重抓、
+    内容寻址 blob 跨 URL 共享；未注入时行为与 MRI1 基线一致。
+    """
 
     def __init__(
         self,
@@ -196,6 +202,8 @@ class RemoteImageFetcher:
         allowed_hosts: list[str] | None = None,
         transport: httpx.BaseTransport | None = None,
         resolver: Callable[[str], list[str]] | None = None,
+        cache_dir: str | None = None,
+        cache_ttl_days: int = 30,
     ) -> None:
         self._max_bytes = max_bytes
         self._max_redirects = max_redirects
@@ -217,6 +225,12 @@ class RemoteImageFetcher:
             max_redirects=max_redirects,
             headers={"User-Agent": _USER_AGENT},
         )
+        # MRI3 磁盘缓存：cache_dir 注入时启用（延迟导入避免与 cache 模块循环依赖）。
+        self._cache = None
+        if cache_dir:
+            from libs.loader.remote_image_cache import RemoteImageCache
+
+            self._cache = RemoteImageCache(cache_dir, cache_ttl_days=cache_ttl_days)
         #: 最近一次 ``fetch_batch`` 的统计（pipeline 写入 load 阶段 trace）。
         self.last_stats: dict[str, int] | None = None
 
@@ -248,19 +262,22 @@ class RemoteImageFetcher:
             }
             results = {url: future.result() for url, future in futures.items()}
         elapsed_ms = int((time.perf_counter() - started) * 1000)
-        downloaded = sum(1 for r in results.values() if r.ok)
+        cached = sum(1 for r in results.values() if r.ok and r.from_cache)
+        downloaded = sum(1 for r in results.values() if r.ok and not r.from_cache)
         self.last_stats = {
             "requested": len(results),
             "downloaded": downloaded,
-            "cached": 0,  # MRI3 缓存落地前恒 0
-            "failed": len(results) - downloaded,
+            "cached": cached,
+            "failed": len(results) - downloaded - cached,
             "elapsed_ms": elapsed_ms,
         }
         return results
 
     def close(self) -> None:
-        """关闭底层连接池（pipeline 生命周期结束时回收）。"""
+        """关闭底层连接池与缓存句柄（pipeline 生命周期结束时回收）。"""
         self._client.close()
+        if self._cache is not None:
+            self._cache.close()
 
     def __enter__(self) -> "RemoteImageFetcher":
         return self
@@ -280,7 +297,21 @@ class RemoteImageFetcher:
         return url
 
     def _fetch_one(self, url: str) -> FetchResult:
-        """抓取单个 URL：限额流式下载 + 魔数判型，失败转固定 reason 不抛出。"""
+        """抓取单个 URL：缓存优先（MRI3），未命中走限额流式下载 + 魔数判型。
+
+        失败转固定 reason 不抛出；仅成功结果写缓存（404 / 超时等下次重试）。
+        """
+        if self._cache is not None:
+            hit = self._cache.get(url)
+            if hit is not None:
+                return hit
+        result = self._download(url)
+        if result.ok and self._cache is not None:
+            self._cache.put(url, result)
+        return result
+
+    def _download(self, url: str) -> FetchResult:
+        """网络下载单图（原 ``_fetch_one`` 主体）。"""
         try:
             with self._client.stream("GET", url) as response:
                 if response.status_code != 200:
