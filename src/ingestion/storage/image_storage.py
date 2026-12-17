@@ -69,6 +69,7 @@ DEFAULT_DB_PATH = "data/db/image_index.db"
 DEFAULT_EXTENSION = ".png"
 
 #: spec 精确约定的索引表结构（与 DEV_SPEC 5.2 数据目录注释一致）。
+#: MRI6 扩列：``source_url`` / ``content_sha256`` 为可空列（旧行 / 本地图片为 NULL）。
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS image_index (
     image_id TEXT PRIMARY KEY,
@@ -76,11 +77,25 @@ CREATE TABLE IF NOT EXISTS image_index (
     collection TEXT,
     doc_hash TEXT,
     page_num INTEGER,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    source_url TEXT,
+    content_sha256 TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_collection ON image_index(collection);
 CREATE INDEX IF NOT EXISTS idx_doc_hash ON image_index(doc_hash);
 """
+
+#: MRI6 幂等迁移列：旧库缺列时逐个 ``ALTER TABLE ... ADD COLUMN``。
+_MIGRATION_COLUMNS = (
+    ("source_url", "TEXT"),
+    ("content_sha256", "TEXT"),
+)
+
+#: SELECT 列清单（列序与 ``ImageRecord.from_row`` 位置映射保持一致）。
+_SELECT_COLUMNS = (
+    "image_id, file_path, collection, doc_hash, page_num, created_at, "
+    "source_url, content_sha256"
+)
 
 #: image_id / 目录名中禁止出现的字符（路径分隔符，防目录逃逸）。
 _FORBIDDEN_ID_CHARS = ("/", "\\", os.sep, (os.altsep or ""))
@@ -101,6 +116,8 @@ class ImageRecord:
         doc_hash: 来源文档 SHA256（增量摄取与文档级删除的键）。
         page_num: 图片在原文档中的页码（可空）。
         created_at: 索引行写入时间（SQLite ``datetime('now')`` 格式）。
+        source_url: 远程来源 URL（可空；本地图片与 MRI6 前的旧行为 NULL）。
+        content_sha256: 图片字节 SHA256（可空；MRI6 前的旧行为 NULL）。
     """
 
     image_id: str
@@ -109,6 +126,8 @@ class ImageRecord:
     doc_hash: str | None = None
     page_num: int | None = None
     created_at: str | None = None
+    source_url: str | None = None
+    content_sha256: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         """可 JSON 序列化 dict。"""
@@ -119,6 +138,8 @@ class ImageRecord:
             "doc_hash": self.doc_hash,
             "page_num": self.page_num,
             "created_at": self.created_at,
+            "source_url": self.source_url,
+            "content_sha256": self.content_sha256,
         }
 
     @classmethod
@@ -136,6 +157,8 @@ class ImageRecord:
                 "doc_hash": values[3],
                 "page_num": values[4],
                 "created_at": values[5],
+                "source_url": values[6] if len(values) > 6 else None,
+                "content_sha256": values[7] if len(values) > 7 else None,
             }.get(name)
         return cls(
             image_id=str(getter("image_id")),
@@ -144,6 +167,8 @@ class ImageRecord:
             doc_hash=getter("doc_hash"),
             page_num=getter("page_num"),
             created_at=getter("created_at"),
+            source_url=getter("source_url"),
+            content_sha256=getter("content_sha256"),
         )
 
 
@@ -172,6 +197,7 @@ class ImageStorage:
             self._conn.execute("PRAGMA journal_mode=WAL")
             self._conn.execute("PRAGMA busy_timeout=5000")
             self._conn.executescript(_SCHEMA)
+            self._migrate_columns()
             self._conn.commit()
         except Exception:
             self._conn.close()
@@ -205,6 +231,8 @@ class ImageStorage:
         doc_hash: str | None = None,
         page_num: int | None = None,
         ext: str = DEFAULT_EXTENSION,
+        source_url: str | None = None,
+        content_sha256: str | None = None,
         trace: TraceContext | None = None,
     ) -> ImageRecord:
         """保存一张图片并登记索引（幂等：同 id 覆盖，不产生重复行）。
@@ -217,14 +245,21 @@ class ImageStorage:
             doc_hash: 来源文档 SHA256（索引列 + 目录回退键）。
             page_num: 图片页码（可选，非负整数）。
             ext: 文件扩展名（默认 ``.png``；自动补前导点）。
+            source_url: 远程来源 URL（MRI6 可空列；缺省 None）。
+            content_sha256: 图片字节 SHA256（MRI6 可空列；缺省 None）。
             trace: 可选追踪上下文（storage 阶段打点）。
+
+        Notes:
+            幂等覆盖按整行替换：不带 ``source_url`` / ``content_sha256``
+            的重复 put 会把旧行对应值覆写为 NULL。
 
         Returns:
             写入后的 ``ImageRecord``（含 ``created_at``，按库中回读值）。
 
         Raises:
             ImageStorageError: 输入违反契约（空/类型非法 id、data，
-                路径分隔符逃逸、非法 page_num/ext、目录键全缺）。
+                路径分隔符逃逸、非法 page_num/ext/source_url/content_sha256、
+                目录键全缺）。
         """
         started = time.perf_counter()
         self._validate_id_like(image_id, "image_id")
@@ -245,6 +280,9 @@ class ImageStorage:
         if page_num is not None:
             if isinstance(page_num, bool) or not isinstance(page_num, int) or page_num < 0:
                 raise ImageStorageError(f"page_num must be a non-negative int or None, got {page_num!r}")
+        for name, value in (("source_url", source_url), ("content_sha256", content_sha256)):
+            if value is not None and (not isinstance(value, str) or not value):
+                raise ImageStorageError(f"{name} must be a non-empty string or None, got {value!r}")
         ext = self._normalize_ext(ext)
         directory = collection if collection is not None else doc_hash
         out_dir = self._images_root / str(directory)
@@ -259,10 +297,11 @@ class ImageStorage:
             self._conn.execute(
                 """
                 INSERT OR REPLACE INTO image_index
-                    (image_id, file_path, collection, doc_hash, page_num, created_at)
-                VALUES (?, ?, ?, ?, ?, datetime('now'))
+                    (image_id, file_path, collection, doc_hash, page_num, created_at,
+                     source_url, content_sha256)
+                VALUES (?, ?, ?, ?, ?, datetime('now'), ?, ?)
                 """,
-                (image_id, str(out_path), collection, doc_hash, page_num),
+                (image_id, str(out_path), collection, doc_hash, page_num, source_url, content_sha256),
             )
             self._conn.commit()
         # 目录变更的重复 put：尽力清理旧文件，避免孤儿（失败不阻塞）。
@@ -300,8 +339,8 @@ class ImageStorage:
             return None
         with self._lock:
             row = self._conn.execute(
-                """
-                SELECT image_id, file_path, collection, doc_hash, page_num, created_at
+                f"""
+                SELECT {_SELECT_COLUMNS}
                 FROM image_index WHERE image_id = ?
                 """,
                 (image_id,),
@@ -334,7 +373,7 @@ class ImageStorage:
             clauses.append("doc_hash = ?")
             params.append(doc_hash)
         query = (
-            "SELECT image_id, file_path, collection, doc_hash, page_num, created_at "
+            f"SELECT {_SELECT_COLUMNS} "
             "FROM image_index"
         )
         if clauses:
@@ -445,6 +484,18 @@ class ImageStorage:
     # ------------------------------------------------------------------
     # 内部实现
     # ------------------------------------------------------------------
+
+    def _migrate_columns(self) -> None:
+        """MRI6 幂等迁移：旧库缺 ``source_url`` / ``content_sha256`` 时补列。
+
+        已有行自动填 NULL（SQLite ``ADD COLUMN`` 语义）；重复打开不再触发。
+        """
+        existing = {
+            row[1] for row in self._conn.execute("PRAGMA table_info(image_index)").fetchall()
+        }
+        for name, decl in _MIGRATION_COLUMNS:
+            if name not in existing:
+                self._conn.execute(f"ALTER TABLE image_index ADD COLUMN {name} {decl}")
 
     @staticmethod
     def _validate_id_like(value: Any, name: str) -> None:

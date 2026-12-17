@@ -46,6 +46,7 @@ transform 按子步骤（1..3）、upsert 按存储子步骤（1..3）递增；
 
 from __future__ import annotations
 
+import hashlib
 import random
 import time
 from contextlib import contextmanager
@@ -532,6 +533,8 @@ class IngestionPipeline:
                 doc_hash=document.id,
                 page_num=ref.page,
                 ext=ext,
+                source_url=(ref.position or {}).get("source_url"),
+                content_sha256=hashlib.sha256(data).hexdigest(),
                 trace=trace,
             )
             images_persisted += 1
