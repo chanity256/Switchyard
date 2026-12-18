@@ -102,6 +102,7 @@
 - 2026-12-13：第 2 类 #2 补 SPE 修复结果与上游 PR #189（SPE7 回写）。
 - 2026-12-18：逐项对照代码与 git 核对全部条目——第 3 类两项标已修复（`916245c` / `8736076`）并新增「状态」列（第 3、5、6 类）；第 1 类 #1 补 LB Suite A-Lite 承接结论与 PI0.6 Hybrid 未经精排实证（LB 规格 §7 回写清单要求、此前漏回写）；第 1 类 #2 补 SPE 进展与生产检出状态；第 1 类新增 #6 Sirchmunk FAST 单文件读上限（RCB 冻结记录头称已登记但实际漏登）；第 2 类三份草稿补现状核对；第 5 类 #1 并入 PI4 实测的上游 DocStore 树不回收问题；第 6 类 #1 更新行号；台账头改为冻结后维护口径。
 - 2026-12-18：台账单文件晋升为本规格（PF 系列，v0.1 立项）：第 1–7 章原文保留（仅相对链接随目录调整），第 5、6 类状态改为已立项；追加第 8–15 章。立项核实四项：`pageindex 0.7.4` 提供 `delete_document`；本机存储基线（DocStore 孤儿 4 个 / 派生 PDF 孤儿 0）；`pi_adapter` 不可被主 venv 导入，约束 PF4 常量落点与 PF1–PF3 的测试方式；settings 既有单测只锁键名、未锁全文。
+- 2026-12-18：PF0–PF6 离线交付（分支 `feat/pf-spec`）。D1–D6 会话内裁决（删除 / 维持 D5 / 选项 a / trash 备份 / PF7 执行 / PF8 执行 3 万 token 上限）回填 §8.3；PF1 `79f6bf4`（storage_gc + 派生 PDF 回收 + 共享引用保护，PF2 的 `delete_document` 接线同路径交付）、PF4 `e7abeb3`（api_contract 单一所有者）、PF5 `556a852`（`_positive_int_field` 收敛，锁定用例先在旧实现跑绿）、PF6 `da9e315`（PI2 plan 勘误）、PF3 `4922df5`（维护端点 + `--purge-orphans`）。门控 PF7 / PF8 待真实环境执行。
 
 ## 8. 规格概述
 
@@ -124,12 +125,12 @@
 
 | 编号 | 决策 | 当前状态 | 起草建议 |
 |------|------|----------|----------|
-| D1 | 重建路径（同 `source_path`、`file_hash` 变化）在新 doc 建树并写入 `tree_store` 成功后，是否调用 `delete_document` 删除被取代的旧上游 doc | 待定 | 删除。旧树对应已过期的内容；PI4 的零 token 恢复针对「删除」而非「重建」。只在新索引成功后执行，删除失败只告警、不影响本次索引；旧 doc_id 仍被其他记录引用时不删 |
-| D2 | `delete()` 是否同步删除上游 doc | 待定 | 不删，维持 PI D5 删除边界，保留恢复窗口；删除产生的孤儿统一走 PF3 显式清理 |
-| D3 | 存量孤儿清理入口形态 | 待定 | 选项 a：sidecar 追加鉴权维护端点（列出 / 清理）+ `pageindex_sync.py --purge-orphans`（仅全量模式；`--dry-run` 下只列不删；`--collection` 模式拒绝）。选项 b：`scripts/pageindex/` 下独立维护脚本，在 sidecar venv 运行，要求 sidecar 已停止。建议 a：sidecar 是 `tree_store.json` 与 DocStore 的唯一写入方，可避免两进程并发写；代价是 PI §3.4 契约追加端点 |
-| D4 | 清理的可恢复路径 | 待定 | 显式清理时先把待删的 DocStore 目录与派生 PDF 复制到 `<PAGEINDEX_STORAGE>/trash/<YYYYMMDD-HHMMSS>/`，再经 `delete_document` 删除；trash 不自动清理，由用户手动删除。替代方案：不备份，只靠只列模式与显式开关。注意备份依赖上游目录布局 `docs/<doc_id>/`（`pageindex 0.7.4` 固定） |
-| D5 | PF7（1.7 MB MD 摄取复测）是否执行 | 待定 | 会产生真实 embedding（及可能的 Vision 描述）费用；建议列为可选，用户批准后执行 |
-| D6 | PF8 真实 sidecar 验证的 token 预算 | 待定 | 用约 5 KB 的小 MD 建树两次（PI2 门控先例：两份文档建树合计 8,709 token），预算上限 3 万 token |
+| D1 | 重建路径（同 `source_path`、`file_hash` 变化）在新 doc 建树并写入 `tree_store` 成功后，是否调用 `delete_document` 删除被取代的旧上游 doc | **已裁决：删除**（2026-12-18 用户会话内拍板） | 删除。旧树对应已过期的内容；PI4 的零 token 恢复针对「删除」而非「重建」。只在新索引成功后执行，删除失败只告警、不影响本次索引；旧 doc_id 仍被其他记录引用时不删 |
+| D2 | `delete()` 是否同步删除上游 doc | **已裁决：不删，维持 PI D5**（2026-12-18） | 不删，维持 PI D5 删除边界，保留恢复窗口；删除产生的孤儿统一走 PF3 显式清理 |
+| D3 | 存量孤儿清理入口形态 | **已裁决：选项 a**（sidecar 维护端点 + `pageindex_sync.py --purge-orphans`，2026-12-18） | 选项 a：sidecar 追加鉴权维护端点（列出 / 清理）+ `pageindex_sync.py --purge-orphans`（仅全量模式；`--dry-run` 下只列不删；`--collection` 模式拒绝）。选项 b：`scripts/pageindex/` 下独立维护脚本，在 sidecar venv 运行，要求 sidecar 已停止。建议 a：sidecar 是 `tree_store.json` 与 DocStore 的唯一写入方，可避免两进程并发写；代价是 PI §3.4 契约追加端点 |
+| D4 | 清理的可恢复路径 | **已裁决：trash 备份**（2026-12-18；备份失败的条目跳过删除只记 failed） | 显式清理时先把待删的 DocStore 目录与派生 PDF 复制到 `<PAGEINDEX_STORAGE>/trash/<YYYYMMDD-HHMMSS>/`，再经 `delete_document` 删除；trash 不自动清理，由用户手动删除。替代方案：不备份，只靠只列模式与显式开关。注意备份依赖上游目录布局 `docs/<doc_id>/`（`pageindex 0.7.4` 固定） |
+| D5 | PF7（1.7 MB MD 摄取复测）是否执行 | **已裁决：执行**（2026-12-18；PF1–PF6 完成后按 §11 门控流程运行） | 会产生真实 embedding（及可能的 Vision 描述）费用；建议列为可选，用户批准后执行 |
+| D6 | PF8 真实 sidecar 验证的 token 预算 | **已裁决：执行，预算上限约 3 万 token**（2026-12-18） | 用约 5 KB 的小 MD 建树两次（PI2 门控先例：两份文档建树合计 8,709 token），预算上限 3 万 token |
 
 ## 9. 核心目标与范围
 
@@ -226,15 +227,15 @@ pageindex_sync.py（主 venv）──HTTP + Bearer──▶ server.py ──▶ 
 
 | 编号 | 任务 | 验收标准 | 状态 |
 |------|------|----------|------|
-| PF0 | 前置裁决与基线：D1–D6 逐项裁决回填 §8.3；本机存储基线（记录数、DocStore 目录数与孤儿、派生 PDF 数与孤儿、孤儿体积）留档 | §8.3 六项均有裁决记录；基线数值写入版本引言 | 进行中（2026-12-18 基线已测：记录 28 / DocStore 32（孤儿 4，约 5.3 MB）/ 派生 PDF 26（孤儿 0）；D1–D6 待裁决） |
-| PF1 | 孤儿派生 PDF 回收：新增 `storage_gc.py`（`superseded` / `plan_orphans` 纯函数）与离线单测；`pi_adapter.index()` 在 upsert 成功后 unlink 被取代且无其他引用的派生 PDF；`delete()` 加共享引用保护 | `test_pageindex_storage_gc.py` 覆盖 §11 所列情形全绿；既有 sidecar / tree_store / sync 单测零改动全绿；红线 0 违规且白名单不变 | 未开始 |
-| PF2 | 被取代的上游 doc 回收（按 D1）：`index()` 在 upsert 成功后对被取代且无其他引用的旧 doc_id 调 `delete_document`，失败只告警 | D1 裁决为「删除」时实现并由 PF8 实测旧 DocStore 目录消失；裁决为「不删」时本任务记「裁决不做」关闭 | 未开始（D1 门控） |
-| PF3 | 存量孤儿清理入口（按 D3 / D4）：adapter `orphans()` / `purge_orphans()` + 选定的入口形态；默认只列不删，显式清理按 D4 保留可恢复路径 | 离线单测覆盖只列 / 清理 / 拒绝路径；只列结果与 PF0 基线一致；清理后 DocStore 目录数 = 记录数，备份可恢复（PF8 实测） | 未开始（D3 / D4 门控） |
-| PF4 | `API_VERSION` 单一所有者：新建纯常量模块，`pi_adapter.py` 与 `server.py` 从它导入 | 仓库内 `API_VERSION =` 赋值仅一处；`/status` `version` 与 `app.version` 相等的断言通过；既有 `sidecar_server.API_VERSION` 用例不改仍通过 | 未开始 |
-| PF5 | `_positive_int` 收敛：先补全文错误信息锁定用例（旧实现上通过），再收敛为模块级 helper | 两处闭包消失；六个字段的错误信息逐字不变（新用例锁定）；`test_agentic_config.py` / `test_tree_search_config.py` 全绿 | 未开始 |
-| PF6 | PI2 plan 笔误：`.agents/plans/PI2.md` 第 27 行改正 `PAGEINDEX_STORAGE` 读取归属 | 改后描述与 `pi_adapter.from_env()` / `server.main()` 实现一致 | 未开始 |
-| PF7 | 1.7 MB MD 摄取复测（门控，D5）：确认 §3 #2 修复后该文件可完整入 Hybrid 库 | 摄取历史记 success、无 store 阶段回滚、chunk 数大于 0；结果回填 §3 #2 | 未开始（D5 门控） |
-| PF8 | 真实 sidecar 验证与收口（门控，D6）：按 §11 执行真实建树 / 重建 / 清理验收；全量禁网 pytest + 红线 + 文档守卫；按 §14 回写 | §11 门控项全部通过并记录真实 token、计数与目录变化；全量回归全绿；回写完成后本规格进入冻结流程 | 未开始（D6 门控；PF1–PF6 完成后） |
+| PF0 | 前置裁决与基线：D1–D6 逐项裁决回填 §8.3；本机存储基线（记录数、DocStore 目录数与孤儿、派生 PDF 数与孤儿、孤儿体积）留档 | §8.3 六项均有裁决记录；基线数值写入版本引言 | **已完成**（2026-12-18：基线已测并写入版本引言；D1–D6 会话内裁决回填 §8.3——删除 / 维持 D5 / 选项 a / trash 备份 / PF7 执行 / PF8 执行 3 万 token 上限） |
+| PF1 | 孤儿派生 PDF 回收：新增 `storage_gc.py`（`superseded` / `plan_orphans` 纯函数）与离线单测；`pi_adapter.index()` 在 upsert 成功后 unlink 被取代且无其他引用的派生 PDF；`delete()` 加共享引用保护 | `test_pageindex_storage_gc.py` 覆盖 §11 所列情形全绿；既有 sidecar / tree_store / sync 单测零改动全绿；红线 0 违规且白名单不变 | **已完成**（2026-12-18，`79f6bf4`：`storage_gc.py` + 13 个离线用例；`_reclaim_superseded` 在 upsert 成功后接线，失败只告警） |
+| PF2 | 被取代的上游 doc 回收（按 D1）：`index()` 在 upsert 成功后对被取代且无其他引用的旧 doc_id 调 `delete_document`，失败只告警 | D1 裁决为「删除」时实现并由 PF8 实测旧 DocStore 目录消失；裁决为「不删」时本任务记「裁决不做」关闭 | **代码完成**（D1 裁决删除；`delete_document` 接线随 PF1 同一回收路径交付于 `79f6bf4`；旧 DocStore 目录消失留 PF8 门控实测） |
+| PF3 | 存量孤儿清理入口（按 D3 / D4）：adapter `orphans()` / `purge_orphans()` + 选定的入口形态；默认只列不删，显式清理按 D4 保留可恢复路径 | 离线单测覆盖只列 / 清理 / 拒绝路径；只列结果与 PF0 基线一致；清理后 DocStore 目录数 = 记录数，备份可恢复（PF8 实测） | **代码完成**（2026-12-18，`4922df5`：D3 选项 a 落地——sidecar `GET /maintenance/orphans` + `POST .../purge` + `--purge-orphans`；17 个离线用例；只列与基线一致、trash 备份可恢复留 PF8 门控实测） |
+| PF4 | `API_VERSION` 单一所有者：新建纯常量模块，`pi_adapter.py` 与 `server.py` 从它导入 | 仓库内 `API_VERSION =` 赋值仅一处；`/status` `version` 与 `app.version` 相等的断言通过；既有 `sidecar_server.API_VERSION` 用例不改仍通过 | **已完成**（2026-12-18，`e7abeb3`：`api_contract.py` 单一所有者；两条新断言通过） |
+| PF5 | `_positive_int` 收敛：先补全文错误信息锁定用例（旧实现上通过），再收敛为模块级 helper | 两处闭包消失；六个字段的错误信息逐字不变（新用例锁定）；`test_agentic_config.py` / `test_tree_search_config.py` 全绿 | **已完成**（2026-12-18，`556a852`：`_positive_int_field` 收敛；12 个锁定用例先在旧实现跑绿再重构） |
+| PF6 | PI2 plan 笔误：`.agents/plans/PI2.md` 第 27 行改正 `PAGEINDEX_STORAGE` 读取归属 | 改后描述与 `pi_adapter.from_env()` / `server.main()` 实现一致 | **已完成**（2026-12-18，`da9e315`） |
+| PF7 | 1.7 MB MD 摄取复测（门控，D5）：确认 §3 #2 修复后该文件可完整入 Hybrid 库 | 摄取历史记 success、无 store 阶段回滚、chunk 数大于 0；结果回填 §3 #2 | 未开始（D5 已裁决执行；PF1–PF6 完成后按 §11 门控流程运行，真实 embedding 费用） |
+| PF8 | 真实 sidecar 验证与收口（门控，D6）：按 §11 执行真实建树 / 重建 / 清理验收；全量禁网 pytest + 红线 + 文档守卫；按 §14 回写 | §11 门控项全部通过并记录真实 token、计数与目录变化；全量回归全绿；回写完成后本规格进入冻结流程 | 未开始（D6 已裁决执行，预算上限 3 万 token；PF1–PF6 已完成，待 sidecar 启动） |
 
 > 进度备注：交付后在各任务行回填状态与实测数据；全部收口后本规格移入 `docs/frozen/`（编号取 frozen/ 现有最大 +1），同步 MOC 与根目录 README。
 
