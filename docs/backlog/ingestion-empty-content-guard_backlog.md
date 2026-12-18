@@ -1,8 +1,8 @@
 # 摄取异常内容前置防护提案（ingestion-empty-content-guard）
 
-> 起源：[pageindex-followups_backlog](pageindex-followups_backlog.md) 第 3 节「已知缺陷候选池」（#2 Chroma `images` 空 list 校验、#1 摄取链路空文本防护）+ `logs/app/` 最近一周运行日志异常（脱敏摘要见下，来源：SD4.2 每周 followups 扫描 2026-11-23）。
+> 起源：[PAGEINDEX_FOLLOWUPS_SPEC](../specs/PAGEINDEX_FOLLOWUPS_SPEC.md) 第 3 节「已知缺陷候选池」（#2 Chroma `images` 空 list 校验、#1 摄取链路空文本防护）+ `logs/app/` 最近一周运行日志异常（脱敏摘要见下，来源：SD4.2 每周 followups 扫描 2026-11-23）。
 >
-> **状态：草案（机器起草 2026-11-23，待人工核实）**。由 SD4.2 周度 automation 按台账候选与日志异常互证规则起草，三问为初答，立项与否由用户裁决；推进按 [README 约定](README.md)。
+> **状态：已解决（2026-12-18 用户裁决标记，文档留在 backlog/ 备查，不再立项）**。原为草案（机器起草 2026-11-23）。主问题已在后续系列中顺带修复：Chroma 空 list metadata（`images` / `heading_outline`）由 SB2 `8736076`（2026-12-05）在 `_chroma_safe_value` 丢弃空列表解决；关联的空文本防护由 LB1 `916245c`（2026-12-05）解决。**残留一项未修**：§1 表第 3 行的回滚连锁噪声（`index.json.tmp -> index.json` 报 `FileNotFoundError`），根因未查实，见 §4 流转记录 2026-12-18 条。
 >
 > 关联：[04_INGESTION_ROBUSTNESS_SPEC_frozen](../frozen/04_INGESTION_ROBUSTNESS_SPEC_frozen.md)（摄取链路与 IR 冻结契约）、[19_PAGEINDEX_TREE_RETRIEVAL_SPEC_frozen](../frozen/19_PAGEINDEX_TREE_RETRIEVAL_SPEC_frozen.md) 10.3 ① / 10.8 #6（缺陷出处）。
 
@@ -18,7 +18,7 @@
 | `Expected metadata list value for key 'heading_outline' to be non-empty in upsert` | store | 同上 | 1 | api-2026-11-21 |
 | `FileNotFoundError: ... bm25/index.json.tmp -> index.json`（store 失败后的回滚路径连锁失败） | store 回滚 | 摄取管线回滚链路 | 2 | api-2026-11-21 |
 
-台账侧印证：[pageindex-followups_backlog](pageindex-followups_backlog.md) §3 #2 已在 PI0.6 复测期间两轮复现同一 `images` 空 list 失败；本周日志再增 3 次（同一文档三轮重试全部失败），**互证成立**。`heading_outline` 空 list 为同族新实例：无 ATX 标题的合法 Markdown 文档（[markdown_loader.py](../../src/libs/loader/markdown_loader.py) 中 `heading_outline` 取自标题状态、无标题时为空 list）同样在 store 阶段被 Chroma 校验拒绝。
+台账侧印证：[PAGEINDEX_FOLLOWUPS_SPEC](../specs/PAGEINDEX_FOLLOWUPS_SPEC.md) §3 #2 已在 PI0.6 复测期间两轮复现同一 `images` 空 list 失败；本周日志再增 3 次（同一文档三轮重试全部失败），**互证成立**。`heading_outline` 空 list 为同族新实例：无 ATX 标题的合法 Markdown 文档（[markdown_loader.py](../../src/libs/loader/markdown_loader.py) 中 `heading_outline` 取自标题状态、无标题时为空 list）同样在 store 阶段被 Chroma 校验拒绝。
 
 失败形态的连锁影响：
 
@@ -34,10 +34,12 @@
 ## 3. 边界与不做
 
 - 不动 Chroma 上游校验行为本身（本侧 sanitize 即可规避）。
-- 上游 issue 不在本提案范围（sirchmunk / pageindex 上游 issue 草稿见 [pageindex-followups_backlog](pageindex-followups_backlog.md) 第 2 节，提交与否由用户决定）。
+- 上游 issue 不在本提案范围（sirchmunk / pageindex 上游 issue 草稿见 [PAGEINDEX_FOLLOWUPS_SPEC](../specs/PAGEINDEX_FOLLOWUPS_SPEC.md) 第 2 节，提交与否由用户决定）。
 - 空文本防护（候选池 #1）是否并入本提案或另立，待人工核实 IR 契约后裁决；本草案只登记关联。
 
 ## 4. 流转记录
 
 - 2026-11-23：机器起草（SD4.2 每周 followups 扫描；证据 = PI 台账候选池 + logs/app 2026-11-21/22 异常摘要）。
 - 2026-12-05：**§2 第 2 问「空文本防护」子项由 LB1 实证收敛并先行落地**（用户批准的最小修复，LONGDOC_HYBRID_BENCHMARK LB1）：官方 SEC 10-K（BA/XOM 2024）存在裸页码独占 chunk（如 `"56"`），`ChunkRefiner._rule_based_refine` 的页噪声规则整行剔除后 chunk 文本变 `""`，pipeline 不丢弃空 chunk，embed 客户端 `texts[i] must be non-empty string` 拒绝、整文件摄取失败。修复：`src/ingestion/pipeline.py` transform 之后、encode 之前统一丢弃空白 chunk（告警 + trace `empty_dropped` 计数）；单测 `tests/unit/test_ingestion_empty_chunk_guard.py`（裸页码丢弃 + 正常 chunk 零干预）。**本提案其余项（`_chroma_safe_value` 空 list / 回滚连锁）仍待立项**，原 `images` 空 list 校验问题未修复（Suite B 1.7 MB 文件仍无法入 Hybrid 库，LONGDOC 规格已按 D6-b 剔除）。
+- 2026-12-05（2026-12-18 补记）：**空 list metadata 主问题已修复**——SB2 `8736076`（同日晚于上条 LB1 提交约两个半小时）在 `src/libs/vector_store/chroma_store.py` `_chroma_safe_value` 把空列表视为不可存并丢弃该键，同时覆盖 `images` 与 `heading_outline`；单测 `tests/unit/test_chroma_store_metadata.py`（`test_empty_list_is_dropped` / `test_sanitize_drops_empty_list_key`）。上条「原 `images` 空 list 校验问题未修复」的表述自该提交起过时；1.7 MB 文件修复后能否完整入 Hybrid 库未复测。
+- 2026-12-18：对照代码核对后，经用户裁决标记**已解决**，文档留在 backlog/ 备查、不再立项。**残留**：§1 表第 3 行回滚连锁噪声未修——`src/ingestion/storage/bm25_indexer.py` `save()` 仍以固定文件名 `index.json.tmp` 写入再 `os.replace`（该文件自 2026-11-20 RA3 起无逻辑改动），`FileNotFoundError` 的确切成因（如并发保存争用同一 tmp 名）未查实。其触发前提（空 list 导致 store 失败）已消除，复现概率随之下降；若日志再现，另立小提案或并入 PI 台账候选池。
