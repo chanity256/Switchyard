@@ -12,6 +12,8 @@ str | null}``、Bearer 鉴权（``hmac.compare_digest``）、127.0.0.1 绑定。
 - ``POST /api/v1/index``           → ``{doc_id, format, node_count, llm_tokens, render_ms?, derived_pages?}``
 - ``POST /api/v1/index/delete``    → ``{removed: bool}``（POST 子路径而非带 body 的 DELETE，§3.4）
 - ``POST /api/v1/search``          → ``{evidences, llm_call_count, total_llm_tokens, telemetry}``
+- ``GET  /api/v1/maintenance/orphans``        → ``{doc_ids, derived_pdfs}``（PF3，只列不删）
+- ``POST /api/v1/maintenance/orphans/purge``  → 清理存量孤儿（PF3；默认 trash 备份，body ``{"backup": bool}`` 可关）
 
 ``/search`` 的 ``source_paths`` 三种取值（§3.4）：null 全部已索引；非空列表
 只在其中检索（未索引路径由 adapter 计入 ``telemetry.unindexed``，证据归属
@@ -138,6 +140,43 @@ def create_app(adapter, token: str) -> FastAPI:
             print(f"[server] /index/delete failed: {type(exc).__name__}: "
                   f"{str(exc)[:200]}", file=sys.stderr)
             return envelope(False, error=f"delete failed: "
+                                         f"{type(exc).__name__}: {str(exc)[:200]}")
+        return envelope(True, data)
+
+    @app.get("/api/v1/maintenance/orphans")
+    def maintenance_orphans(request: Request):
+        _authorized(request, token)
+        try:
+            data = adapter.orphans()
+        except Exception as exc:
+            print(f"[server] /maintenance/orphans failed: {type(exc).__name__}: "
+                  f"{str(exc)[:200]}", file=sys.stderr)
+            return envelope(False, error=f"orphans failed: "
+                                         f"{type(exc).__name__}: {str(exc)[:200]}")
+        return envelope(True, data)
+
+    @app.post("/api/v1/maintenance/orphans/purge")
+    async def maintenance_orphans_purge(request: Request):
+        _authorized(request, token)
+        backup = True  # D4：默认先备份到 trash，可显式关闭
+        try:
+            body = await request.json()
+        except Exception:
+            body = None  # 空 body 允许：走默认 backup=True
+        if body is not None:
+            if not isinstance(body, dict):
+                return envelope(False, error=_BODY_ERROR)
+            backup_flag = body.get("backup")
+            if backup_flag is not None:
+                if not isinstance(backup_flag, bool):
+                    return envelope(False, error="backup must be a boolean")
+                backup = backup_flag
+        try:
+            data = adapter.purge_orphans(backup=backup)
+        except Exception as exc:
+            print(f"[server] /maintenance/orphans/purge failed: "
+                  f"{type(exc).__name__}: {str(exc)[:200]}", file=sys.stderr)
+            return envelope(False, error=f"purge failed: "
                                          f"{type(exc).__name__}: {str(exc)[:200]}")
         return envelope(True, data)
 

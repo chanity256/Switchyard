@@ -52,6 +52,13 @@ class FakeAdapter:
         self.search_calls: list[tuple] = []
         self.index_error: Exception | None = None
         self.search_error: Exception | None = None
+        self.orphans_result = {"doc_ids": [], "derived_pdfs": []}
+        self.orphans_error: Exception | None = None
+        self.purge_calls: list[dict] = []
+        self.purge_error: Exception | None = None
+        self.purge_result = {"doc_ids": [], "derived_pdfs": [],
+                             "removed_doc_ids": 0, "removed_derived_pdfs": 0,
+                             "backup_dir": None, "failed": []}
         self.search_result = FakeLoopResult(
             evidences=[{
                 "source_path": "/repo/data/documents/a.md", "doc_id": "d1",
@@ -79,6 +86,17 @@ class FakeAdapter:
     def delete(self, source_path: str):
         self.delete_calls.append(source_path)
         return {"removed": source_path in {r["source_path"] for r in self.records}}
+
+    def orphans(self):
+        if self.orphans_error:
+            raise self.orphans_error
+        return self.orphans_result
+
+    def purge_orphans(self, *, backup: bool = True):
+        if self.purge_error:
+            raise self.purge_error
+        self.purge_calls.append({"backup": backup})
+        return self.purge_result
 
     def search(self, query, source_paths, *, max_nodes, max_loops, max_token_budget):
         if self.search_error:
@@ -342,6 +360,74 @@ def test_import_does_not_pull_upstream_modules():
     assert "pageindex" not in sys.modules
     assert "litellm" not in sys.modules
     assert sidecar_server.API_VERSION
+
+
+# -- PF3：维护端点（存量孤儿只列 / 清理） ---------------------------------------
+
+
+def test_maintenance_orphans_requires_auth():
+    client = client_for(FakeAdapter())
+    assert client.get("/api/v1/maintenance/orphans").status_code == 401
+    assert client.post("/api/v1/maintenance/orphans/purge").status_code == 401
+
+
+def test_maintenance_orphans_envelope_passthrough():
+    adapter = FakeAdapter()
+    adapter.orphans_result = {"doc_ids": ["doc-x"],
+                              "derived_pdfs": ["/db/derived/x.pdf"]}
+    data = client_for(adapter).get("/api/v1/maintenance/orphans",
+                                   headers=auth()).json()
+    assert data == {"success": True,
+                    "data": {"doc_ids": ["doc-x"],
+                             "derived_pdfs": ["/db/derived/x.pdf"]},
+                    "error": None}
+
+
+def test_maintenance_orphans_adapter_error_is_envelope():
+    adapter = FakeAdapter()
+    adapter.orphans_error = RuntimeError("docstore broke")
+    data = client_for(adapter).get("/api/v1/maintenance/orphans",
+                                   headers=auth()).json()
+    assert data["success"] is False and "RuntimeError" in data["error"]
+
+
+def test_maintenance_purge_defaults_to_backup_true():
+    """D4：purge 默认走 trash 备份（backup=True）。"""
+    adapter = FakeAdapter()
+    data = client_for(adapter).post("/api/v1/maintenance/orphans/purge",
+                                    headers=auth()).json()
+    assert data["success"] is True
+    assert adapter.purge_calls == [{"backup": True}]
+
+
+def test_maintenance_purge_backup_false_passthrough():
+    adapter = FakeAdapter()
+    data = client_for(adapter).post("/api/v1/maintenance/orphans/purge",
+                                    headers=auth(),
+                                    json={"backup": False}).json()
+    assert data["success"] is True
+    assert adapter.purge_calls == [{"backup": False}]
+
+
+def test_maintenance_purge_rejects_non_bool_backup():
+    data = client_for(FakeAdapter()).post("/api/v1/maintenance/orphans/purge",
+                                          headers=auth(),
+                                          json={"backup": "yes"}).json()
+    assert data["success"] is False and "backup" in data["error"]
+
+
+def test_maintenance_purge_non_object_body_is_envelope():
+    data = client_for(FakeAdapter()).post("/api/v1/maintenance/orphans/purge",
+                                          headers=auth(), json=[1]).json()
+    assert data["success"] is False and "JSON object" in data["error"]
+
+
+def test_maintenance_purge_adapter_error_is_envelope():
+    adapter = FakeAdapter()
+    adapter.purge_error = RuntimeError("docstore broke")
+    data = client_for(adapter).post("/api/v1/maintenance/orphans/purge",
+                                    headers=auth()).json()
+    assert data["success"] is False and "RuntimeError" in data["error"]
 
 
 # -- PF4：API_VERSION 单一所有者 -------------------------------------------------
