@@ -37,11 +37,12 @@ SHA256_HEX = re.compile(r"[0-9a-f]{64}")
 _BODY_ERROR = "request body must be a JSON object"
 
 try:  # 同目录导入（RenderError 为纯模块，供 /index 错误分型）
+    from api_contract import API_VERSION
     from md_render import RenderError
 except ImportError:  # pragma: no cover - 包化导入回退
+    from .api_contract import API_VERSION  # type: ignore
     from .md_render import RenderError  # type: ignore
 
-API_VERSION = "1.0"
 LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
 
 #: /search 响应证据的契约字段（TreeEvidence，§3.4；丢弃 loop 内部

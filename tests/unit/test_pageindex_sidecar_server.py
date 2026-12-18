@@ -8,6 +8,7 @@ pageindex / litellm（断言 sys.modules）。
 
 from __future__ import annotations
 
+import re
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -341,3 +342,24 @@ def test_import_does_not_pull_upstream_modules():
     assert "pageindex" not in sys.modules
     assert "litellm" not in sys.modules
     assert sidecar_server.API_VERSION
+
+
+# -- PF4：API_VERSION 单一所有者 -------------------------------------------------
+
+
+def test_status_version_matches_app_version():
+    """/status 的 version 与 FastAPI 元数据同源（PF4 验收）。"""
+    client = client_for(FakeAdapter())
+    body = client.get("/api/v1/status", headers=auth()).json()
+    assert body["success"] is True
+    assert body["data"]["version"] == client.app.version
+
+
+def test_api_version_assignment_single_owner():
+    """仓库内 ``API_VERSION =`` 赋值仅 api_contract.py 一处（PF4 验收）。"""
+    owners = []
+    for path in sorted(PAGEINDEX_DIR.glob("*.py")):
+        if re.search(r"^API_VERSION\s*=", path.read_text(encoding="utf-8"),
+                     flags=re.M):
+            owners.append(path.name)
+    assert owners == ["api_contract.py"]

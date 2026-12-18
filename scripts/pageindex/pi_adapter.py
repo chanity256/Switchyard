@@ -27,6 +27,7 @@ import time
 from pathlib import Path
 
 try:  # 同目录导入（sidecar venv 直跑；测试不导入本模块，规格 §4）
+    from api_contract import API_VERSION
     from heading_index import HeadingIndex, build_heading_index
     from md_render import render
     from storage_gc import SupersededPlan, plan_orphans, superseded
@@ -34,6 +35,7 @@ try:  # 同目录导入（sidecar venv 直跑；测试不导入本模块，规�
                            search, section_titles_for)
     from tree_store import TreeStore
 except ImportError:  # pragma: no cover - 包化导入回退
+    from .api_contract import API_VERSION  # type: ignore
     from .heading_index import HeadingIndex, build_heading_index  # type: ignore
     from .md_render import render  # type: ignore
     from .storage_gc import SupersededPlan, plan_orphans, superseded  # type: ignore
@@ -41,9 +43,6 @@ except ImportError:  # pragma: no cover - 包化导入回退
                             search, section_titles_for)
     from .tree_store import TreeStore  # type: ignore
 
-API_VERSION = "1.0"
-
-#: D11 终裁（2026-11-22 用户拍板）：submit 建树默认 optimize="merge" 档。
 SUBMIT_OPTIMIZE = "merge"
 
 MD_SUFFIXES = (".md", ".markdown")
