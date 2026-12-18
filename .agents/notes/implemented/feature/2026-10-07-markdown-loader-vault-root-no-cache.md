@@ -1,5 +1,7 @@
 # Agent Note: MarkdownLoader 的 vault_root、缓存与降级口径
 
+> **URL 条款已由 MARKDOWN_REMOTE_IMAGE 规格取代**（冻结于 `docs/frozen/32_MARKDOWN_REMOTE_IMAGE_SPEC_frozen.md`；口径变更记录见 [2026-12-18 note](2026-12-18-markdown-remote-image-url-policy.md)）。本文其余条款（vault_root / loader 缓存 / 空文件 / 坏 frontmatter）仍然有效。
+
 Status: implemented
 
 ## Problem

@@ -448,6 +448,7 @@ RAG_AGENTIC_INTEGRATION=1 pytest tests/e2e/test_agentic_mcp.py -v   # 真实 sid
 - **信任模型**：语料内容不可信（prompt injection 可操纵 Agent 读文件），agentic 答案按不可信输入处理。
 - **collection 定界不是安全边界（AC 系列）**：带 collection 的检索只收窄检索起点与返回的证据/引用文件；sidecar 的 `file_read` 仍可按 LLM 请求读 `paths` 之外的文件，agentic 答案文本不经路径过滤，仍按不可信输入处理。
 - **部署要求**：sidecar 只监听 `127.0.0.1` 并始终开启 Bearer；重度使用 DEEP 模式建议在受限用户/容器内运行。
+- **远程图片与 Vision 外发（MRI 系列）**：`ingestion.markdown.remote_images.enabled: true` 时摄取 MD 会向图片所在第三方图床发起 GET（暴露出口 IP / User-Agent / 请求时间，不发 Referer / Cookie）；Captioner 开启时图片字节与所在 chunk 上下文发给 Vision 端点。完全离线路径与配置见第 15 章。
 
 ---
 
@@ -929,11 +930,35 @@ pytest tests/e2e/test_ocr_integration.py -v
 
 ---
 
-## 15. Markdown 远程图片缓存（MRI 系列）
+## 15. Markdown 远程图片与图片描述（MRI 系列）
 
-> 本章随 MARKDOWN_REMOTE_IMAGE 规格任务推进补全；完整「远程图片与图片描述」章节在 MRI8 收口时回写。
+设计与验收细节见 [32_MARKDOWN_REMOTE_IMAGE_SPEC_frozen.md](../frozen/32_MARKDOWN_REMOTE_IMAGE_SPEC_frozen.md)（MRI 系列，已冻结）。
 
-`ingestion.markdown.remote_images.enabled: true` 时，Markdown 摄取会把 `http(s)://` 图片下载落盘。抓取结果带磁盘缓存（MRI3）：
+### 15.1 开关与行为
+
+- **远程图片抓取**：`ingestion.markdown.remote_images.enabled: true` 时，Markdown 摄取把 `http(s)://` 图片下载落盘、进 `images` / `image_refs` 并登记 SQLite `image_index`（含 `source_url` / `content_sha256`）；失败 URL 进 `missing_image_refs` 与 `image_fetch_errors`，摄取不中断。`![[url]]` 嵌入、引用式 `![alt][ref]`、HTML `<img src>` 与行内 title / 尖括号 / 含括号 URL 均支持。
+- **图片描述注入**：`image_captioner.enabled: true` 时经 Vision LLM 生成描述；`inject_into_text: true`（默认）把描述以 `[图片描述: ...]` 注入占位符后的 chunk 正文，dense 与 BM25 均可检索；`max_caption_chars: 500` 控制注入长度（metadata 存原文）。同一文档内同内容图片只调一次 Vision。PDF 内嵌图同样走 Captioner 注入。
+- **SSRF 边界**：私网地址、重定向跳向私网、超限重定向均拒绝并记原因；`allow_private_hosts: true` 放开内网图床（谨慎），`allowed_hosts` 可限制域名。
+- **回退方案**：不便开启网络外发时，先把图片本地化（下载到笔记旁目录、改成相对引用）再摄取，走本地图片链路，零网络。
+
+### 15.2 关键配置（`config/settings.yaml`）
+
+| 配置项 | 仓库配置值 | 说明 |
+|--------|-----------|------|
+| `ingestion.markdown.remote_images.enabled` | `true`（代码缺省 `false`） | 总开关；`false` = 完全离线路径，URL 原样保留 |
+| `remote_images.max_bytes` | `10485760`（10 MiB） | 单图流式读取上限，超出即中止 |
+| `remote_images.connect_timeout_s` / `timeout_s` | 10 / 30 | 连接与整体超时 |
+| `remote_images.max_redirects` | 3 | 每跳重定向重新校验（防跳私网） |
+| `remote_images.max_images_per_doc` | 200 | 超出部分保留原文并记 `per_doc_limit` |
+| `remote_images.concurrency` / `allowed_hosts` / `allow_private_hosts` | 4 / `[]` / `false` | 并发数、域名白名单（空 = 不限）、私网放行 |
+| `remote_images.cache_dir` / `cache_ttl_days` | `data/cache/remote_images` / 30 | 磁盘缓存位置与 TTL（见 15.3） |
+| `image_captioner.enabled` | `false` | Vision 描述总开关（本地与远程图片共用） |
+| `image_captioner.inject_into_text` | `true` | 描述注入 chunk 正文 |
+| `image_captioner.max_caption_chars` | 500 | 单条注入长度上限（超出截断加省略号） |
+
+### 15.3 抓取缓存（MRI3）
+
+`ingestion.markdown.remote_images.enabled: true` 时抓取结果带磁盘缓存：
 
 | 项 | 值 |
 |----|----|
@@ -943,6 +968,15 @@ pytest tests/e2e/test_ocr_integration.py -v
 | 行为 | 缓存命中零网络请求；远端内容变化或签名 URL 过期靠 TTL + 重摄取兜底（必要时 `--force`） |
 
 - **清理**：文档删除**不**清理该缓存（缓存可跨文档共享）；不再需要时手动删除整个目录即可：`rm -rf data/cache/remote_images/`。
-- **隐私**：开启后摄取会向图片所在第三方域名发起 GET（暴露出口 IP 与 User-Agent，不发 Referer / Cookie）；完全离线路径 = `remote_images.enabled: false` 且 `image_captioner.enabled: false`。
-- 存量语料文件 SHA256 未变会被增量跳过，打开开关后需 `python scripts/ingest.py --path ... --force` 重摄取才获益。
+
+### 15.4 迁移与重摄取
+
+- `image_index` 的 `source_url` / `content_sha256` 两列为 MRI6 扩列：旧库首次打开自动 `ALTER TABLE ADD COLUMN`（幂等，旧行自动 NULL），无需手工迁移。
+- 存量语料文件 SHA256 未变会被增量跳过，打开开关后需 `python scripts/ingest.py --path ... --force` 重摄取才获益；远端图片已变化但 MD 未变时同理（文件哈希不变不自动触发）。
+
+### 15.5 隐私提示（规格 §8）
+
+- **抓取外发**：开启后摄取一篇 MD 会向图片所在第三方域名发起 GET，暴露本机出口 IP、User-Agent 与请求时间；不发 Referer、Cookie、Authorization。图床可据此得知「某时刻有人摄取了引用该图片的文档」。
+- **Vision 外发**：Captioner 开启后，图片字节（base64）与所在 chunk 的上下文文本（≤800 字符）发给 `vision_llm` 配置的端点；这一项对本地图片与 PDF 内嵌图同样成立，并非 MRI 系列新增。
+- **完全离线路径** = `remote_images.enabled: false` 且 `image_captioner.enabled: false`。
 

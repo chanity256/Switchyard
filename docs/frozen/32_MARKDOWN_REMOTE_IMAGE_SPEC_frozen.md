@@ -2,9 +2,16 @@
 
 # Markdown 远程图片摄取与 Vision 描述规格 (MARKDOWN_REMOTE_IMAGE)
 
+> **📌 冻结记录**
+>
+> - 冻结时间：2026-12-18
+> - 完成概要：MRI0–MRI8 全部收口——MRI0 立项门实测（D1 通过，25 URL 抽样 + 20 题 Vision 实测与题集落盘绑定分析）、MRI1 远程抓取（SSRF 基线 + IP pinning，含查询串 URL 崩溃缺陷修复）、MRI2 引用语法补齐、MRI3 缓存与去重、MRI4 描述注入正文、MRI5 配置节（D2 裁决默认开启）、MRI6 索引扩列（D4 裁决，`source_url` / `content_sha256` 幂等迁移）、MRI7 门控真实冒烟与检索指标（注入开 hit_rate@5 0.90 / MRR 0.7833 vs 注入关 0.70 / 0.5708，指标见绑定分析 §7）、MRI8 回写与收口（USAGE_GUIDE 第 15 章 + §9 外发条目、URL 口径 agent note、README / MOC 同步、settings.yaml 注释核对）。验收清单 8/8 全勾，禁网全量全绿、红线 0 违规。
+> - 绑定型分析随规格冻结：[markdown-remote-image-mri0_frozen.md](markdown-remote-image-mri0_frozen.md)（MRI0 实测报告 + 20 题题集 + MRI7 指标 §7）。
+> - 编号说明：32 号顺延自 31 号（SPE 系列），符合「编号永不复用」纪律。
+
 > 版本：0.1 — 立项：由会话调研草案改写为可执行规格，并入 2026-12-16 提案复核的 16 项勘误与设计补充（见 §1.4）
 >
-> 起源与决策依据：由 markdown-remote-image_backlog.md 提案单文件晋升（原文见 git 历史）；提案起源为会话调研（2026-12-12，用户反馈上传的 Markdown 文档图片基本都是线上链接，要求 loader 支持远程图片并接入 Vision LLM；非文件来源）。契约依据 [04_INGESTION_ROBUSTNESS_SPEC_frozen.md](../frozen/04_INGESTION_ROBUSTNESS_SPEC_frozen.md) §3.8.1 与 IR7.2、[01_DEV_SPEC_frozen.md](../frozen/01_DEV_SPEC_frozen.md) C6 / C7 / C13
+> 起源与决策依据：由 markdown-remote-image_backlog.md 提案单文件晋升（原文见 git 历史）；提案起源为会话调研（2026-12-12，用户反馈上传的 Markdown 文档图片基本都是线上链接，要求 loader 支持远程图片并接入 Vision LLM；非文件来源）。契约依据 [04_INGESTION_ROBUSTNESS_SPEC_frozen.md](04_INGESTION_ROBUSTNESS_SPEC_frozen.md) §3.8.1 与 IR7.2、[01_DEV_SPEC_frozen.md](01_DEV_SPEC_frozen.md) C6 / C7 / C13
 >
 > 基线：IR0–IR7 已冻结（MarkdownLoader 已交付，「URL 图片不解析」记为 IR7.2 偏差）；C7 ImageCaptioner 已交付但 `ingestion.image_captioner.enabled: false`；图片链路相关代码自 2026-12-12 提案成稿以来无改动（git log 核对）
 >
@@ -23,7 +30,7 @@
 - 9 风险与开放问题
 - 10 版本记录
 
-关联：[21_PDF_SCAN_OCR_FALLBACK_SPEC_frozen.md](../frozen/21_PDF_SCAN_OCR_FALLBACK_SPEC_frozen.md)（「外部依赖 + 门控冒烟 + 失败降级」先例）、[30_EVALUATION_RAGAS_SPEC_frozen.md](../frozen/30_EVALUATION_RAGAS_SPEC_frozen.md)（配置开关与未知键 fail-fast 先例）、[29_GOLDEN_SET_REFRESH_SPEC_frozen.md](../frozen/29_GOLDEN_SET_REFRESH_SPEC_frozen.md)（golden set 绑定索引版本）、[OBSIDIAN_RAG_SPEC_backlog.md](../backlog/OBSIDIAN_RAG_SPEC_backlog.md)（Vault 本地图片链路，本规格是其远程延伸）、[ocr-followups_backlog.md](../backlog/ocr-followups_backlog.md) #1（OCR 与 Captioner 重复消费扫描页）。
+关联：[21_PDF_SCAN_OCR_FALLBACK_SPEC_frozen.md](21_PDF_SCAN_OCR_FALLBACK_SPEC_frozen.md)（「外部依赖 + 门控冒烟 + 失败降级」先例）、[30_EVALUATION_RAGAS_SPEC_frozen.md](30_EVALUATION_RAGAS_SPEC_frozen.md)（配置开关与未知键 fail-fast 先例）、[29_GOLDEN_SET_REFRESH_SPEC_frozen.md](29_GOLDEN_SET_REFRESH_SPEC_frozen.md)（golden set 绑定索引版本）、[OBSIDIAN_RAG_SPEC_backlog.md](../backlog/OBSIDIAN_RAG_SPEC_backlog.md)（Vault 本地图片链路，本规格是其远程延伸）、[ocr-followups_backlog.md](../backlog/ocr-followups_backlog.md) #1（OCR 与 Captioner 重复消费扫描页）。
 
 ---
 
@@ -156,7 +163,7 @@ def _handle_md_image(self, match: re.Match[str], state: _ParseState) -> str:
 
 | 编号 | 决策 / 门 | 当前状态 | 解除条件 |
 |------|-----------|----------|----------|
-| D1 | 立项门：远程抓取链路是否值得做 | **已通过**（2026-12-16，MRI0 实测，见 [markdown-remote-image-mri0.md](../analysis/markdown-remote-image-mri0.md)） | 已解除：可下载率 92% ≥ 80%、P95 4.84 MiB ≤ 10 MiB、需登录态 0%；MRI1–MRI3 开工 |
+| D1 | 立项门：远程抓取链路是否值得做 | **已通过**（2026-12-16，MRI0 实测，见 [markdown-remote-image-mri0.md](markdown-remote-image-mri0_frozen.md)） | 已解除：可下载率 92% ≥ 80%、P95 4.84 MiB ≤ 10 MiB、需登录态 0%；MRI1–MRI3 开工 |
 | D2 | 默认开关 | **已裁决**（2026-12-16，用户）：仓库 `settings.yaml` 写 `enabled: true`（附 §8 隐私提示注释块，同 `ocr` 节形式）；**代码缺省不变仍为 false** | MRI5 落配置节时按此执行；存量语料需 `--force` 重摄才获益（§3.7） |
 | D3 | MRI4 归属与范围 | **已确认**（2026-12-16，用户裁决：本规格承接、可先行） | 已解除：注入对所有格式生效（含 PDF 内嵌图），新增 `ingestion.image_captioner.inject_into_text`（缺省 true，仅在 Captioner 启用且产出描述时生效） |
 | D4 | MRI6 索引扩列 | **已裁决**（2026-12-17，用户）：扩列——给 `image_index` 加 `source_url` / `content_sha256` 可空列，幂等迁移，pipeline 透传 | 已解除：MRI6 按扩列路线执行（不扩列备选作废） |
@@ -295,7 +302,7 @@ ingestion:
 
 - **存量语料**：摄取按文件 SHA256 跳过未变文件，打开开关后存量 MD 不会自动重新处理；需 `python scripts/ingest.py --path ... --force` 重摄（USAGE_GUIDE 写明）。
 - **混库识别**：MRI4 的 `chunk_version` 追加段让旧版本 chunk 在 version_policy 下可见。
-- **评估集**：不对绑定 golden set 的 eval collection 做重摄；如需重摄，按 [29_GOLDEN_SET_REFRESH_SPEC_frozen.md](../frozen/29_GOLDEN_SET_REFRESH_SPEC_frozen.md) 重新绑定 `bound_index`。
+- **评估集**：不对绑定 golden set 的 eval collection 做重摄；如需重摄，按 [29_GOLDEN_SET_REFRESH_SPEC_frozen.md](29_GOLDEN_SET_REFRESH_SPEC_frozen.md) 重新绑定 `bound_index`。
 
 ## 4. 测试方案
 
@@ -319,28 +326,28 @@ ingestion:
 
 | 编号 | 任务 | 验收标准 | 状态 |
 |------|------|----------|------|
-| MRI0 | 立项门实测与图片题集（零代码或一次性脚本，不进 `src/`） | 对真实语料抽样 ≥20 个远程图片，落盘实测表：可下载率、需登录态比例、大小 P50 / P95、Content-Type 与 SVG / BMP 占比、签名 URL 占比、Vision 单图延迟与 token；构建 ≥15 题图片内容类问题集（与 golden set 不相交）；按 D1 门槛给出继续或回退结论 | 已完成（2026-12-16，经用户授权真实下载 + Vision）：抽样 25 个去重 URL（语料 29 MD / 98 处引用 / 94 去重，COS 图床 90 + api.ray.so 8），可下载率 92%（23/25）、P50 1.03 MiB / P95 4.84 MiB（max 5.66）、需登录态 0、签名 URL 0；失败 2 例均为 ray.so 动态生成（SVG / ICO）；Vision 20/20 成功，P50 13.4s、约 2.0K token/图（OpenCode Go，usage cost 0）；D1 判定**通过**、D5 维持跳过 SVG/BMP；实测表 + 20 题题集落盘 [markdown-remote-image-mri0.md](../analysis/markdown-remote-image-mri0.md) |
+| MRI0 | 立项门实测与图片题集（零代码或一次性脚本，不进 `src/`） | 对真实语料抽样 ≥20 个远程图片，落盘实测表：可下载率、需登录态比例、大小 P50 / P95、Content-Type 与 SVG / BMP 占比、签名 URL 占比、Vision 单图延迟与 token；构建 ≥15 题图片内容类问题集（与 golden set 不相交）；按 D1 门槛给出继续或回退结论 | 已完成（2026-12-16，经用户授权真实下载 + Vision）：抽样 25 个去重 URL（语料 29 MD / 98 处引用 / 94 去重，COS 图床 90 + api.ray.so 8），可下载率 92%（23/25）、P50 1.03 MiB / P95 4.84 MiB（max 5.66）、需登录态 0、签名 URL 0；失败 2 例均为 ray.so 动态生成（SVG / ICO）；Vision 20/20 成功，P50 13.4s、约 2.0K token/图（OpenCode Go，usage cost 0）；D1 判定**通过**、D5 维持跳过 SVG/BMP；实测表 + 20 题题集落盘 [markdown-remote-image-mri0.md](markdown-remote-image-mri0_frozen.md) |
 | MRI1 | 远程图片抓取 | 先补抓取器关闭时的 URL 回归用例；`RemoteImageFetcher` + loader 两趟处理落地；成功产物与本地图片同构（`ImageRef.position` 含 `source_url` / `remote: true`）；失败按 §3.3 记录；§3.2 安全边界单测全绿；`fetcher=None` 时既有 29 例不变 | 已完成（2026-12-16）：`src/libs/loader/remote_image_fetcher.py`（`_ValidatingTransport` 每跳重定向重新解析校验 + IP pinning：URL host 改写为已校验 IP、`sni_hostname` 扩展保持原主机名，防 DNS rebinding；流式 `max_bytes` 截断、魔数判型、SVG/BMP→`unsupported_type`、HTML→`not_image`、固定 UA 无 Referer/Cookie）；loader 两趟处理（第 1 趟按文档序分配 token+seq，第 2 趟批量抓取按 token 替换；同 URL 批内去重、每处引用独立 `image_id`；`![[url]]` 嵌入同样支持；`fetcher=None` 基线逐字节不变，既有 29 例全绿）；pipeline `_resolve_loader` 装配 + load 阶段 trace `remote_images` 统计；新增 fetcher 19 例 + loader 远程 11 例 + pipeline 装配 4 例；禁网全量 3941 passed / 红线 0 违规 |
 | MRI2 | 引用语法补齐 | 引用式 `![alt][ref]` + 定义、HTML `<img src>`、行内 `![a](url "title")`、尖括号 `<url>` 均解析出图片目标；无定义引用保留原文；本地与远程目标都适用；离线单测覆盖 | 已完成（2026-12-17）：`_split_destination` 剥行内 title（`"…"` / `'…'` / `(…)`）与尖括号目标（本地带空格的无尖括号路径保持基线宽容）；`_INLINE_REF_RE` 增引用式 `![alt][label]` 分支，`_process_body` 第 0 趟预扫描 `[label]: target` 定义（定义可先可后、围栏内无效、同名首个生效、label 大小写不敏感、无定义保留原文不记 missing）；`_HTML_IMG_RE` 识别 `<img src>`（大小写不敏感，`(?<![\w-])` 防误吃 `data-src`，缺 src / 围栏内保留原文）；`md_path` 扩为平衡括号形态（含括号 URL 如 wikipedia 链接可整取，勘误 #9）；目标路由抽取为 `_handle_image_target` 共用（远程抓取 / 本地落盘 / 笔记记 embeds）。新增 `tests/unit/test_markdown_loader_syntax.py` 26 例；既有 loader 29 例与 MRI1 远程 / fetcher / pipeline 测试语义不变；禁网全量 3967 passed / 37 skipped / 1 xfailed、红线 0 违规 |
 | MRI3 | 抓取缓存与去重 | `data/cache/remote_images/` 内容寻址 + manifest；缓存命中零请求；TTL 过期重抓；同文档同内容只调一次 Vision；USAGE_GUIDE 写明手动清理 | 已完成（2026-12-17）：新增 `src/libs/loader/remote_image_cache.py`（`RemoteImageCache`：SQLite manifest `manifest.db` + 内容寻址 `blobs/{content_sha256}.{ext}`，tmp 原子写 + 线程唯一 tmp 名防并发互删，TTL 过期 / blob 丢失损坏按未命中重抓，全部故障告警降级不阻塞抓取）；fetcher 增 `cache_dir` / `cache_ttl_days` 注入（缺省 `None` = 基线），`FetchResult.from_cache` 字段，`last_stats` 真实计 `cached`（无缓存时恒 0，既有 trace 语义不变）；pipeline 消费点 `resolve_data_path` 锚定 `cache_dir`（settings 层保持原始相对值）；Captioner 同一次 `transform` 内按图片字节 SHA256 复用描述只调一次 Vision（`images_deduped` 进 trace details，跨文档不复用）；`test_image_captioner_inject.py` 多图夹具字节改为互异（同内容图自 MRI3 起按规格去重，原夹具同字节属偶然）；USAGE_GUIDE 增第 15 章（缓存位置 / TTL / 手动清理 / 隐私）；新增 `test_remote_image_cache.py` 9 例 + `test_image_captioner_dedup.py` 4 例；禁网全量 3980 passed / 红线 0 违规 |
 | MRI4 | 描述注入正文（D3 确认后） | Captioner 按 §3.5 注入；`inject_into_text: false` 或 Captioner 关闭时正文逐字节不变；`max_caption_chars` 生效；注入时 `chunk_version` 追加 `/caption=inject`；PDF 内嵌图同样注入（有单测）；既有 Captioner / pipeline 测试语义不变 | 已完成（2026-12-16）：`ImageCaptionerConfig` 增 `inject_into_text`（缺省 true）/ `max_caption_chars`（缺省 500，正 int fail-fast）；caption 逐 id 字面追加到占位符后 `[IMAGE: {id}]\n[图片描述: ...]`，metadata（`image_captions` / `image_refs` / `images`）与 offsets 不变，正文截断、metadata 存原文；`chunk_version` auto 值在 enabled+inject 时追加 `/caption=inject`；`image_captioner` 节未知键报 `ConfigError`（对齐 ragas 先例）；新增 `tests/unit/test_image_captioner_inject.py` 9 例 + `test_ingestion_config.py` 8 例；既有 fallback 15 例、pipeline、loader 语义不变；CI 等价禁网全量全绿、红线 0 违规 |
 | MRI5 | 配置节与隐私口径 | `settings.py` 配置模型 + 校验 + 未知键报错；`settings.yaml` 按 D2 裁决写入（裁决前以注释块呈现，同 `ocr` 节）；缺省节行为与基线一致 | 已完成（2026-12-16，随 MRI1 落地）：`MarkdownRemoteImagesConfig` + `MarkdownConfig` 全键入模型（非法值 fail-fast、未知键报 `ConfigError`）；代码缺省 `enabled=false` = 基线；`settings.yaml` 按 D2 裁决写 `enabled: true`（含 §8 隐私提示注释块）；USAGE_GUIDE 章节留 MRI8 回写 |
 | MRI6 | 索引扩列（D4 门控） | `image_index` 加 `source_url` / `content_sha256` 可空列，`ALTER TABLE ... ADD COLUMN` 幂等迁移；旧库平滑升级、旧行为 NULL；`list_images` 兼容 | 已完成（2026-12-17，D4 裁决扩列）：`_SCHEMA` 新库直含两列，`_migrate_columns()` 以 `PRAGMA table_info` 检测缺失后逐列 `ALTER TABLE ADD COLUMN`（重复打开不触发，已有行自动 NULL）；`ImageRecord` 增 `source_url` / `content_sha256`（`to_dict` / `from_row` 双路径兼容，位置元组按列序 6/7）；`put` 增同名 keyword-only 可选参数（str 或 None 校验，docstring 写明幂等覆盖整行替换语义）；`get` / `list_images` SELECT 统一 8 列；pipeline `_persist_images` 透传 `position.source_url` 并按落盘字节计算 `content_sha256`（本地 / 远程图片统一）；API `ImageInfo` 显式补可选字段（additive）；新增 `tests/unit/test_image_index_expansion.py` 11 例（新库含列 / 往返 / 缺省 NULL / 非法类型 / 旧 6 列库迁移旧行 NULL / 迁移幂等 / list_images / 覆写 NULL / API schema / pipeline 透传）；既有 image_storage / pipeline / cache 测试语义不变；禁网全量 3991 passed / 37 skipped / 1 xfailed、红线 0 违规 |
-| MRI7 | 门控真实冒烟与检索指标 | `RAG_MARKDOWN_REMOTE_IMAGE_INTEGRATION=1` 冒烟通过；记录抓取成功率 / 延迟 / Vision token；MRI0 题集在注入前后的 hit_rate / MRR 对比落盘；默认 skip | 已完成（2026-12-18，经用户授权真实下载 + Vision；指标落盘 [markdown-remote-image-mri0.md](../analysis/markdown-remote-image-mri0.md) §7）：新增 `tests/e2e/test_markdown_remote_image_integration.py`（默认 skip，门控启用）——真实语料 2 MD（26 处引用 / 25 去重 URL）+ 真实图床 + 真实 Vision + 真实 embedding，`RAG_PROJECT_ROOT` 隔离 workspace，注入开/关两轮独立（基线 = Captioner 开但 `inject_into_text: false`）；冒烟断言全绿（图片落盘、`image_index` 行含 `source_url` / `content_sha256`、正文含 `[图片描述: ...]` 且 metadata 对应）；指标：**注入开 hit_rate@5 0.90 / MRR 0.7833 vs 注入关 0.70 / 0.5708**（hit_rate +20pp、MRR +0.21，无倒挂），抓取 50/50（P50 1.59 s）、Vision 43 次 ≈128.6K token（P50 18.8 s）。真实链路暴露并修复 MRI1 缺陷：带查询串 URL 在 SSRF transport 重建 pinned URL 时 `urlunsplit` 混入 bytes `query` 抛 `TypeError`（离线测试未覆盖），修复 + 3 例回归（`test_remote_image_fetcher_query.py`）；门控测试层处置 TUN fake-IP 环境：临时 `allow_private_hosts`（用户逐次授权，代码缺省与仓库配置不变）、DNS 解析 10 s 超时注入、ingest 瞬断重试 3×15 s（OpenCode 端点当晚 SSL 瞬断频繁） |
-| MRI8 | 回写与收口 | §7 清单全部完成；禁网全量 pytest 全绿、红线 0 违规；验收清单全勾后走冻结流程 | 未开始 |
+| MRI7 | 门控真实冒烟与检索指标 | `RAG_MARKDOWN_REMOTE_IMAGE_INTEGRATION=1` 冒烟通过；记录抓取成功率 / 延迟 / Vision token；MRI0 题集在注入前后的 hit_rate / MRR 对比落盘；默认 skip | 已完成（2026-12-18，经用户授权真实下载 + Vision；指标落盘 [markdown-remote-image-mri0.md](markdown-remote-image-mri0_frozen.md) §7）：新增 `tests/e2e/test_markdown_remote_image_integration.py`（默认 skip，门控启用）——真实语料 2 MD（26 处引用 / 25 去重 URL）+ 真实图床 + 真实 Vision + 真实 embedding，`RAG_PROJECT_ROOT` 隔离 workspace，注入开/关两轮独立（基线 = Captioner 开但 `inject_into_text: false`）；冒烟断言全绿（图片落盘、`image_index` 行含 `source_url` / `content_sha256`、正文含 `[图片描述: ...]` 且 metadata 对应）；指标：**注入开 hit_rate@5 0.90 / MRR 0.7833 vs 注入关 0.70 / 0.5708**（hit_rate +20pp、MRR +0.21，无倒挂），抓取 50/50（P50 1.59 s）、Vision 43 次 ≈128.6K token（P50 18.8 s）。真实链路暴露并修复 MRI1 缺陷：带查询串 URL 在 SSRF transport 重建 pinned URL 时 `urlunsplit` 混入 bytes `query` 抛 `TypeError`（离线测试未覆盖），修复 + 3 例回归（`test_remote_image_fetcher_query.py`）；门控测试层处置 TUN fake-IP 环境：临时 `allow_private_hosts`（用户逐次授权，代码缺省与仓库配置不变）、DNS 解析 10 s 超时注入、ingest 瞬断重试 3×15 s（OpenCode 端点当晚 SSL 瞬断频繁） |
+| MRI8 | 回写与收口 | §7 清单全部完成；禁网全量 pytest 全绿、红线 0 违规；验收清单全勾后走冻结流程 | 已完成（2026-12-18）：USAGE_GUIDE §15 扩为「Markdown 远程图片与图片描述」完整章节（开关 / 配置表 / 缓存 / 迁移与重摄取 / 回退方案「先本地化图片」/ 隐私 §8）+ §9 安全边界补远程图片与 Vision 外发条目；新写 agent note `2026-12-18-markdown-remote-image-url-policy.md` 记录 URL 口径变更，2026-10-07 note 头部加取代标注；`config/settings.yaml` 核对（MRI5 已落，仅注释内规格路径更新为冻结路径）；README 导航表与 MOC（谱系表流转方式、specs → frozen 分区、analysis 行随迁）同步；AGENTS.md「开发文档参考」新增 MRI 必读条目；规格冻结为 `docs/frozen/32_MARKDOWN_REMOTE_IMAGE_SPEC_frozen.md`，绑定分析随迁 `markdown-remote-image-mri0_frozen.md`；验收清单 8/8 全勾，禁网全量全绿、红线 0 违规 |
 
 > 进度备注：交付后在各任务行回填状态与关键实测数据；全部收口后本规格移入 `docs/frozen/` 并更新 MOC.md。
 
 ## 6. 验收清单
 
-- [ ] 抓取器关闭（缺省）时，MD 摄取产物与基线逐字节一致，既有 29 例 loader 测试与新增 URL 回归用例全绿
-- [ ] 抓取器开启时，远程图片落盘、进 `images` / `image_refs`、登记 SQLite；失败 URL 出现在 `missing_image_refs` 与 `image_fetch_errors`，摄取不中断
-- [ ] SSRF：私网地址、重定向跳向私网、超限重定向均被拒绝并记原因
-- [ ] Captioner 开启时，命中 chunk 的正文含 `[图片描述: ...]`，dense 与 BM25 都能检索到描述内容
-- [ ] 缓存命中时重摄取零网络请求
-- [ ] MRI0 题集在注入后的 hit_rate / MRR 不低于注入前，结果落盘
-- [ ] 禁网全量 pytest 全绿、`check_redlines.py` 0 违规
-- [ ] 回写完成（§7）
+- [x] 抓取器关闭（缺省）时，MD 摄取产物与基线逐字节一致，既有 29 例 loader 测试与新增 URL 回归用例全绿（MRI1：`fetcher=None` 基线断言 + 既有 29 例不变；持续由全量回归锁定）
+- [x] 抓取器开启时，远程图片落盘、进 `images` / `image_refs`、登记 SQLite；失败 URL 出现在 `missing_image_refs` 与 `image_fetch_errors`，摄取不中断（MRI1 loader 远程 11 例 + pipeline 装配 4 例；MRI7 门控冒烟真实语料实证）
+- [x] SSRF：私网地址、重定向跳向私网、超限重定向均被拒绝并记原因（MRI1 fetcher §3.2 单测；`_ValidatingTransport` 每跳重校验 + IP pinning）
+- [x] Captioner 开启时，命中 chunk 的正文含 `[图片描述: ...]`，dense 与 BM25 都能检索到描述内容（MRI4 注入单测；MRI7 门控冒烟：命中 chunk 正文含注入描述且 metadata 对应）
+- [x] 缓存命中时重摄取零网络请求（MRI3 `test_remote_image_cache.py` 9 例）
+- [x] MRI0 题集在注入后的 hit_rate / MRR 不低于注入前，结果落盘（MRI7：hit_rate@5 0.90 / MRR 0.7833 vs 0.70 / 0.5708，落盘 [markdown-remote-image-mri0_frozen.md](markdown-remote-image-mri0_frozen.md) §7）
+- [x] 禁网全量 pytest 全绿、`check_redlines.py` 0 违规（MRI8 收口：3994 passed / 38 skipped / 1 xfailed、0 违规）
+- [x] 回写完成（§7）（USAGE_GUIDE / settings.yaml / agent notes / README / MOC / AGENTS.md 冻结条目，见 MRI8 任务行）
 
 ## 7. 实现合入后的回写清单
 
@@ -374,3 +381,4 @@ ingestion:
 
 - 2026-12-12：会话调研成稿为 backlog 提案（MRI0–MRI8 初稿，证据为行号锚点 + 真实 loader 样例实测）。
 - 2026-12-16：提案复核（16 项勘误与补充，§1.4）；单文件晋升为本规格 v0.1。相对提案的结构变化：测试随各实现任务交付，MRI7 改为门控真实冒烟与检索指标；MRI0 增加图片题集；缓存目录移出 `data/images/`；新增 D1–D5 执行门。
+- 2026-12-18：MRI8 收口并冻结为 32 号规格（MRI0–MRI8 全部完成，验收清单 8/8；绑定分析 markdown-remote-image-mri0.md 随规格冻结；冻结记录见文件头）。
