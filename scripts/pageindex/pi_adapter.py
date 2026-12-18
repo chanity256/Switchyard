@@ -29,12 +29,14 @@ from pathlib import Path
 try:  # 同目录导入（sidecar venv 直跑；测试不导入本模块，规格 §4）
     from heading_index import HeadingIndex, build_heading_index
     from md_render import render
+    from storage_gc import SupersededPlan, plan_orphans, superseded
     from tree_loop import (LoopDoc, LoopResult, NodeRead, flat_nodes,
                            search, section_titles_for)
     from tree_store import TreeStore
 except ImportError:  # pragma: no cover - 包化导入回退
     from .heading_index import HeadingIndex, build_heading_index  # type: ignore
     from .md_render import render  # type: ignore
+    from .storage_gc import SupersededPlan, plan_orphans, superseded  # type: ignore
     from .tree_loop import (LoopDoc, LoopResult, NodeRead, flat_nodes,  # type: ignore
                             search, section_titles_for)
     from .tree_store import TreeStore  # type: ignore
@@ -337,6 +339,7 @@ class PageIndexAdapter:
         rec = self.store.get(str(src))
         if rec and rec.get("file_hash") == file_hash:
             return self._index_response(rec)  # 同 file_hash 幂等返回（§3.4）
+        old_rec = rec
         if fmt == "md":
             derived = self.storage / "derived" / f"{file_hash}.pdf"  # D12①
             result = render(str(src), str(derived),
@@ -363,9 +366,36 @@ class PageIndexAdapter:
                 "node_count": len(flat_nodes(tree)),
             }
         self.store.upsert(rec)
+        # PF1/PF2：回收只在新记录 upsert 成功后进行；失败只告警，不使 /index 失败
+        self._reclaim_superseded(old_rec, rec)
         return self._index_response(rec, llm_tokens=tokens,
                                     render_ms=render_ms,
                                     derived_pages=derived_pages)
+
+    def _reclaim_superseded(self, old_rec: dict | None, new_rec: dict) -> None:
+        """重建成功后回收被取代的产物（PF1 派生 PDF；PF2 上游 doc 按 D1 删除）。
+
+        决策在纯模块 ``storage_gc.superseded``；这里只做 IO 接线（sidecar venv
+        专属，主 venv 测试不导入本模块）。任何一步失败只写 stderr 告警。
+        """
+        try:
+            plan = superseded(old_rec, new_rec, self.store.list_all())
+        except Exception as exc:  # pragma: no cover - 决策异常不影响索引结果
+            print(f"[pi_adapter] storage_gc.superseded failed: {exc}",
+                  file=sys.stderr)
+            return
+        for pdf in plan.derived_pdfs:
+            try:
+                Path(pdf).unlink(missing_ok=True)
+            except OSError as exc:
+                print(f"[pi_adapter] superseded derived pdf unlink failed: {exc}",
+                      file=sys.stderr)
+        for doc_id in plan.doc_ids:  # PF2（D1 裁决：重建后删除被取代的上游 doc）
+            try:
+                self._client().delete_document(doc_id)
+            except Exception as exc:
+                print(f"[pi_adapter] superseded doc delete failed "
+                      f"({doc_id}): {str(exc)[:200]}", file=sys.stderr)
 
     @staticmethod
     def _index_response(rec: dict, llm_tokens: int = 0,
@@ -383,11 +413,16 @@ class PageIndexAdapter:
     def delete(self, source_path: str) -> dict:
         rec = self.store.remove(source_path)
         if rec and rec.get("derived_pdf"):  # MD 连带删派生 PDF（D5）
-            try:
-                Path(rec["derived_pdf"]).unlink(missing_ok=True)
-            except OSError as exc:
-                print(f"[pi_adapter] derived pdf unlink failed: {exc}",
-                      file=sys.stderr)
+            # PF1 共享引用保护：两份内容相同的 MD 共享同一派生 PDF（D12①），
+            # 仍有其他记录引用时不删（只更保守，不扩大 D5 删除边界）
+            shared = any(r.get("derived_pdf") == rec["derived_pdf"]
+                         for r in self.store.list_all())
+            if not shared:
+                try:
+                    Path(rec["derived_pdf"]).unlink(missing_ok=True)
+                except OSError as exc:
+                    print(f"[pi_adapter] derived pdf unlink failed: {exc}",
+                          file=sys.stderr)
         return {"removed": rec is not None}
 
     def search(self, query: str, source_paths: list[str] | None, *,
