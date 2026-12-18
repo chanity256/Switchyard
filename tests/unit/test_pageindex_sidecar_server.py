@@ -56,8 +56,8 @@ class FakeAdapter:
         self.orphans_error: Exception | None = None
         self.purge_calls: list[dict] = []
         self.purge_error: Exception | None = None
-        self.purge_result = {"doc_ids": [], "derived_pdfs": [],
-                             "removed_doc_ids": 0, "removed_derived_pdfs": 0,
+        # PF3.2 瘦身后的响应契约：只含移除计数 / backup_dir / failed
+        self.purge_result = {"removed_doc_ids": 0, "removed_derived_pdfs": 0,
                              "backup_dir": None, "failed": []}
         self.search_result = FakeLoopResult(
             evidences=[{
@@ -394,19 +394,32 @@ def test_maintenance_orphans_adapter_error_is_envelope():
 def test_maintenance_purge_defaults_to_backup_true():
     """D4：purge 默认走 trash 备份（backup=True）。"""
     adapter = FakeAdapter()
+    adapter.purge_result = {"removed_doc_ids": 2, "removed_derived_pdfs": 1,
+                            "backup_dir": "/db/trash/20261218-000000",
+                            "failed": []}
     data = client_for(adapter).post("/api/v1/maintenance/orphans/purge",
                                     headers=auth()).json()
-    assert data["success"] is True
     assert adapter.purge_calls == [{"backup": True}]
+    # PF3.2：成功响应断言全量 data 字段，回归丢字段即变红
+    assert data == {"success": True,
+                    "data": {"removed_doc_ids": 2, "removed_derived_pdfs": 1,
+                             "backup_dir": "/db/trash/20261218-000000",
+                             "failed": []},
+                    "error": None}
 
 
 def test_maintenance_purge_backup_false_passthrough():
     adapter = FakeAdapter()
+    adapter.purge_result = {"removed_doc_ids": 1, "removed_derived_pdfs": 0,
+                            "backup_dir": None, "failed": []}
     data = client_for(adapter).post("/api/v1/maintenance/orphans/purge",
                                     headers=auth(),
                                     json={"backup": False}).json()
-    assert data["success"] is True
     assert adapter.purge_calls == [{"backup": False}]
+    assert data == {"success": True,
+                    "data": {"removed_doc_ids": 1, "removed_derived_pdfs": 0,
+                             "backup_dir": None, "failed": []},
+                    "error": None}
 
 
 def test_maintenance_purge_rejects_non_bool_backup():
@@ -420,6 +433,24 @@ def test_maintenance_purge_non_object_body_is_envelope():
     data = client_for(FakeAdapter()).post("/api/v1/maintenance/orphans/purge",
                                           headers=auth(), json=[1]).json()
     assert data["success"] is False and "JSON object" in data["error"]
+
+
+def test_maintenance_purge_malformed_body_is_body_error_without_purge():
+    """PF3.1：截断 JSON / null / 非 JSON 一律 _BODY_ERROR，adapter 零调用。
+
+    删除端点不吞非法 body 落入默认 backup=True 真实执行清理（审查 P1 #1）；
+    仅空 body（无内容）允许走默认 backup=True。
+    """
+    adapter = FakeAdapter()
+    client = client_for(adapter)
+    json_headers = {**auth(), "Content-Type": "application/json"}
+    for name, kwargs in (("truncated", {"content": b'{"backup": false'}),
+                         ("null", {"content": b"null"}),
+                         ("text", {"content": b"not json"})):
+        resp = client.post("/api/v1/maintenance/orphans/purge",
+                           headers=json_headers, **kwargs).json()
+        assert resp["success"] is False and "JSON object" in resp["error"], name
+    assert adapter.purge_calls == []
 
 
 def test_maintenance_purge_adapter_error_is_envelope():

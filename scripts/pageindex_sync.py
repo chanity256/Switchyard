@@ -7,7 +7,7 @@
 
 用法::
 
-    python scripts/pageindex_sync.py [--collection C] [--dry-run] [--config PATH]
+    python scripts/pageindex_sync.py [--collection C] [--dry-run] [--purge-orphans] [--config PATH]
 
 行为契约：
 
@@ -23,6 +23,9 @@
 - 单文档失败不中断；``render:`` 前缀错误单列为转换失败（与建树失败区分，
   D5）；退出码 1 表示存在失败。
 - ``--dry-run`` 只打印计划，不发任何写请求。
+- ``--purge-orphans`` 仅全量模式可用（与 ``--collection`` 互斥，退出码 2，
+  PF3）：对账后清理 sidecar 存量孤儿，默认 trash 备份（D4）；``--dry-run``
+  下只列不删；失败计入退出码 1。
 
 可测试性：分类 / 执行 / 汇总全部是可导入的纯函数，``main(argv, *, settings=…,
 checker=…, history=…, client_factory=…)`` 支持注入（离线单测零网络，见
@@ -66,6 +69,7 @@ __all__ = [
     "collect_history",
     "plan_sync",
     "execute_sync",
+    "purge_orphans_step",
     "render_summary",
     "build_parser",
     "main",
@@ -103,7 +107,11 @@ class SidecarResponseError(SidecarError):
 
 
 class SidecarClient:
-    """PageIndex sidecar 同步端点客户端（仅 /documents、/index、/index/delete）。
+    """PageIndex sidecar HTTP 客户端。
+
+    覆盖端点：同步三件套 ``/documents`` / ``/index`` / ``/index/delete``，
+    以及 PF3 维护端点 ``GET /maintenance/orphans``（只列）与
+    ``POST /maintenance/orphans/purge``（清理，sidecar 端默认 trash 备份）。
 
     Args:
         base_url: sidecar 基地址（配置校验已限定 loopback http）。

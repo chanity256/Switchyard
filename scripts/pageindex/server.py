@@ -13,7 +13,7 @@ str | null}``、Bearer 鉴权（``hmac.compare_digest``）、127.0.0.1 绑定。
 - ``POST /api/v1/index/delete``    → ``{removed: bool}``（POST 子路径而非带 body 的 DELETE，§3.4）
 - ``POST /api/v1/search``          → ``{evidences, llm_call_count, total_llm_tokens, telemetry}``
 - ``GET  /api/v1/maintenance/orphans``        → ``{doc_ids, derived_pdfs}``（PF3，只列不删）
-- ``POST /api/v1/maintenance/orphans/purge``  → 清理存量孤儿（PF3；默认 trash 备份，body ``{"backup": bool}`` 可关）
+- ``POST /api/v1/maintenance/orphans/purge``  → ``{removed_doc_ids, removed_derived_pdfs, backup_dir, failed}``（PF3；默认 trash 备份，body ``{"backup": bool}`` 可关；仅空 body 走默认，非法 / 非对象 body 一律 ``_BODY_ERROR`` 不执行）
 
 ``/search`` 的 ``source_paths`` 三种取值（§3.4）：null 全部已索引；非空列表
 只在其中检索（未索引路径由 adapter 计入 ``telemetry.unindexed``，证据归属
@@ -24,6 +24,7 @@ str | null}``、Bearer 鉴权（``hmac.compare_digest``）、127.0.0.1 绑定。
 from __future__ import annotations
 
 import hmac
+import json
 import os
 import re
 import sys
@@ -158,19 +159,24 @@ def create_app(adapter, token: str) -> FastAPI:
     @app.post("/api/v1/maintenance/orphans/purge")
     async def maintenance_orphans_purge(request: Request):
         _authorized(request, token)
-        backup = True  # D4：默认先备份到 trash，可显式关闭
-        try:
-            body = await request.json()
-        except Exception:
-            body = None  # 空 body 允许：走默认 backup=True
-        if body is not None:
+        raw = await request.body()
+        if not raw:  # 空 body 允许：走默认 backup=True（D4）
+            body = None
+        else:
+            # PF3.1：删除端点不吞非法 body——截断 / 非 JSON / 非对象一律
+            # _BODY_ERROR 且不执行清理（与 /index、/search 同规）
+            try:
+                body = json.loads(raw)
+            except ValueError:
+                return envelope(False, error=_BODY_ERROR)
             if not isinstance(body, dict):
                 return envelope(False, error=_BODY_ERROR)
-            backup_flag = body.get("backup")
-            if backup_flag is not None:
-                if not isinstance(backup_flag, bool):
-                    return envelope(False, error="backup must be a boolean")
-                backup = backup_flag
+        backup = True  # D4：默认先备份到 trash，可显式关闭
+        backup_flag = body.get("backup") if body is not None else None
+        if backup_flag is not None:
+            if not isinstance(backup_flag, bool):
+                return envelope(False, error="backup must be a boolean")
+            backup = backup_flag
         try:
             data = adapter.purge_orphans(backup=backup)
         except Exception as exc:

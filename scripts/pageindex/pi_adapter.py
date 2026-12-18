@@ -14,6 +14,8 @@
 - 检索：组装 ``tree_loop.LoopDoc``，注入 ``complete``（litellm）与
   ``read_node``（D12 证据回映射：MD 证据 ``source_path`` 永为原 MD 路径，
   读前核对文件哈希，漂移 / 越界安全回退 ``get_page_content``）。
+- 维护（PF3 / D3 选项 a）：``orphans()`` 只列存量孤儿；``purge_orphans()``
+  先 trash 备份（D4）再经上游 ``delete_document`` 清理，备份失败跳过删除。
 """
 
 from __future__ import annotations
@@ -128,7 +130,12 @@ def patch_ratelimit(concurrency: int = 3) -> None:
 
 
 class PageIndexAdapter:
-    """上游 PageIndexClient 编排：index / delete / documents / search / status。"""
+    """上游 PageIndexClient 编排：index / delete / documents / search / status。
+
+    维护面（PF3，D3 选项 a）：``orphans()`` 只列存量孤儿（无记录引用的
+    上游 doc 与派生 PDF）；``purge_orphans(backup=True)`` 先备份到
+    ``<storage>/trash/<ts>/``（D4）再清理，备份失败条目跳过删除。
+    """
 
     def __init__(self, storage: str | os.PathLike[str], model: str, *,
                  api_base: str | None = None, api_key: str | None = None,
@@ -448,11 +455,22 @@ class PageIndexAdapter:
 
         备份失败的条目跳过删除（只记 ``failed``），保证可恢复优先于回收；
         删除经上游 ``delete_document``（同步 manifest），不手删目录。
+        响应只含 ``removed_doc_ids`` / ``removed_derived_pdfs`` /
+        ``backup_dir`` / ``failed``（孤儿清单以 ``orphans()`` 为准，PF3.2 瘦身）。
         """
         doc_ids, derived = self._orphan_plan()
         has_orphans = bool(doc_ids or derived)
-        backup_dir = (self.storage / "trash" / time.strftime("%Y%m%d-%H%M%S")
-                      if backup and has_orphans else None)
+        backup_dir = None
+        if backup and has_orphans:
+            trash = self.storage / "trash"
+            stamp = time.strftime("%Y%m%d-%H%M%S")
+            backup_dir = trash / stamp
+            # 秒级时间戳同秒重试会撞已存在目录（copytree 抛 FileExistsError
+            # → 误判 backup failed 跳过删除，审查 P3 #8）：追加序号取新目录
+            suffix = 1
+            while backup_dir.exists():
+                backup_dir = trash / f"{stamp}-{suffix}"
+                suffix += 1
         failed: list[dict] = []
         removed_docs = 0
         removed_pdfs = 0
@@ -484,8 +502,7 @@ class PageIndexAdapter:
                 removed_pdfs += 1
             except OSError as exc:
                 failed.append({"derived_pdf": pdf, "error": str(exc)})
-        return {"doc_ids": doc_ids, "derived_pdfs": derived,
-                "removed_doc_ids": removed_docs,
+        return {"removed_doc_ids": removed_docs,
                 "removed_derived_pdfs": removed_pdfs,
                 "backup_dir": str(backup_dir) if backup_dir is not None else None,
                 "failed": failed}
