@@ -24,7 +24,7 @@ Status: implemented
    - `/index` 请求体校验（绝对路径 + file_hash 必填）；`RenderError` → `success=false, error="render: ..."`；其他异常 → `success=false, error=类型: 摘要`（500 不裸抛堆栈）。
    - `/search`：请求体 `query` 必填、`source_paths` ∈ {null, list}；**空列表 fail-closed** 直接空证据（不调 adapter，3.4 纵深防御）；非空列表时 adapter 返回的证据按列表二次过滤、`telemetry.unindexed` 计未索引路径（不信任 sidecar 内部过滤的对称口径）；证据输出裁剪为 TreeEvidence 十字段（丢弃 loop 内部 `truncated`，telemetry 已有 `truncated_evidence`）。
    - `ensure_loopback(host)`：非 loopback 拒绝启动（3.4「绑定 127.0.0.1」）。
-   - `main()`：env 读 `PAGEINDEX_HOST` / `PAGEINDEX_PORT` / `PAGEINDEX_API_TOKEN`（缺失 fail-fast）/ `PAGEINDEX_STORAGE`；uvicorn.run。
+   - `main()`：env 读 `PAGEINDEX_HOST` / `PAGEINDEX_PORT` / `PAGEINDEX_API_TOKEN`（缺失 fail-fast）；`PAGEINDEX_STORAGE` 由 `PageIndexAdapter.from_env()` 读取（PF6 勘误：原文误记为 `main()` 读取）；uvicorn.run。
 3. `scripts/pageindex/start_sidecar.sh` — venv 存在性检查、`set -a` 导出 env 文件、exec sidecar venv python 跑 `server.py`（host 默认 127.0.0.1、port 默认 8585）；启动日志打印 pageindex 实际版本（对齐 sirchmunk start_sidecar.sh 与 KE0 先例）。
 4. `scripts/pageindex/setup_venv.sh`（改）— 追加 pandoc 与系统 Chrome/Chromium 探测（报告缺失但不失败——playwright 是可选回退，D11；缺失只影响 MD 建树，原生 PDF 不受影响，R9）。
 5. `scripts/check_redlines.py`（改）— 新规则 `no-pageindex-import`：与 `no-sirchmunk-import` 同法（AST 扫 `src` / `scripts` / `tests` / `main.py`，含 `importlib.import_module` / `__import__` 字面量），命中 `pageindex` / `litellm` 及子模块即违规；白名单 `PAGEINDEX_IMPORT_EXEMPTIONS` 按文件路径精确匹配只含 `scripts/pageindex/pi_adapter.py` 与 `scripts/pageindex/poc_compare.py`（不得放宽到目录，KE1 先例）；`SKIP_DIRS` 追加 `.venv-pageindex`。
