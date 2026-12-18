@@ -618,6 +618,18 @@ def _opt(section: dict[str, Any], key: str, default: Any = None) -> Any:
     return default
 
 
+def _positive_int_field(sec: dict[str, Any], section: str, key: str,
+                        default: int) -> int:
+    """`<section>.<key>` 正整数校验（PF5：原 `_build_agentic_search` /
+    `_build_tree_search` 内嵌的两份逐字相同闭包收敛于此；错误文案逐字不变，
+    由 test_agentic_config / test_tree_search_config 的 TestPositiveIntErrorText
+    全文锁定）。"""
+    value = _opt(sec, key, default)
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise ConfigError(f"config field '{section}.{key}' must be a positive integer")
+    return value
+
+
 def _extra(section: dict[str, Any], known: set[str]) -> dict[str, Any]:
     return {k: _resolve_env(v) for k, v in section.items() if k not in known}
 
@@ -1196,15 +1208,11 @@ def _build_agentic_search(sec: dict[str, Any]) -> AgenticSearchConfig:
             "config field 'agentic_search.denied_substrings' must be a list of strings"
         )
 
-    def _positive_int(key: str, default: int) -> int:
-        value = _opt(sec, key, default)
-        if isinstance(value, bool) or not isinstance(value, int) or value < 1:
-            raise ConfigError(f"config field 'agentic_search.{key}' must be a positive integer")
-        return value
-
-    top_k_files = _positive_int("top_k_files", 5)
-    max_loops = _positive_int("max_loops", 6)
-    max_token_budget = _positive_int("max_token_budget", 32000)
+    top_k_files = _positive_int_field(sec, "agentic_search", "top_k_files", 5)
+    max_loops = _positive_int_field(sec, "agentic_search", "max_loops", 6)
+    max_token_budget = _positive_int_field(
+        sec, "agentic_search", "max_token_budget", 32000
+    )
     max_depth = _opt(sec, "max_depth", None)
     if max_depth is not None and (
         isinstance(max_depth, bool) or not isinstance(max_depth, int) or max_depth < 1
@@ -1480,17 +1488,13 @@ def _build_tree_search(sec: dict[str, Any]) -> TreeSearchConfig:
             raise ConfigError(f"config field 'tree_search.{key}' must be a positive number")
         return float(value)
 
-    def _positive_int(key: str, default: int) -> int:
-        value = _opt(sec, key, default)
-        if isinstance(value, bool) or not isinstance(value, int) or value < 1:
-            raise ConfigError(f"config field 'tree_search.{key}' must be a positive integer")
-        return value
-
     timeout_s = _positive_number("timeout_s", 240.0)
     index_timeout_s = _positive_number("index_timeout_s", 1800.0)
-    max_nodes = _positive_int("max_nodes", 5)
-    max_loops = _positive_int("max_loops", 3)
-    max_token_budget = _positive_int("max_token_budget", 32000)
+    max_nodes = _positive_int_field(sec, "tree_search", "max_nodes", 5)
+    max_loops = _positive_int_field(sec, "tree_search", "max_loops", 3)
+    max_token_budget = _positive_int_field(
+        sec, "tree_search", "max_token_budget", 32000
+    )
 
     allowed_roots_raw = _opt(sec, "allowed_roots", [])
     if not isinstance(allowed_roots_raw, list) or any(
