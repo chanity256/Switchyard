@@ -103,6 +103,8 @@
 - 2026-12-18：逐项对照代码与 git 核对全部条目——第 3 类两项标已修复（`916245c` / `8736076`）并新增「状态」列（第 3、5、6 类）；第 1 类 #1 补 LB Suite A-Lite 承接结论与 PI0.6 Hybrid 未经精排实证（LB 规格 §7 回写清单要求、此前漏回写）；第 1 类 #2 补 SPE 进展与生产检出状态；第 1 类新增 #6 Sirchmunk FAST 单文件读上限（RCB 冻结记录头称已登记但实际漏登）；第 2 类三份草稿补现状核对；第 5 类 #1 并入 PI4 实测的上游 DocStore 树不回收问题；第 6 类 #1 更新行号；台账头改为冻结后维护口径。
 - 2026-12-18：台账单文件晋升为本规格（PF 系列，v0.1 立项）：第 1–7 章原文保留（仅相对链接随目录调整），第 5、6 类状态改为已立项；追加第 8–15 章。立项核实四项：`pageindex 0.7.4` 提供 `delete_document`；本机存储基线（DocStore 孤儿 4 个 / 派生 PDF 孤儿 0）；`pi_adapter` 不可被主 venv 导入，约束 PF4 常量落点与 PF1–PF3 的测试方式；settings 既有单测只锁键名、未锁全文。
 - 2026-12-18：PF0–PF6 离线交付（分支 `feat/pf-spec`）。D1–D6 会话内裁决（删除 / 维持 D5 / 选项 a / trash 备份 / PF7 执行 / PF8 执行 3 万 token 上限）回填 §8.3；PF1 `79f6bf4`（storage_gc + 派生 PDF 回收 + 共享引用保护，PF2 的 `delete_document` 接线同路径交付）、PF4 `e7abeb3`（api_contract 单一所有者）、PF5 `556a852`（`_positive_int_field` 收敛，锁定用例先在旧实现跑绿）、PF6 `da9e315`（PI2 plan 勘误）、PF3 `4922df5`（维护端点 + `--purge-orphans`）。门控 PF7 / PF8 待真实环境执行。
+- 2026-12-18：PF3（`4922df5`）代码审查（4 轮：生产代码 / 测试 / 仓库约定 / 增量审计），发现 P1 1 项 / P2 6 项 / P3 4 项，全部登记为 §12.1 并承接为修复任务 PF3.1–PF3.4（§12）；其中第 2 类 P2「§10.2 端点契约定稿未回填」属纯文档修复，随本次记录直接完成（§10.2 已定稿并清除「按 D3 起草建议 a 描述，裁决后回填」标记）。
+- 2026-12-18：PF4（`e7abeb3`）代码审查：P2 2 项 / P3 1 项（「单一所有者」口径过强——`scripts/ocr/server.py:33` 另有一份 `API_VERSION = "1.0"` 而测试只扫 `scripts/pageindex/`；同源断言未覆盖真实 `pi_adapter.status()`；移动常量时误删 D11 `SUBMIT_OPTIMIZE` 注释），登记为 §12.2 并承接为 PF4.1–PF4.2（§12）；§11 PF8 门控项补 `/status` 与 `/openapi.json` 的 `info.version` 交叉核对（随本次记录完成，纯文档）。
 
 ## 8. 规格概述
 
@@ -183,7 +185,10 @@ pageindex_sync.py（主 venv）──HTTP + Bearer──▶ server.py ──▶ 
   - `plan_orphans(records, docstore_ids, derived_files)`：返回无记录引用的 DocStore doc_id 与派生 PDF 文件。
 - **执行顺序保证失败安全**：回收只在新记录 `upsert` 成功之后进行；渲染、建树或写入失败时旧产物原样保留。回收自身失败（文件被占用、上游报错）只写 stderr 告警，不让本次 `/index` 失败。
 - **共享引用保护**：两份内容相同的 MD 会共享同一个 `derived/<hash>.pdf`。当前 `delete()` 会无条件 unlink，PF1 一并加保护。这只会让删除更保守，不扩大 D5 删除边界。
-- **PF3 入口（按 D3 起草建议 a 描述，裁决后回填）**：adapter 新增 `orphans()` / `purge_orphans(backup=True)`，上游文档清单取 `list_documents(limit=10000)`；sidecar 追加 `GET /api/v1/maintenance/orphans` 与 `POST /api/v1/maintenance/orphans/purge`（Bearer + envelope，与既有端点同规）；`pageindex_sync.py --purge-orphans` 仅全量模式可用，`--dry-run` 下只列不删，`--collection` 模式直接拒绝并提示（与「`--collection` 零删除」既有语义一致）。
+- **PF3 入口（D3 裁决选项 a，已实现于 `4922df5`；端点契约定稿）**：adapter `orphans()`（返回 `{doc_ids, derived_pdfs}` 快照）/ `purge_orphans(backup=True)`，上游文档清单取 `list_documents(limit=10000)`。sidecar 端点（Bearer + envelope，与既有端点同规）：
+  - `GET /api/v1/maintenance/orphans` → `data: {doc_ids: [str], derived_pdfs: [str]}`（只列不删）。
+  - `POST /api/v1/maintenance/orphans/purge` → body 可省略或 `{"backup": bool}`（缺省 `true`，D4 trash 备份）；响应 `data: {removed_doc_ids, removed_derived_pdfs, backup_dir, failed: [{doc_id|derived_pdf, error}]}`。⚠️ 审查 P1（§12.1 #1）：当前实现对**非法 / 非对象 body**（如截断 JSON）误按空 body 处理并直接执行清理，违反既有 POST 端点 `_BODY_ERROR` 信封约定，修复承接为 PF3.1；审查 P2（§12.1 #6）：响应中与 orphans 快照重复的 `doc_ids` / `derived_pdfs` 两键无消费方，瘦身承接为 PF3.2。
+  - `pageindex_sync.py --purge-orphans` 仅全量模式可用，`--dry-run` 下只列不删，`--collection` 模式直接拒绝（退出码 2）。
 
 ### 10.3 `API_VERSION` 单一所有者（PF4）
 
@@ -212,7 +217,7 @@ pageindex_sync.py（主 venv）──HTTP + Bearer──▶ server.py ──▶ 
   - 新增测试只追加文件或用例，不修改既有断言。
 - **adapter 接线的验证方式**：`pi_adapter.py` 只运行于 sidecar venv，主 venv 测试不导入它（PI 规格 §4，红线白名单注释）。接线正确性由 PF8 门控真实验证与代码审查覆盖，决策逻辑全部在 `storage_gc` 中离线覆盖。
 - **真实依赖冒烟（门控，默认跳过）**：
-  - PF8：真实 sidecar 上对小 MD 建树 → 修改内容 → `pageindex_sync.py` 重同步，核对旧派生 PDF 与旧 DocStore 目录已回收、`/documents` 计数不变、`/search` 返回带「章节 · 行号」的证据；PF3 先只列（与基线 4 个孤儿一致），再按 D4 显式清理并核对 trash 备份可恢复。既有 `RAG_PAGEINDEX_INTEGRATION=1 pytest tests/e2e/test_pageindex_integration.py -v -s` 作为回归，必须看到目标用例 passed，全 skip 不算通过。
+  - PF8：真实 sidecar 上对小 MD 建树 → 修改内容 → `pageindex_sync.py` 重同步，核对旧派生 PDF 与旧 DocStore 目录已回收、`/documents` 计数不变、`/search` 返回带「章节 · 行号」的证据；PF3 先只列（与基线 4 个孤儿一致），再按 D4 显式清理并核对 trash 备份可恢复；PF4 交叉核对 `/status` 的 `version` 与 `/openapi.json` 的 `info.version` 同源（审查 PF4 §12.2 #2）。既有 `RAG_PAGEINDEX_INTEGRATION=1 pytest tests/e2e/test_pageindex_integration.py -v -s` 作为回归，必须看到目标用例 passed，全 skip 不算通过。
   - PF7：`python scripts/ingest.py` 摄取 1.7 MB MD，核对摄取历史记 success、无 store 阶段回滚、chunk 数大于 0。
 - **全量回归**：CI 等价禁网 `pytest tests -q --disable-socket --allow-unix-socket --allow-hosts=127.0.0.1,localhost,::1`、`python scripts/check_redlines.py` 0 违规、`pytest tests/unit/test_docs_links.py tests/unit/test_spec_structure.py` 全绿。
 - **既有测试语义（本规格不得破坏）**：
@@ -230,12 +235,46 @@ pageindex_sync.py（主 venv）──HTTP + Bearer──▶ server.py ──▶ 
 | PF0 | 前置裁决与基线：D1–D6 逐项裁决回填 §8.3；本机存储基线（记录数、DocStore 目录数与孤儿、派生 PDF 数与孤儿、孤儿体积）留档 | §8.3 六项均有裁决记录；基线数值写入版本引言 | **已完成**（2026-12-18：基线已测并写入版本引言；D1–D6 会话内裁决回填 §8.3——删除 / 维持 D5 / 选项 a / trash 备份 / PF7 执行 / PF8 执行 3 万 token 上限） |
 | PF1 | 孤儿派生 PDF 回收：新增 `storage_gc.py`（`superseded` / `plan_orphans` 纯函数）与离线单测；`pi_adapter.index()` 在 upsert 成功后 unlink 被取代且无其他引用的派生 PDF；`delete()` 加共享引用保护 | `test_pageindex_storage_gc.py` 覆盖 §11 所列情形全绿；既有 sidecar / tree_store / sync 单测零改动全绿；红线 0 违规且白名单不变 | **已完成**（2026-12-18，`79f6bf4`：`storage_gc.py` + 13 个离线用例；`_reclaim_superseded` 在 upsert 成功后接线，失败只告警） |
 | PF2 | 被取代的上游 doc 回收（按 D1）：`index()` 在 upsert 成功后对被取代且无其他引用的旧 doc_id 调 `delete_document`，失败只告警 | D1 裁决为「删除」时实现并由 PF8 实测旧 DocStore 目录消失；裁决为「不删」时本任务记「裁决不做」关闭 | **代码完成**（D1 裁决删除；`delete_document` 接线随 PF1 同一回收路径交付于 `79f6bf4`；旧 DocStore 目录消失留 PF8 门控实测） |
-| PF3 | 存量孤儿清理入口（按 D3 / D4）：adapter `orphans()` / `purge_orphans()` + 选定的入口形态；默认只列不删，显式清理按 D4 保留可恢复路径 | 离线单测覆盖只列 / 清理 / 拒绝路径；只列结果与 PF0 基线一致；清理后 DocStore 目录数 = 记录数，备份可恢复（PF8 实测） | **代码完成**（2026-12-18，`4922df5`：D3 选项 a 落地——sidecar `GET /maintenance/orphans` + `POST .../purge` + `--purge-orphans`；17 个离线用例；只列与基线一致、trash 备份可恢复留 PF8 门控实测） |
-| PF4 | `API_VERSION` 单一所有者：新建纯常量模块，`pi_adapter.py` 与 `server.py` 从它导入 | 仓库内 `API_VERSION =` 赋值仅一处；`/status` `version` 与 `app.version` 相等的断言通过；既有 `sidecar_server.API_VERSION` 用例不改仍通过 | **已完成**（2026-12-18，`e7abeb3`：`api_contract.py` 单一所有者；两条新断言通过） |
+| PF3 | 存量孤儿清理入口（按 D3 / D4）：adapter `orphans()` / `purge_orphans()` + 选定的入口形态；默认只列不删，显式清理按 D4 保留可恢复路径 | 离线单测覆盖只列 / 清理 / 拒绝路径；只列结果与 PF0 基线一致；清理后 DocStore 目录数 = 记录数，备份可恢复（PF8 实测） | **代码完成**（2026-12-18，`4922df5`：D3 选项 a 落地——sidecar `GET /maintenance/orphans` + `POST .../purge` + `--purge-orphans`；17 个离线用例；只列与基线一致、trash 备份可恢复留 PF8 门控实测；同日代码审查 P1 1 / P2 6 / P3 4，承接为 PF3.1–PF3.4，见 §12.1） |
+| PF4 | `API_VERSION` 单一所有者：新建纯常量模块，`pi_adapter.py` 与 `server.py` 从它导入 | 仓库内 `API_VERSION =` 赋值仅一处；`/status` `version` 与 `app.version` 相等的断言通过；既有 `sidecar_server.API_VERSION` 用例不改仍通过 | **已完成**（2026-12-18，`e7abeb3`：`api_contract.py` 单一所有者；两条新断言通过；同日代码审查 P2 2 / P3 1，承接为 PF4.1–PF4.2，见 §12.2） |
 | PF5 | `_positive_int` 收敛：先补全文错误信息锁定用例（旧实现上通过），再收敛为模块级 helper | 两处闭包消失；六个字段的错误信息逐字不变（新用例锁定）；`test_agentic_config.py` / `test_tree_search_config.py` 全绿 | **已完成**（2026-12-18，`556a852`：`_positive_int_field` 收敛；12 个锁定用例先在旧实现跑绿再重构） |
 | PF6 | PI2 plan 笔误：`.agents/plans/PI2.md` 第 27 行改正 `PAGEINDEX_STORAGE` 读取归属 | 改后描述与 `pi_adapter.from_env()` / `server.main()` 实现一致 | **已完成**（2026-12-18，`da9e315`） |
 | PF7 | 1.7 MB MD 摄取复测（门控，D5）：确认 §3 #2 修复后该文件可完整入 Hybrid 库 | 摄取历史记 success、无 store 阶段回滚、chunk 数大于 0；结果回填 §3 #2 | 未开始（D5 已裁决执行；PF1–PF6 完成后按 §11 门控流程运行，真实 embedding 费用） |
 | PF8 | 真实 sidecar 验证与收口（门控，D6）：按 §11 执行真实建树 / 重建 / 清理验收；全量禁网 pytest + 红线 + 文档守卫；按 §14 回写 | §11 门控项全部通过并记录真实 token、计数与目录变化；全量回归全绿；回写完成后本规格进入冻结流程 | 未开始（D6 已裁决执行，预算上限 3 万 token；PF1–PF6 已完成，待 sidecar 启动） |
+| PF3.1 | PF3 审查 P1：`POST /maintenance/orphans/purge` 对非法 JSON / 非对象 body 返回 `_BODY_ERROR` 信封且不执行清理（仅空 body 走默认 `backup=true`）；补截断 JSON / null / 非 JSON 用例并断言 adapter 零调用（§12.1 #1） | 恶意 / 截断 body 不再触发删除，与 `/index` 等既有 POST 端点同规；server 单测全绿 | 未开始（P1） |
+| PF3.2 | PF3 审查 P2：purge 响应瘦身——去掉与 `orphans()` 快照重复的 `doc_ids` / `derived_pdfs` 键；server 测试补 purge 成功响应全量断言（`data["data"]` 逐字段 + `data["error"] is None`）；sync MockTransport 用例断言 `method == "POST"` 与端点路径；FakeClient 跟踪 list 调用并替换恒真断言（§12.1 #4–#6、#9） | purge 响应只含移除计数 / `backup_dir` / `failed`；四处测试断言补齐后全绿 | 未开始（P2） |
+| PF3.3 | PF3 审查 P2：`docs/reference/USAGE_GUIDE.md` 第 12 章交付时回写（§14）——存储回收行为（重建自动回收、`delete()` 保留窗口）、`--purge-orphans` 用法、trash 目录与手动清理说明 | §12.2 补齐三项说明；文档守卫两项测试全绿 | 未开始（P2；§14 交付时项） |
+| PF3.4 | PF3 审查 P3：trash 目录同秒重试冲突（`copytree` 遇已存在目录抛 FileExistsError → 误判 backup failed 并跳过删除）改为唯一后缀或容忍已存在目录；`pageindex_sync.py` `__all__` 增补 `purge_orphans_step`；SidecarClient / 模块用法块 / `PageIndexAdapter` 类与模块 docstring 补 PF3 维护面与 `--purge-orphans` 语义（§12.1 #7–#8、#10–#11） | 同秒重试不再跳过删除；`__all__` 与各 docstring 与实现一致 | 未开始（P3） |
+| PF4.1 | PF4 审查 P2：「单一所有者」口径收敛到 PageIndex sidecar 范围——`api_contract.py` 文件头与 `test_api_version_assignment_single_owner` 的措辞 / 扫描范围按 `scripts/pageindex/` 明示（仓库级另有 `scripts/ocr/server.py` 的 `API_VERSION = "1.0"`，不属本规格范围）；补不导入 `pi_adapter` 的静态断言（其导入并在 `status()` 使用 `API_VERSION`），防真实 adapter 漂移仍双绿（§12.2 #1–#2） | docstring / 测试名与实际守卫范围一致；静态断言对真实 `pi_adapter.py` 文本生效 | 未开始（P2） |
+| PF4.2 | PF4 审查 P3：恢复 `pi_adapter.py` 中随 `API_VERSION` 移动被误删的 D11 注释（`SUBMIT_OPTIMIZE` 上方「D11 终裁（2026-11-22 用户拍板）：submit 建树默认 optimize="merge" 档」） | 注释恢复；PF4 改动不再夹带无关删除 | 未开始（P3） |
+
+### 12.1 PF3 代码审查遗留（2026-12-18，commit `4922df5`；4 轮审查：生产代码 / 测试 / 仓库约定 / 增量审计）
+
+> 审查时验证：`test_pageindex_sync.py` / `test_pageindex_sidecar_server.py` 通过。#3（§10.2 契约定稿）属纯文档修复，已随登记完成；其余承接为 PF3.1–PF3.4。
+
+| # | 级别 | 位置 | 问题 | 承接 |
+|---|------|------|------|------|
+| 1 | P1 | `scripts/pageindex/server.py` `maintenance_orphans_purge` | `except Exception` 把非法 / 非对象 body（截断 JSON `{"backup": false`、null 等）吞成空 body，落入默认 `backup=True` 并真实执行删除（实测 `not json` → `success: true`）；违反模块契约（server 头注：非法 JSON / 非对象一律 `_BODY_ERROR` 信封）、19 号冻结规格 §3.4 请求校验与兄弟 POST 端点（`/index`、`/index/delete`、`/search`）同规 | PF3.1 |
+| 2 | P2 | `docs/reference/USAGE_GUIDE.md` §12.2 | §14 交付时回写未完成：第 12 章仍只列 `--dry-run` / 全量 / `--collection`，缺存储回收行为、`--purge-orphans`、trash 备份与手动清理说明 | PF3.3 |
+| 3 | P2 | 本规格 §10.2 | 端点契约定稿未回填（仍带「按 D3 起草建议 a 描述，裁决后回填」标记，缺 purge 请求体与响应字段） | 已完成（随本次登记定稿 §10.2） |
+| 4 | P2 | `tests/unit/test_pageindex_sidecar_server.py` purge 成功用例 | 只断言 `success` 与 `purge_calls`，未断言响应 `data` 全量；回归若丢 `removed_*` / `backup_dir` / `failed`（如 `envelope(True, None)`）仍全绿 | PF3.2 |
+| 5 | P2 | `tests/unit/test_pageindex_sync.py` `test_purge_orphans_posts_backup_flag` | MockTransport 用例只读 `request.content`，未断言 `request.method` / `request.url.path`；客户端路径或方法笔误不会变红（兄弟用例均有断言） | PF3.2 |
+| 6 | P2 | `scripts/pageindex/pi_adapter.py` `purge_orphans` | 响应带回 `doc_ids` / `derived_pdfs` 快照与 `orphans()` 重复，无非测试消费方（`purge_orphans_step` 只读 `failed` / `removed_*` / `backup_dir`） | PF3.2 |
+| 7 | P2 | `scripts/pageindex_sync.py` SidecarClient docstring / 模块用法块 | 仍写「仅 /documents、/index、/index/delete」，缺两个维护端点与 `--purge-orphans` 语义（server.py 的端点清单已同步，此处漏） | PF3.4 |
+| 8 | P3 | `scripts/pageindex/pi_adapter.py` `backup_dir` | 时间戳秒级 + `copytree` 不容忍已存在目录：删除失败后同秒重试抛 FileExistsError → 误判 backup failed → 跳过删除（备份其实已存在） | PF3.4 |
+| 9 | P3 | `tests/unit/test_pageindex_sync.py` `TestPurgeOrphans.test_collection_mode_refused_with_usage_error` | `assert client.orphans_result == {...}` 恒真（初值未被改动），且未跟踪 maintenance_orphans 是否被调用 | PF3.2 |
+| 10 | P3 | `scripts/pageindex_sync.py` `__all__` | 新公共函数 `purge_orphans_step` 未列入声明面（其余公共符号均在列） | PF3.4 |
+| 11 | P3 | `scripts/pageindex/pi_adapter.py` 类 / 模块 docstring | 未更新 `orphans()` / `purge_orphans()` 维护面（类 docstring 仍只列 index / delete / documents / search / status） | PF3.4 |
+
+### 12.2 PF4 代码审查遗留（2026-12-18，commit `e7abeb3`）
+
+> 审查时验证：`test_pageindex_sidecar_server.py` 32 passed、相关 pageindex / sync / redline 单测 82 passed、`check_redlines.py` 0 违规。#2 的 PF8 侧交叉核对已随登记补入 §11（纯文档）；其余承接为 PF4.1–PF4.2。
+
+| # | 级别 | 位置 | 问题 | 承接 |
+|---|------|------|------|------|
+| 1 | P2 | `scripts/pageindex/api_contract.py` 文件头 / `test_api_version_assignment_single_owner` | 「仓库内 `API_VERSION =` 赋值仅一处」表述过强：`scripts/ocr/server.py:33` 同样定义 `API_VERSION = "1.0"`，而测试只扫 `scripts/pageindex/*.py` 平铺目录，范围外重复（含嵌套子目录）不会被发现。口径收敛为 PageIndex sidecar 范围，或按明确范围扫描 + 排除项 | PF4.1 |
+| 2 | P2 | `tests/unit/test_pageindex_sidecar_server.py` `test_status_version_matches_app_version` | 比对的是 FakeAdapter 硬编码 `"1.0"` 与 `client.app.version`，静态检查只找赋值不找导入使用：若 `pi_adapter.status()` 返回别的字面量，两个新用例仍全绿——PF4「`/status` 与 FastAPI 元数据同源」对真实 adapter 未设防。补不导入 `pi_adapter` 的静态断言（导入并在 `status()` 使用 `API_VERSION`），并在 PF8 真实验证加 `/openapi.json` 交叉核对（§11 已补） | PF4.1 |
+| 3 | P3 | `scripts/pageindex/pi_adapter.py` `SUBMIT_OPTIMIZE` 上方 | 移动 `API_VERSION` 时误删「#: D11 终裁（2026-11-22 用户拍板）：submit 建树默认 optimize="merge" 档」注释，丢失默认档决策依据，且与 PF4 改动无关（应保持重构范围干净） | PF4.2 |
 
 > 进度备注：交付后在各任务行回填状态与实测数据；全部收口后本规格移入 `docs/frozen/`（编号取 frozen/ 现有最大 +1），同步 MOC 与根目录 README。
 
