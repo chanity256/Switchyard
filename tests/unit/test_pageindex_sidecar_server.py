@@ -473,10 +473,25 @@ def test_status_version_matches_app_version():
 
 
 def test_api_version_assignment_single_owner():
-    """仓库内 ``API_VERSION =`` 赋值仅 api_contract.py 一处（PF4 验收）。"""
+    """PageIndex sidecar 范围内（scripts/pageindex/）``API_VERSION =`` 赋值
+    仅 api_contract.py 一处（PF4 验收；仓库级 ``scripts/ocr/server.py``
+    另有同名常量，不在本守卫范围）。"""
     owners = []
     for path in sorted(PAGEINDEX_DIR.glob("*.py")):
         if re.search(r"^API_VERSION\s*=", path.read_text(encoding="utf-8"),
                      flags=re.M):
             owners.append(path.name)
     assert owners == ["api_contract.py"]
+
+
+def test_pi_adapter_status_uses_api_version_statically():
+    """PF4.1：不导入 pi_adapter 的静态断言——status() 的 version 来自
+    API_VERSION（防真实 adapter 改回字面量后双绿）。"""
+    text = (PAGEINDEX_DIR / "pi_adapter.py").read_text(encoding="utf-8")
+    # 导入在 try / except 两分支内（缩进 + 末尾 type: ignore 注释都要容忍）
+    assert re.search(r"^\s*from (?:\.)?api_contract import API_VERSION\b",
+                     text, flags=re.M), "pi_adapter must import API_VERSION"
+    status_body = re.search(r"def status\(self\).*?(?=\n    def )", text,
+                            re.S).group(0)
+    assert "API_VERSION" in status_body
+    assert '"version": "' not in status_body  # 不允许硬编码字面量

@@ -46,6 +46,7 @@ except ImportError:  # pragma: no cover - 包化导入回退
                             search, section_titles_for)
     from .tree_store import TreeStore  # type: ignore
 
+#: D11 终裁（2026-11-22 用户拍板）：submit 建树默认 optimize="merge" 档
 SUBMIT_OPTIMIZE = "merge"
 
 MD_SUFFIXES = (".md", ".markdown")
