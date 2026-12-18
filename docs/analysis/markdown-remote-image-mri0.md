@@ -3,7 +3,7 @@
 
 # Markdown 远程图片立项门实测与图片题集（MRI0）
 
-版本：1.0（2026-12-16）｜起源：[MARKDOWN_REMOTE_IMAGE_SPEC.md](../specs/MARKDOWN_REMOTE_IMAGE_SPEC.md) §5 MRI0 / §1.5 D1、D5
+版本：1.1（2026-12-18，MRI7 门控冒烟与检索指标落盘，见 §7）｜起源：[MARKDOWN_REMOTE_IMAGE_SPEC.md](../specs/MARKDOWN_REMOTE_IMAGE_SPEC.md) §5 MRI0 / §1.5 D1、D5
 
 实测方式：一次性脚本（不进仓库，一次性执行后保留结果于本文档）；抽样自真实语料 `data/documents/` 的 Markdown 远程图片引用，真实下载 + 真实 Vision 端点（`vision_llm` 配置的 OpenCode Go `deepseek-v4.1-flash`）。用户于 2026-12-16 授权本次真实网络下载与 Vision 调用。
 
@@ -78,3 +78,38 @@
 ## 6. 版本记录
 
 - 2026-12-16：v1.0，MRI0 实测落盘（25 URL 下载 + 20 图 Vision），D1 判定通过，D5 维持跳过 SVG/BMP，题集 20 题交付。
+- 2026-12-18：v1.1，MRI7 门控真实冒烟与检索指标落盘（§7）。
+
+## 7. MRI7 门控真实冒烟与检索指标（2026-12-18 落盘）
+
+题集消费方：本节即规格 §5 MRI7 的指标落盘。运行环境与口径：真实语料 §5 题集覆盖的 2 个 MD（`04_RAG.md` 12 图 + `08_AI 通用素养.md` 14 图，26 处引用 / 25 去重 URL），`RAG_PROJECT_ROOT` 隔离 workspace，真实图床（腾讯云 COS）+ 真实 Vision（OpenCode Go `deepseek-v4.1-flash`）+ 真实 embedding（`qwen3-embedding-8b`）；检索 RRF 融合序（`rerank.backend` 临时置 `none`，两轮同口径），top_k=5；hit = 目标图片 image_id 所在 chunk 进 top-5（image_id 经 `image_index.source_url` 反查，MRI6 列的直接消费）；注入关基线 = Captioner 开启但 `inject_into_text: false`（caption 只进 metadata，M4 前语义）。经用户授权：真实下载 + Vision；TUN fake-IP 环境下临时 `allow_private_hosts=true`（仅本测试运行）。
+
+### 7.1 指标对比（MRI0 题集 20 题）
+
+| 口径 | hit_rate@5 | MRR@5 | 说明 |
+|------|-----------|-------|------|
+| 注入关（caption 仅 metadata） | 0.70（14/20） | 0.5708 | 正文不含描述，仅上下文文本偶可命中 |
+| **注入开（[图片描述: ...] 入正文）** | **0.90（18/20）** | **0.7833** | hit_rate +20pp、MRR +0.2125 |
+
+- 两轮共同 miss 的 2 题（#5「判断问题类型分类」、#9「质量不达标拒绝回答」）与注入无关，疑为该图描述粒度 / 检索词形不匹配。
+- 注入开额外修复的 miss：#7（槽位抽取维度）、#10（IsREL 修正动作）、#15（RAG 三要素）、#20（Agent skill 必需文件）；无一题因注入而排名倒挂。
+- 结论：**描述注入正文的检索增益在真实语料 + 真实 Vision 下成立**，注入开严格不劣于注入关。
+
+### 7.2 抓取与 Vision 实测
+
+| 指标 | 实测值 |
+|------|--------|
+| 抓取成功率 | 50/50（两轮 × 25 去重 URL，`failed=0`；P50 1.59 s、max 7.55 s） |
+| Vision 调用 | 43 次（两轮累计，含同文档内容去重生效） |
+| Vision token | prompt 75,025 + completion 53,586 ≈ 128.6K（与 MRI0 口径 ≈2.0K/图一致量级） |
+| Vision 单次延迟 | P50 18.77 s |
+| 冒烟断言 | 全绿：图片落盘、`image_index` 行含 `source_url` / `content_sha256`（MRI6 列）、正文含 `[图片描述: ...]` 且 `image_captions` 对应 |
+
+### 7.3 运行过程记录（真实链路暴露的缺陷与处置）
+
+1. **MRI1 缺陷（已修）**：带查询串的 URL（`api.ray.so/favicon?url=…&size=64`）在 SSRF transport 重建 pinned URL 时崩——httpx `url.query` 为 bytes（`fragment` 为 str）直接传 `urlunsplit` 抛 `TypeError`；MRI0/离线测试均未覆盖带 query URL。修复 + 3 例离线回归（`tests/unit/test_remote_image_fetcher_query.py`）。
+2. **门控测试自身两处修正**：chroma 把 dict / list metadata 序列化为 JSON 字符串，判分侧按 `parse_image_refs` 同口径兼容解析；DNS `getaddrinfo` 经 TUN fake-IP 无超时会无限挂死（一次运行卡 2 h），测试层注入 10 s 超时 resolver + ingest 瞬断重试（3 次 / 15 s 退避），不改 `src/` 行为。
+3. **环境注记**：本机 TUN fake-IP DNS 把外网域名解析到 198.18.0.0/15，SSRF 守卫按非全局 IP 拒绝属正确行为；本次经用户逐次授权在测试运行层临时放开 `allow_private_hosts`，代码缺省与仓库配置不变。
+4. OpenCode 端点当晚瞬断频繁（SSL `UNEXPECTED_EOF` / `RemoteDisconnected`），重试机制下全部恢复，未损失数据。
+
+> 门控测试：`tests/e2e/test_markdown_remote_image_integration.py`（默认 skip，`RAG_MARKDOWN_REMOTE_IMAGE_INTEGRATION=1` 启用；离线套件零影响）。

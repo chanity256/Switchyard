@@ -155,9 +155,19 @@ class _ValidatingTransport(httpx.BaseTransport):
         pinned_host = (
             f"[{pinned_ip}]" if ":" in pinned_ip and not pinned_ip.startswith("[") else pinned_ip
         )
+        # httpx URL 组件类型不统一（query 为 bytes、fragment 为 str），
+        # urlunsplit 要求全 str——带查询串的 URL（如 api.ray.so/favicon?url=…）
+        # 曾在此抛 TypeError。
+        def _as_text(value: object) -> str:
+            if isinstance(value, bytes):
+                return value.decode("ascii")
+            return value or ""  # type: ignore[return-value]
+
+        query = _as_text(request.url.query)
+        fragment = _as_text(request.url.fragment)
         pinned_url = httpx.URL(
             urlunsplit(
-                (request.url.scheme, f"{pinned_host}:{request.url.port}" if request.url.port else pinned_host, request.url.path, request.url.query, request.url.fragment)
+                (request.url.scheme, f"{pinned_host}:{request.url.port}" if request.url.port else pinned_host, request.url.path, query, fragment)
             )
         )
         headers: list[tuple[str, str]] = [
