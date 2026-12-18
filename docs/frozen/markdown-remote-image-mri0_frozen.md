@@ -1,9 +1,9 @@
-<!-- 文档定位：MRI0 立项门实测报告 + 图片内容类题集（MARKDOWN_REMOTE_IMAGE_SPEC §5 MRI0 交付物）。
-绑定型分析：只服务 MARKDOWN_REMOTE_IMAGE_SPEC，该规格冻结时随之冻结。 -->
+<!-- 文档定位：MRI0 立项门实测报告 + 图片内容类题集（32_MARKDOWN_REMOTE_IMAGE_SPEC_frozen §5 MRI0 交付物）。
+绑定型分析：只服务 MARKDOWN_REMOTE_IMAGE_SPEC，已于 2026-12-18 随该规格冻结（docs/frozen/32_MARKDOWN_REMOTE_IMAGE_SPEC_frozen.md）。 -->
 
 # Markdown 远程图片立项门实测与图片题集（MRI0）
 
-版本：1.1（2026-12-18，MRI7 门控冒烟与检索指标落盘，见 §7）｜起源：[MARKDOWN_REMOTE_IMAGE_SPEC.md](../specs/MARKDOWN_REMOTE_IMAGE_SPEC.md) §5 MRI0 / §1.5 D1、D5
+版本：1.1（2026-12-18，MRI7 门控冒烟与检索指标落盘，见 §7）｜起源：[32_MARKDOWN_REMOTE_IMAGE_SPEC_frozen.md](32_MARKDOWN_REMOTE_IMAGE_SPEC_frozen.md) §5 MRI0 / §1.5 D1、D5
 
 实测方式：一次性脚本（不进仓库，一次性执行后保留结果于本文档）；抽样自真实语料 `data/documents/` 的 Markdown 远程图片引用，真实下载 + 真实 Vision 端点（`vision_llm` 配置的 OpenCode Go `deepseek-v4.1-flash`）。用户于 2026-12-16 授权本次真实网络下载与 Vision 调用。
 
