@@ -21,6 +21,7 @@
 12. [Longdoc 检索模式（PageIndex sidecar）](#12-longdoc-检索模式pageindex-sidecar)
 13. [本地 Cross-Encoder 精排](#13-本地-cross-encoder-精排)
 14. [扫描件 PDF OCR 兜底（PaddleOCR sidecar）](#14-扫描件-pdf-ocr-兜底paddleocr-sidecar)
+15. [Markdown 远程图片缓存（MRI 系列）](#15-markdown-远程图片缓存mri-系列)
 
 ---
 
@@ -925,3 +926,23 @@ pytest tests/e2e/test_ocr_integration.py -v
 ```
 
 开启后摄取扫描件 PDF，trace `load` 阶段应出现 `ocr` 统计（triggered / succeeded / failed 计数），chunk 文本含识别正文且检索可命中。
+
+---
+
+## 15. Markdown 远程图片缓存（MRI 系列）
+
+> 本章随 MARKDOWN_REMOTE_IMAGE 规格任务推进补全；完整「远程图片与图片描述」章节在 MRI8 收口时回写。
+
+`ingestion.markdown.remote_images.enabled: true` 时，Markdown 摄取会把 `http(s)://` 图片下载落盘。抓取结果带磁盘缓存（MRI3）：
+
+| 项 | 值 |
+|----|----|
+| 位置 | `data/cache/remote_images/`（`cache_dir` 可配，相对路径按项目根锚定） |
+| 结构 | `manifest.db`（URL → 内容摘要映射，SQLite）+ `blobs/{content_sha256}.{ext}`（内容寻址字节，同内容多 URL 共享一份） |
+| TTL | `cache_ttl_days`（默认 30 天；`0` = 不过期），过期条目下次抓取时重新下载 |
+| 行为 | 缓存命中零网络请求；远端内容变化或签名 URL 过期靠 TTL + 重摄取兜底（必要时 `--force`） |
+
+- **清理**：文档删除**不**清理该缓存（缓存可跨文档共享）；不再需要时手动删除整个目录即可：`rm -rf data/cache/remote_images/`。
+- **隐私**：开启后摄取会向图片所在第三方域名发起 GET（暴露出口 IP 与 User-Agent，不发 Referer / Cookie）；完全离线路径 = `remote_images.enabled: false` 且 `image_captioner.enabled: false`。
+- 存量语料文件 SHA256 未变会被增量跳过，打开开关后需 `python scripts/ingest.py --path ... --force` 重摄取才获益。
+

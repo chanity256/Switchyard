@@ -23,6 +23,11 @@
    落盘 ``images_root``（对齐 pdf_loader 的 C3 图片机制）；不存在 → 保留原文
    并记入 ``metadata["missing_image_refs"]``，告警不阻塞。目标是笔记
    （``![[note.md]]``）→ 不递归展开，保留文本引用并记入 ``metadata["embeds"]``。
+   MRI2 引用语法补齐：行内 title（``![a](path "t")``）与尖括号目标
+   （``![a](<path with spaces>)``）剥出目标；引用式 ``![alt][label]`` 按
+   ``[label]: target`` 定义解析（定义先于正文预扫描收集，围栏内定义无效，
+   无定义引用保留原文）；HTML ``<img src>`` 同样进图片链路（逐行识别，
+   跨行标签不支持）。
 8. ``metadata["doc_type"]="markdown"``；无 ``page`` 字段（不适用）。
 
 确定性：同输入同输出（无随机性、无时间戳入 metadata）；单图失败降级不阻塞
@@ -46,9 +51,13 @@ from core.types import (
     make_image_id,
 )
 from libs.loader.base_loader import BaseLoader
+from libs.loader.remote_image_fetcher import FetchResult, RemoteImageFetcher
 from observability.logger import get_logger
 
 __all__ = ["MarkdownLoader", "MarkdownLoaderError"]
+
+#: 远程图片占位 token（第 1 趟挂起、第 2 趟必被替换；``\\x00`` 不出现在合法 UTF-8 正文）。
+_REMOTE_TOKEN_TEMPLATE = "\x00MRI-REMOTE-{index}\x00"
 
 # 流式读取块大小（与 pdf_loader / file_integrity 保持一致）。
 _CHUNK_SIZE = 64 * 1024
@@ -71,12 +80,37 @@ _HEADING_RE = re.compile(r"^\s{0,3}(#{1,6})\s+(?P<text>.*?)\s*#*\s*$")
 # 行内标签：(^|\s)#([\w\u4e00-\u9fff][\w\u4e00-\u9fff/-]*)，用零宽断言避免消耗分隔符。
 _INLINE_TAG_RE = re.compile(r"(?:^|(?<=\s))#(?P<tag>[\w\u4e00-\u9fff][\w\u4e00-\u9fff/-]*)")
 
-# 行内引用单趟扫描：![[target]] 优先于 ![alt](path) 优先于 [[target|alias]]，
-# 保证 ![[...]] 不会被 wikilink 分支吞掉。
+# 行内引用单趟扫描：![[target]] 优先于 ![alt](path) 优先于 ![alt][ref] 优先于
+# [[target|alias]]，保证 ![[...]] 不会被 wikilink 分支吞掉（MRI2 增引用式分支）。
 _INLINE_REF_RE = re.compile(
     r"!\[\[(?P<embed_target>[^\[\]]+?)\]\]"
-    r"|!\[(?P<md_alt>[^\]]*)\]\((?P<md_path>[^)]+)\)"
+    r"|!\[(?P<md_alt>[^\]]*)\]\((?P<md_path>(?:\([^()]*\)|[^)])*)\)"
+    r"|!\[(?P<ref_alt>[^\]]*)\]\[(?P<ref_label>[^\]]*)\]"
     r"|\[\[(?P<wiki_raw>[^\[\]]+?)\]\]"
+)
+
+# ``![alt](...)`` 圆括号内可选 title 的合法形态（"…" / '…' / (…)）。
+_MD_TITLE_PATTERN = r"(?:\"[^\"]*\"|'[^']*'|\([^)]*\))"
+_MD_TITLE_RE = re.compile(_MD_TITLE_PATTERN)
+
+# 裸目标 + 尾部 title（仅当 title 完整成对引号/圆括号时才剥除，本地带空格的
+# 无尖括号路径不受影响，保持基线宽容）。
+_BARE_DEST_TITLE_RE = re.compile(r"^(?P<dest>\S+)\s+" + _MD_TITLE_PATTERN + r"$")
+
+# HTML <img> 标签：src 属性取双引号 / 单引号 / 裸值；(?<![\w-]) 防止误吃
+# data-src 之类复合属性。逐行匹配，跨行标签不支持（MRI2）。
+_HTML_IMG_RE = re.compile(
+    r"<img\b[^>]*?(?<![\w-])src\s*=\s*"
+    r"(?P<img_src>\"[^\"]*\"|'[^']*'|[^\s>]+)[^>]*>",
+    re.IGNORECASE,
+)
+
+# 引用式链接定义行：[label]: target（尖括号或裸目标，可选尾部 title）。
+# MRI2 预扫描收集，仅 ``![alt][label]`` 图片引用消费。
+_LINK_DEF_RE = re.compile(
+    r"^\s{0,3}\[(?P<label>[^\]]+)\]:\s*"
+    r"(?:<(?P<angle_target>[^<>]*)>|(?P<bare_target>\S+))"
+    r"(?:\s+" + _MD_TITLE_PATTERN + r")?\s*$"
 )
 
 # frontmatter 行级解析的 key: value 行。
@@ -90,6 +124,29 @@ class MarkdownLoaderError(RuntimeError):
 def _strip_markdown_suffix(target: str) -> str:
     """去掉出链目标尾部的 ``.md`` / ``.markdown`` 扩展名（规格：文件名不含扩展名）。"""
     return re.sub(r"\.(?:md|markdown)$", "", target, flags=re.IGNORECASE)
+
+
+def _split_destination(raw: str) -> str:
+    """解析 ``![alt](...)`` 圆括号内的图片目标（MRI2）。
+
+    - ``<target>``：尖括号包裹（可含空格），其后可跟可选 title；
+    - ``target "title"`` / ``target 'title'`` / ``target (title)``：剥掉尾部 title；
+    - 其余形态原样返回（含本地带空格的无尖括号路径），保持基线宽容。
+    """
+    raw = raw.strip()
+    if not raw:
+        return raw
+    if raw.startswith("<"):
+        end = raw.find(">")
+        if end != -1:
+            rest = raw[end + 1 :].strip()
+            if not rest or _MD_TITLE_RE.fullmatch(rest):
+                return raw[1:end].strip()
+        return raw  # 无闭合尖括号 / 尖括号后跟随无法识别内容：整体保留
+    match = _BARE_DEST_TITLE_RE.match(raw)
+    if match is not None:
+        return match.group("dest")
+    return raw
 
 
 def _parse_scalar(text: str) -> Any | None:
@@ -200,10 +257,22 @@ class _ParseState:
     embeds: list[str] = field(default_factory=list)
     image_refs: list[ImageRef] = field(default_factory=list)
     missing_image_refs: list[str] = field(default_factory=list)
+    # MRI1 远程图片两趟处理：第 1 趟按文档序分配 token 与 seq，第 2 趟批量替换。
+    remote_tokens: dict[str, dict[str, Any]] = field(default_factory=dict)
+    remote_counter: int = 0
+    image_fetch_errors: list[dict[str, str]] = field(default_factory=list)
+    # MRI2 引用式图片定义：label 小写 → 目标（预扫描收集，定义可出现在使用之后）。
+    link_defs: dict[str, str] = field(default_factory=dict)
 
     def add_unique(self, bucket: list[str], value: str) -> None:
         if value and value not in bucket:
             bucket.append(value)
+
+    def add_fetch_error(self, url: str, reason: str) -> None:
+        """同 (url, reason) 只记一条，避免同 URL 多处引用刷屏。"""
+        entry = {"url": url, "reason": reason}
+        if entry not in self.image_fetch_errors:
+            self.image_fetch_errors.append(entry)
 
 
 class MarkdownLoader(BaseLoader):
@@ -214,6 +283,9 @@ class MarkdownLoader(BaseLoader):
             根目录；缺省按 ``source`` 所在目录解析。
         images_root: 图片落盘根目录（对齐 ``PdfLoader`` 的
             ``{images_root}/{doc_hash}/{image_id}.{ext}`` 约定，默认 ``data/images``）。
+        fetcher: 远程图片抓取器（MRI1，缺省 ``None`` = 基线行为，URL 引用
+            原样保留）。传入时 ``http(s)://`` 图片经两趟处理下载落盘，产物与
+            本地图片同构；确定性口径见模块 docstring 与规格 §3.1。
     """
 
     def __init__(
@@ -221,9 +293,14 @@ class MarkdownLoader(BaseLoader):
         *,
         vault_root: str | None = None,
         images_root: str | None = None,
+        fetcher: RemoteImageFetcher | None = None,
     ) -> None:
         self._vault_root = Path(vault_root) if vault_root is not None else None
         self._images_root = Path(images_root) if images_root is not None else Path("data/images")
+        self._fetcher = fetcher
+        #: 最近一次 ``load`` 的远程抓取统计（pipeline 写入 load 阶段 trace；
+        #: ``fetcher=None`` 或无远程引用时为 ``None``）。
+        self.last_remote_stats: dict[str, int] | None = None
         self._logger = get_logger("switchyard.loader.markdown")
 
     # ------------------------------------------------------------------
@@ -253,6 +330,8 @@ class MarkdownLoader(BaseLoader):
 
         title = self._resolve_title(frontmatter, body, file_path)
         text = self._process_body(body, state)
+        if state.remote_tokens:
+            text = self._resolve_remote_images(text, state)
 
         metadata: dict[str, Any] = {
             "source_path": str(path),
@@ -272,6 +351,8 @@ class MarkdownLoader(BaseLoader):
             metadata["frontmatter_parse_error"] = True
         if state.missing_image_refs:
             metadata["missing_image_refs"] = state.missing_image_refs
+        if state.image_fetch_errors:
+            metadata["image_fetch_errors"] = state.image_fetch_errors
         if state.image_refs:
             self._backfill_offsets(text, state.image_refs)
             metadata["images"] = [ref.to_dict() for ref in state.image_refs]
@@ -321,9 +402,11 @@ class MarkdownLoader(BaseLoader):
     # ------------------------------------------------------------------
 
     def _process_body(self, body: str, state: _ParseState) -> str:
+        lines = body.splitlines()
+        self._collect_link_defs(lines, state)
         out_lines: list[str] = []
         in_fence = False
-        for line in body.splitlines():
+        for line in lines:
             stripped = line.strip()
             if any(stripped.startswith(prefix) for prefix in _FENCE_PREFIXES):
                 in_fence = not in_fence
@@ -337,6 +420,27 @@ class MarkdownLoader(BaseLoader):
             out_lines.append(new_line)
         return "\n".join(out_lines)
 
+    def _collect_link_defs(self, lines: list[str], state: _ParseState) -> None:
+        """第 0 趟：收集引用式图片定义（``[label]: target``），跳过围栏代码块。
+
+        定义可出现在使用之前或之后（CommonMark 语义）；同名 label 首个生效。
+        """
+        in_fence = False
+        for line in lines:
+            stripped = line.strip()
+            if any(stripped.startswith(prefix) for prefix in _FENCE_PREFIXES):
+                in_fence = not in_fence
+                continue
+            if in_fence:
+                continue
+            match = _LINK_DEF_RE.match(line)
+            if match is None:
+                continue
+            label = match.group("label").strip().lower()
+            target = (match.group("angle_target") or match.group("bare_target") or "").strip()
+            if label and target and label not in state.link_defs:
+                state.link_defs[label] = target
+
     def _collect_heading_and_tags(self, line: str, state: _ParseState) -> None:
         match = _HEADING_RE.match(line)
         if match is not None:
@@ -346,36 +450,79 @@ class MarkdownLoader(BaseLoader):
             state.tags.append(tag_match.group("tag"))
 
     def _transform_line(self, line: str, state: _ParseState) -> str:
-        """单趟替换嵌入/图片/链接引用（嵌入优先于链接，避免 ![[...]] 被吞）。"""
+        """单趟替换嵌入/图片/链接引用（嵌入优先于链接，避免 ![[...]] 被吞）。
+
+        MRI2：HTML ``<img src>`` 在行内引用之后处理（两者模式不相交，
+        顺序保证远程 img 标签的 token 与行内图片共用同一文档序）。
+        """
 
         def replace(match: re.Match[str]) -> str:
             if match.group("embed_target") is not None:
                 return self._handle_embed(match, state)
             if match.group("md_path") is not None:
                 return self._handle_md_image(match, state)
+            if match.group("ref_label") is not None:
+                return self._handle_ref_image(match, state)
             return self._handle_wikilink(match, state)
 
-        return _INLINE_REF_RE.sub(replace, line)
+        line = _INLINE_REF_RE.sub(replace, line)
+        return _HTML_IMG_RE.sub(lambda m: self._handle_html_img(m, state), line)
 
     # ------------------------------------------------------------------
     # 引用处理（图片 / 笔记嵌入 / wikilink）
     # ------------------------------------------------------------------
 
     def _handle_embed(self, match: re.Match[str], state: _ParseState) -> str:
-        """``![[target]]``：图片引用走图片链路，笔记引用不展开仅记录。"""
+        """``![[target]]``：图片引用走图片链路，笔记引用不展开仅记录。
+
+        fetcher 注入时 URL 形态的嵌入同样走远程抓取链路（``![[https://…]]``
+        不受本地扩展名白名单约束）；``fetcher=None`` 时保持基线行为（URL
+        目标按 vault 相对路径解析、文件缺失记 missing_image_refs）。
+        """
         original = match.group(0)
         target = match.group("embed_target").strip()
+        if (
+            self._fetcher is not None
+            and ("://" in target or target.startswith("//"))
+            and target.startswith(("http://", "https://", "//"))
+        ):
+            return self._handle_remote_image(target, original, state)
         if Path(target).suffix.lower() in IMAGE_EXTENSIONS:
             return self._resolve_image(target, original, state)
         state.add_unique(state.embeds, target)
         return original  # 笔记嵌入保留文本引用，不递归展开
 
     def _handle_md_image(self, match: re.Match[str], state: _ParseState) -> str:
-        """``![alt](path)``：本地图片引用走图片链路，其余保留原文。"""
+        """``![alt](path "title")`` / ``![alt](<path>)``：解析目标后按本地/远程路由（MRI2）。"""
         original = match.group(0)
-        target = match.group("md_path").strip()
-        if "://" in target:
-            return original  # 外部 URL 不做本地解析
+        target = _split_destination(match.group("md_path"))
+        return self._handle_image_target(target, original, state)
+
+    def _handle_ref_image(self, match: re.Match[str], state: _ParseState) -> str:
+        """``![alt][label]``：按引用式定义解析目标；无定义引用保留原文（MRI2）。"""
+        original = match.group(0)
+        label = match.group("ref_label").strip().lower()
+        target = state.link_defs.get(label)
+        if target is None:
+            return original
+        return self._handle_image_target(target, original, state)
+
+    def _handle_html_img(self, match: re.Match[str], state: _ParseState) -> str:
+        """``<img src=...>``：剥离 src 引号后按本地/远程路由（MRI2）。"""
+        original = match.group(0)
+        src = match.group("img_src").strip()
+        if len(src) >= 2 and src[0] == src[-1] and src[0] in ("'", '"'):
+            src = src[1:-1].strip()
+        if not src:
+            return original
+        return self._handle_image_target(src, original, state)
+
+    def _handle_image_target(self, target: str, original: str, state: _ParseState) -> str:
+        """解析后的图片目标共用路由（MRI2 抽取）：远程走抓取，本地图片走落盘，其余按嵌入降级。"""
+        if "://" in target or target.startswith("//"):
+            if self._fetcher is not None and target.startswith(("http://", "https://", "//")):
+                return self._handle_remote_image(target, original, state)
+            return original  # fetcher=None（基线）或其他协议：外部 URL 不做本地解析
         if Path(target).suffix.lower() in IMAGE_EXTENSIONS:
             return self._resolve_image(target, original, state)
         state.add_unique(state.embeds, target)  # 指向笔记的嵌入引用
@@ -395,6 +542,77 @@ class MarkdownLoader(BaseLoader):
             return match.group(0)
         state.add_unique(state.wikilinks, _strip_markdown_suffix(target))
         return display or match.group(0)
+
+    # ------------------------------------------------------------------
+    # 远程图片两趟处理（MRI1）
+    # ------------------------------------------------------------------
+
+    def _handle_remote_image(self, target: str, original: str, state: _ParseState) -> str:
+        """第 1 趟：按文档序分配占位 token 与 ``make_image_id`` 的 seq（确定性）。"""
+        assert self._fetcher is not None  # 调用方已保证
+        if len(state.remote_tokens) >= self._fetcher.max_images_per_doc:
+            self._logger.warning(
+                "remote image per-doc limit (%d) reached, keep as-is: %s",
+                self._fetcher.max_images_per_doc,
+                target,
+            )
+            state.add_fetch_error(target, "per_doc_limit")
+            return original
+        seq = state.remote_counter
+        state.remote_counter += 1
+        token = _REMOTE_TOKEN_TEMPLATE.format(index=seq)
+        state.remote_tokens[token] = {"original": original, "url": target, "seq": seq}
+        return token
+
+    def _resolve_remote_images(self, text: str, state: _ParseState) -> str:
+        """第 2 趟：批量抓取（同 URL 去重）后按 token 替换，失败降级不阻塞。"""
+        assert self._fetcher is not None
+        urls = [entry["url"] for entry in state.remote_tokens.values()]
+        results = self._fetcher.fetch_batch(urls)
+        self.last_remote_stats = dict(getattr(self._fetcher, "last_stats", None) or {})
+        for token, entry in state.remote_tokens.items():
+            result: FetchResult = results[entry["url"]]
+            if not result.ok:
+                reason = result.reason or "network_error"
+                self._logger.warning(
+                    "remote image fetch failed for %s (%s); kept as-is", entry["url"], reason
+                )
+                state.add_unique(state.missing_image_refs, entry["url"])
+                state.add_fetch_error(entry["url"], reason)
+                text = text.replace(token, entry["original"])
+                continue
+            try:
+                ref = self._store_remote_image(state.doc_hash, entry["seq"], entry["url"], result)
+            except Exception as exc:  # noqa: BLE001 - 单图落盘失败降级（对齐 C3 语义）
+                self._logger.warning("remote image store failed for %s: %s", entry["url"], exc)
+                state.add_unique(state.missing_image_refs, entry["url"])
+                state.add_fetch_error(entry["url"], "network_error")
+                text = text.replace(token, entry["original"])
+                continue
+            state.image_refs.append(ref)
+            text = text.replace(token, image_placeholder(ref.id))
+        return text
+
+    def _store_remote_image(
+        self, doc_hash: str, seq: int, url: str, result: FetchResult
+    ) -> ImageRef:
+        """远程图片字节落盘 ``{images_root}/{doc_hash}/``，产物与本地图片同构。
+
+        ``position`` 写入来源 URL 与远程标记（``ImageRef`` 六字段契约不变，
+        来源 URL 落既有 ``position`` dict）；``page`` 保持 ``None``（Markdown
+        无分页语义，与 ``_store_image`` 一致）。
+        """
+        image_id = make_image_id(doc_hash, 0, seq)
+        out_dir = self._images_root / doc_hash
+        out_dir.mkdir(parents=True, exist_ok=True)
+        out_path = out_dir / f"{image_id}.{result.ext}"
+        out_path.write_bytes(result.data or b"")
+        return ImageRef(
+            id=image_id,
+            path=str(out_path),
+            page=None,
+            position={"source_url": url, "remote": True},
+        )
 
     def _resolve_image(self, target: str, original: str, state: _ParseState) -> str:
         """按 vault_root 解析图片引用：存在 → 占位符 + 落盘；缺失 → 保留原文并记录。"""

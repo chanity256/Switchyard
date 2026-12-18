@@ -13,3 +13,5 @@ class ImageInfo(BaseModel):
     doc_hash: str | None = None
     page_num: int | None = None
     created_at: str | None = None
+    source_url: str | None = None
+    content_sha256: str | None = None

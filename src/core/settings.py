@@ -38,6 +38,8 @@ __all__ = [
     "ChunkRefinerConfig",
     "MetadataEnricherConfig",
     "ImageCaptionerConfig",
+    "MarkdownConfig",
+    "MarkdownRemoteImagesConfig",
     "IngestionConfig",
     "IngestionRetryConfig",
     "IngestionVersionPolicyConfig",
@@ -215,10 +217,19 @@ class ImageCaptionerConfig:
     默认 ``enabled=False``（保留 image_refs 并标记
     ``has_unprocessed_images``，不阻塞 ingestion）；打开后经 Vision LLM
     生成 caption 写入 ``metadata["image_captions"]``，单图失败降级。
+
+    MRI4 描述注入（MARKDOWN_REMOTE_IMAGE_SPEC §3.5）：
+    ``inject_into_text=True``（默认）且启用时，成功生成的 caption 追加进
+    chunk 正文占位符之后（``[IMAGE: {id}]\\n[图片描述: {caption}]``），使描述
+    可被 dense / BM25 检索（DEV_SPEC C7 契约）；关闭时正文与基线逐字节一致。
+    ``max_caption_chars`` 限制注入正文的描述长度（超出截断加省略号），
+    metadata 中的 caption 不截断。
     """
 
     enabled: bool = False
     prompt_path: str = "config/prompts/image_captioning.txt"
+    inject_into_text: bool = True
+    max_caption_chars: int = 500
     extra: dict[str, Any] = field(default_factory=dict)
 
 
@@ -250,7 +261,8 @@ class IngestionVersionPolicyConfig:
     否则原样使用显式字符串：
 
     - ``parser_version``：``auto`` → 实际使用的 Loader 类名（未知时 ``unknown``）。
-    - ``chunk_version``：``auto`` → ``{splitter.provider}/{chunk_size}/{chunk_overlap}/refine={llm|rule}``。
+    - ``chunk_version``：``auto`` → ``{splitter.provider}/{chunk_size}/{chunk_overlap}/refine={llm|rule}``；
+      Captioner 启用且 ``inject_into_text`` 时追加 ``/caption=inject``（MRI4）。
     - ``embedding_version``：``auto`` → ``{embedding.provider}/{embedding.model}/{dimensions|default}``。
 
     ``on_embedding_mismatch``：``stale`` = 告警并跳过；``rebuild`` = 提示需全量重建
@@ -316,12 +328,49 @@ class IngestionOcrConfig:
 
 
 @dataclass
+class MarkdownRemoteImagesConfig:
+    """Markdown 远程图片抓取配置（MRI1/MRI5，可选节，缺省 = 基线）。
+
+    代码缺省 ``enabled=False``：配置节缺失时 MarkdownLoader 行为与基线
+    逐字节一致（URL 引用原样保留，IR7.2 口径）；``settings.yaml`` 取值按
+    D2 用户裁决写 ``enabled: true``。安全边界与失败语义见
+    MARKDOWN_REMOTE_IMAGE_SPEC §3.2/§3.3。
+
+    ``cache_dir`` / ``cache_ttl_days`` 由 MRI3 缓存落地消费，先入模型。
+    """
+
+    enabled: bool = False
+    max_bytes: int = 10 * 1024 * 1024
+    connect_timeout_s: float = 10.0
+    timeout_s: float = 30.0
+    max_redirects: int = 3
+    max_images_per_doc: int = 200
+    concurrency: int = 4
+    allow_private_hosts: bool = False
+    allowed_hosts: list[str] = field(default_factory=list)
+    cache_dir: str = "data/cache/remote_images"
+    cache_ttl_days: int = 30
+    extra: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
+class MarkdownConfig:
+    """``ingestion.markdown`` 子节（MRI1/MRI5，可选节）。"""
+
+    remote_images: MarkdownRemoteImagesConfig = field(
+        default_factory=MarkdownRemoteImagesConfig
+    )
+    extra: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
 class IngestionConfig:
     """Ingestion Pipeline 配置（可选节，缺失时走默认值）。"""
 
     chunk_refiner: ChunkRefinerConfig = field(default_factory=ChunkRefinerConfig)
     metadata_enricher: MetadataEnricherConfig = field(default_factory=MetadataEnricherConfig)
     image_captioner: ImageCaptionerConfig = field(default_factory=ImageCaptionerConfig)
+    markdown: MarkdownConfig = field(default_factory=MarkdownConfig)
     # 编码批大小（C10 BatchProcessor 使用；批次内单次调用底层 provider）。
     batch_size: int = 32
     retry: IngestionRetryConfig = field(default_factory=IngestionRetryConfig)
@@ -751,10 +800,117 @@ def _build_ingestion(sec: dict[str, Any]) -> IngestionConfig:
     ic_sec = sec.get("image_captioner") or {}
     if not isinstance(ic_sec, dict):
         raise ConfigError("config section 'ingestion.image_captioner' must be a mapping")
+    raw_max_caption = _opt(ic_sec, "max_caption_chars", 500)
+    if (
+        not isinstance(raw_max_caption, int)
+        or isinstance(raw_max_caption, bool)
+        or raw_max_caption < 1
+    ):
+        raise ConfigError(
+            "config field 'ingestion.image_captioner.max_caption_chars' must be a positive integer"
+        )
+    ic_known = {"enabled", "prompt_path", "inject_into_text", "max_caption_chars"}
+    unknown_ic = {k for k in ic_sec if k not in ic_known}
+    if unknown_ic:
+        raise ConfigError(
+            f"invalid field: ingestion.image_captioner unknown keys {sorted(unknown_ic)}"
+        )
     captioner = ImageCaptionerConfig(
         enabled=bool(_opt(ic_sec, "enabled", False)),
         prompt_path=_opt(ic_sec, "prompt_path", "config/prompts/image_captioning.txt"),
-        extra=_extra(ic_sec, {"enabled", "prompt_path"}),
+        inject_into_text=bool(_opt(ic_sec, "inject_into_text", True)),
+        max_caption_chars=raw_max_caption,
+    )
+    md_sec = sec.get("markdown") or {}
+    if not isinstance(md_sec, dict):
+        raise ConfigError("config section 'ingestion.markdown' must be a mapping")
+    ri_sec = md_sec.get("remote_images") or {}
+    if not isinstance(ri_sec, dict):
+        raise ConfigError("config section 'ingestion.markdown.remote_images' must be a mapping")
+    ri_known = {
+        "enabled", "max_bytes", "connect_timeout_s", "timeout_s", "max_redirects",
+        "max_images_per_doc", "concurrency", "allow_private_hosts", "allowed_hosts",
+        "cache_dir", "cache_ttl_days",
+    }
+    unknown_ri = {k for k in ri_sec if k not in ri_known}
+    if unknown_ri:
+        raise ConfigError(
+            "invalid field: ingestion.markdown.remote_images unknown keys "
+            f"{sorted(unknown_ri)}"
+        )
+    raw_max_bytes = _opt(ri_sec, "max_bytes", MarkdownRemoteImagesConfig.max_bytes)
+    if (
+        not isinstance(raw_max_bytes, int)
+        or isinstance(raw_max_bytes, bool)
+        or raw_max_bytes < 1
+    ):
+        raise ConfigError(
+            "config field 'ingestion.markdown.remote_images.max_bytes' must be a positive integer"
+        )
+    raw_connect_timeout = _opt(
+        ri_sec, "connect_timeout_s", MarkdownRemoteImagesConfig.connect_timeout_s
+    )
+    raw_timeout = _opt(ri_sec, "timeout_s", MarkdownRemoteImagesConfig.timeout_s)
+    for name, value in (
+        ("connect_timeout_s", raw_connect_timeout),
+        ("timeout_s", raw_timeout),
+    ):
+        if not isinstance(value, (int, float)) or isinstance(value, bool) or value <= 0:
+            raise ConfigError(
+                f"config field 'ingestion.markdown.remote_images.{name}' must be a positive number"
+            )
+    raw_max_redirects = _opt(ri_sec, "max_redirects", MarkdownRemoteImagesConfig.max_redirects)
+    if not isinstance(raw_max_redirects, int) or isinstance(raw_max_redirects, bool) or raw_max_redirects < 0:
+        raise ConfigError(
+            "config field 'ingestion.markdown.remote_images.max_redirects' must be a non-negative integer"
+        )
+    raw_max_images = _opt(
+        ri_sec, "max_images_per_doc", MarkdownRemoteImagesConfig.max_images_per_doc
+    )
+    if not isinstance(raw_max_images, int) or isinstance(raw_max_images, bool) or raw_max_images < 1:
+        raise ConfigError(
+            "config field 'ingestion.markdown.remote_images.max_images_per_doc' "
+            "must be a positive integer"
+        )
+    raw_concurrency = _opt(ri_sec, "concurrency", MarkdownRemoteImagesConfig.concurrency)
+    if not isinstance(raw_concurrency, int) or isinstance(raw_concurrency, bool) or raw_concurrency < 1:
+        raise ConfigError(
+            "config field 'ingestion.markdown.remote_images.concurrency' must be a positive integer"
+        )
+    raw_allowed_hosts = _opt(ri_sec, "allowed_hosts", [])
+    if not isinstance(raw_allowed_hosts, list) or not all(
+        isinstance(h, str) and h.strip() for h in raw_allowed_hosts
+    ):
+        raise ConfigError(
+            "config field 'ingestion.markdown.remote_images.allowed_hosts' must be a "
+            "list of non-empty strings"
+        )
+    raw_cache_dir = _opt(ri_sec, "cache_dir", MarkdownRemoteImagesConfig.cache_dir)
+    if not isinstance(raw_cache_dir, str) or not raw_cache_dir.strip():
+        raise ConfigError(
+            "config field 'ingestion.markdown.remote_images.cache_dir' must be a non-empty string"
+        )
+    raw_cache_ttl = _opt(ri_sec, "cache_ttl_days", MarkdownRemoteImagesConfig.cache_ttl_days)
+    if not isinstance(raw_cache_ttl, int) or isinstance(raw_cache_ttl, bool) or raw_cache_ttl < 0:
+        raise ConfigError(
+            "config field 'ingestion.markdown.remote_images.cache_ttl_days' "
+            "must be a non-negative integer"
+        )
+    markdown_config = MarkdownConfig(
+        remote_images=MarkdownRemoteImagesConfig(
+            enabled=bool(_opt(ri_sec, "enabled", False)),
+            max_bytes=raw_max_bytes,
+            connect_timeout_s=float(raw_connect_timeout),
+            timeout_s=float(raw_timeout),
+            max_redirects=raw_max_redirects,
+            max_images_per_doc=raw_max_images,
+            concurrency=raw_concurrency,
+            allow_private_hosts=bool(_opt(ri_sec, "allow_private_hosts", False)),
+            allowed_hosts=[str(h) for h in raw_allowed_hosts],
+            cache_dir=raw_cache_dir,
+            cache_ttl_days=raw_cache_ttl,
+        ),
+        extra=_extra(md_sec, {"remote_images"}),
     )
     raw_batch_size = _opt(sec, "batch_size", 32)
     if not isinstance(raw_batch_size, int) or isinstance(raw_batch_size, bool) or raw_batch_size < 1:
@@ -763,6 +919,7 @@ def _build_ingestion(sec: dict[str, Any]) -> IngestionConfig:
         chunk_refiner=refiner,
         metadata_enricher=enricher,
         image_captioner=captioner,
+        markdown=markdown_config,
         batch_size=raw_batch_size,
         retry=_build_ingestion_retry(sec.get("retry")),
         version_policy=_build_ingestion_version_policy(sec.get("version_policy")),
@@ -771,8 +928,8 @@ def _build_ingestion(sec: dict[str, Any]) -> IngestionConfig:
         extra=_extra(
             sec,
             {
-                "chunk_refiner", "metadata_enricher", "image_captioner", "batch_size",
-                "retry", "version_policy", "source_filters", "ocr",
+                "chunk_refiner", "metadata_enricher", "image_captioner", "markdown",
+                "batch_size", "retry", "version_policy", "source_filters", "ocr",
             },
         ),
     )
@@ -991,6 +1148,11 @@ def resolve_ingestion_versions(
         chunk = (
             f"{splitter.provider}/{splitter.chunk_size}/{splitter.chunk_overlap}/refine={refine}"
         )
+        # MRI4：描述注入改变 chunk 正文产物，配置层面生效即追加段，让
+        # version_policy 能区分新旧混库（注入只在 Captioner 实际产出描述时发生）。
+        captioner = settings.ingestion.image_captioner
+        if captioner.enabled and captioner.inject_into_text:
+            chunk = f"{chunk}/caption=inject"
     embedding = policy.embedding_version
     if embedding == VERSION_AUTO:
         emb = settings.embedding

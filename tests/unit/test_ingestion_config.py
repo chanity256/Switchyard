@@ -211,3 +211,168 @@ def test_source_filters_invalid_values_fail_fast(tmp_path: Path, section: str, f
 
 def test_source_filters_default_exclude_semantics_locked():
     assert IngestionSourceFiltersConfig().exclude_patterns == _DEFAULT_EXCLUDE
+
+
+# ---------------------------------------------------------------------------
+# MRI4：image_captioner.inject_into_text / max_caption_chars 与 chunk_version 追加段
+# ---------------------------------------------------------------------------
+
+
+def test_image_captioner_new_keys_defaults(tmp_path: Path):
+    captioner = load_settings(_write(tmp_path, "")).ingestion.image_captioner
+    assert captioner.enabled is False
+    assert captioner.inject_into_text is True
+    assert captioner.max_caption_chars == 500
+    assert captioner.extra == {}
+
+
+def test_image_captioner_new_keys_parse(tmp_path: Path):
+    yaml_text = (
+        "ingestion:\n"
+        "  image_captioner:\n"
+        "    enabled: true\n"
+        "    inject_into_text: false\n"
+        "    max_caption_chars: 200\n"
+    )
+    captioner = load_settings(_write(tmp_path, yaml_text)).ingestion.image_captioner
+    assert captioner.enabled is True
+    assert captioner.inject_into_text is False
+    assert captioner.max_caption_chars == 200
+
+
+@pytest.mark.parametrize(
+    "section,fragment",
+    [
+        ("ingestion:\n  image_captioner:\n    max_caption_chars: 0\n", "max_caption_chars"),
+        ("ingestion:\n  image_captioner:\n    max_caption_chars: -5\n", "max_caption_chars"),
+        ("ingestion:\n  image_captioner:\n    max_caption_chars: 1.5\n", "max_caption_chars"),
+        ("ingestion:\n  image_captioner:\n    max_caption_chars: true\n", "max_caption_chars"),
+        ("ingestion:\n  image_captioner:\n    unknown_key: 1\n", "unknown keys"),
+    ],
+)
+def test_image_captioner_invalid_values_fail_fast(tmp_path: Path, section: str, fragment: str):
+    with pytest.raises(ConfigError, match=fragment):
+        load_settings(_write(tmp_path, section))
+
+
+def test_chunk_version_appends_caption_inject_when_effective(tmp_path: Path):
+    yaml_text = (
+        "splitter:\n  chunk_size: 800\n  chunk_overlap: 100\n"
+        "ingestion:\n  image_captioner:\n    enabled: true\n    inject_into_text: true\n"
+    )
+    settings = load_settings(_write(tmp_path, yaml_text))
+    assert resolve_ingestion_versions(settings)["chunk_version"] == (
+        "recursive/800/100/refine=rule/caption=inject"
+    )
+
+
+@pytest.mark.parametrize(
+    "captioner_yaml",
+    [
+        "",  # 默认关闭
+        "ingestion:\n  image_captioner:\n    enabled: true\n    inject_into_text: false\n",
+    ],
+)
+def test_chunk_version_no_append_when_injection_inactive(tmp_path: Path, captioner_yaml: str):
+    yaml_text = "splitter:\n  chunk_size: 800\n  chunk_overlap: 100\n" + captioner_yaml
+    settings = load_settings(_write(tmp_path, yaml_text))
+    assert resolve_ingestion_versions(settings)["chunk_version"] == (
+        "recursive/800/100/refine=rule"
+    )
+
+
+def test_chunk_version_explicit_override_not_appended(tmp_path: Path):
+    yaml_text = (
+        "ingestion:\n"
+        "  image_captioner:\n    enabled: true\n"
+        "  version_policy:\n    chunk_version: c1\n"
+    )
+    settings = load_settings(_write(tmp_path, yaml_text))
+    assert resolve_ingestion_versions(settings)["chunk_version"] == "c1"
+
+
+# ---------------------------------------------------------------------------
+# MRI1/MRI5：ingestion.markdown.remote_images 配置解析
+# ---------------------------------------------------------------------------
+
+
+def test_markdown_section_missing_uses_defaults(tmp_path: Path):
+    markdown = load_settings(_write(tmp_path, "")).ingestion.markdown
+    assert markdown.extra == {}
+    ri = markdown.remote_images
+    assert ri.enabled is False  # 代码缺省 = 基线（settings.yaml 按 D2 另行裁决）
+    assert ri.max_bytes == 10 * 1024 * 1024
+    assert ri.connect_timeout_s == 10.0
+    assert ri.timeout_s == 30.0
+    assert ri.max_redirects == 3
+    assert ri.max_images_per_doc == 200
+    assert ri.concurrency == 4
+    assert ri.allow_private_hosts is False
+    assert ri.allowed_hosts == []
+    assert ri.cache_dir == "data/cache/remote_images"
+    assert ri.cache_ttl_days == 30
+
+
+def test_markdown_remote_images_parse_explicit_values(tmp_path: Path):
+    yaml_text = (
+        "ingestion:\n"
+        "  markdown:\n"
+        "    remote_images:\n"
+        "      enabled: true\n"
+        "      max_bytes: 1024\n"
+        "      connect_timeout_s: 5\n"
+        "      timeout_s: 15.5\n"
+        "      max_redirects: 0\n"
+        "      max_images_per_doc: 10\n"
+        "      concurrency: 1\n"
+        "      allow_private_hosts: true\n"
+        "      allowed_hosts: ['cdn.example.com', 'pics.example.com']\n"
+        "      cache_dir: /tmp/cache\n"
+        "      cache_ttl_days: 7\n"
+    )
+    ri = load_settings(_write(tmp_path, yaml_text)).ingestion.markdown.remote_images
+    assert ri.enabled is True
+    assert ri.max_bytes == 1024
+    assert ri.connect_timeout_s == 5.0
+    assert ri.timeout_s == 15.5
+    assert ri.max_redirects == 0
+    assert ri.max_images_per_doc == 10
+    assert ri.concurrency == 1
+    assert ri.allow_private_hosts is True
+    assert ri.allowed_hosts == ["cdn.example.com", "pics.example.com"]
+    assert ri.cache_dir == "/tmp/cache"
+    assert ri.cache_ttl_days == 7
+
+
+@pytest.mark.parametrize(
+    "section,fragment",
+    [
+        ("ingestion:\n  markdown: 3\n", "ingestion.markdown"),
+        ("ingestion:\n  markdown:\n    remote_images: 'x'\n", "ingestion.markdown.remote_images"),
+        ("ingestion:\n  markdown:\n    remote_images:\n      unknown_key: 1\n", "unknown keys"),
+        ("ingestion:\n  markdown:\n    remote_images:\n      max_bytes: 0\n", "max_bytes"),
+        ("ingestion:\n  markdown:\n    remote_images:\n      max_bytes: -1\n", "max_bytes"),
+        ("ingestion:\n  markdown:\n    remote_images:\n      max_bytes: true\n", "max_bytes"),
+        ("ingestion:\n  markdown:\n    remote_images:\n      connect_timeout_s: 0\n", "connect_timeout_s"),
+        ("ingestion:\n  markdown:\n    remote_images:\n      timeout_s: -1\n", "timeout_s"),
+        ("ingestion:\n  markdown:\n    remote_images:\n      max_redirects: -1\n", "max_redirects"),
+        ("ingestion:\n  markdown:\n    remote_images:\n      max_images_per_doc: 0\n", "max_images_per_doc"),
+        ("ingestion:\n  markdown:\n    remote_images:\n      concurrency: 0\n", "concurrency"),
+        ("ingestion:\n  markdown:\n    remote_images:\n      allowed_hosts: 'cdn.example.com'\n", "allowed_hosts"),
+        ("ingestion:\n  markdown:\n    remote_images:\n      allowed_hosts: ['']\n", "allowed_hosts"),
+        ("ingestion:\n  markdown:\n    remote_images:\n      cache_dir: ''\n", "cache_dir"),
+        ("ingestion:\n  markdown:\n    remote_images:\n      cache_ttl_days: -1\n", "cache_ttl_days"),
+    ],
+)
+def test_markdown_remote_images_invalid_values_fail_fast(
+    tmp_path: Path, section: str, fragment: str
+):
+    with pytest.raises(ConfigError, match=fragment):
+        load_settings(_write(tmp_path, section))
+
+
+def test_repo_settings_yaml_remote_images_enabled_per_d2():
+    """D2 用户裁决（2026-12-16）：仓库 settings.yaml 默认开启远程图片抓取。"""
+    repo_root = Path(__file__).resolve().parents[2]
+    ri = load_settings(repo_root / "config" / "settings.yaml").ingestion.markdown.remote_images
+    assert ri.enabled is True
