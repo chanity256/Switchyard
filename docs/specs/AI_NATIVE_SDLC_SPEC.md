@@ -312,6 +312,8 @@ main ──▶ measure_process.py 读 git 历史 → docs/analysis/process-metri
 
 - **审查模型端点切到 OpenCode DeepSeek（2026-11-24，用户决定）**：`droid-review.yml` 与 `agent-evals.yml` 的 BYOK 模型从智谱 GLM（`custom:glm-5.3-Flash-0`）改为 OpenCode `custom:deepseek-v4.1-flash-0`（`evals/ci/factory-settings.json` 唯一条目改写：`model: deepseek-v4.1-flash`、`provider: generic-chat-completion-api`（模型原生方言为 OpenAI Chat Completions；droid 的 `openai` 是 Responses API 方言）、`baseUrl: https://opencode.ai/inference/go/openai/v1`（Go 订阅端点；context 1M / 输出上限 384K，支持工具调用与图像输入）），secret 由 `ZHIPU_API_KEY` 换为 `OPENCODE_API_KEY`，key 文件名 `zhipu.key` / `zhipu-key.sh` 相应改为 `opencode.key` / `opencode-key.sh`（两处 workflow 的鉴权与 redact 步骤同步）。**Go 强制 `x-opencode-session` 头**：两处 Configure 步骤经 `jq` 注入按 run / 用例唯一的会话 ID（repo 内条目只含占位值）；前置条件是使用者在 OpenCode Console 启用 Global 区域（该模型 Go 托管在 EU/US 之外，实测未启用时请求被拒）。接线方式、key 不进会话环境变量的纪律不变；`droid.yml` 仍走 Factory 默认模型。锁定测试改名 `test_review_uses_byok_opencode_deepseek`。上一条的智谱端点决策为历史记录，不回改。
 
+- **`droid.yml` 触发词 `@droid` → `/droid`（2026-12-19，GitHub 同名用户投诉）**：`droid` 是 GitHub 上真实存在的个人账号（与 Factory AI / droid-action 无关联），仓库任何评论中出现 `@droid` 都会经 GitHub 的 mention 机制向该用户发通知，已收到其正式投诉，且对方声明后续提及将举报为 spam。处理：`droid.yml` 的 5 个 `if` 子句全部改为 `contains(..., '/droid')`，`droid-action` 步骤显式设置 `trigger_phrase: "/droid"`（此后触发评论用 `/droid review`、`/droid security` 等）；`/droid` 不是合法 mention 形态，GitHub 不再产生通知。本节上文（2026-11-14 / 2026-11-23 条目）中所有 `@droid` 字样为历史记录，不回改。锁定同步：`test_review_guidelines.py::test_tag_requires_mention` 改断言 `'/droid'` 与 `trigger_phrase` 输入。
+
 ### 3.3 SD3 — 回归与 agent evals
 
 QA 计划测的是**产品行为**，改了 skill 文本，`ingest.py` 的输出不会变，所以这些用例测不出 agent 被改坏了没有。拆成两项：
@@ -558,7 +560,7 @@ D1 落地后，auto-builder 的 Persist 步骤不能再假设「提交即完成�
 .github/workflows/ci.yml            # SD1：python job（禁网 pytest + 红线）+ frontend job
 .github/workflows/agent-evals.yml   # SD3b：skill/hook/AGENTS.md 变更时跑 evals
 .github/workflows/droid-review.yml  # SD2.3：PR 自动 review（Factory-AI/droid-action）
-.github/workflows/droid.yml         # SD2.3：响应评论中的 @droid
+.github/workflows/droid.yml         # SD2.3：响应评论中的 /droid
 .github/CODEOWNERS                  # SD1.7：门的自我保护
 scripts/check_redlines.py           # SD1.6
 scripts/sync_skills.py              # SD6.2

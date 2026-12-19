@@ -36,7 +36,7 @@ def test_checklist_covers_spec_requirements():
         assert required in block, required
 
 
-# SD2.3：Droid 自动 review / @droid 响应 workflow 的离线锁定。
+# SD2.3：Droid 自动 review / /droid 响应 workflow 的离线锁定。
 WORKFLOWS = REPO_ROOT / ".github" / "workflows"
 DROID_REVIEW = WORKFLOWS / "droid-review.yml"
 DROID_TAG = WORKFLOWS / "droid.yml"
@@ -106,8 +106,9 @@ class TestDroidWorkflows:
         job = data["jobs"]["droid"]
         assert job["timeout-minutes"] == 60
         clauses = [c for c in job["if"].strip().splitlines() if c.strip()]
-        assert len(clauses) == 5 and all("'@droid'" in c for c in clauses)
-        assert _droid_step(data, "droid")["with"] == {"factory_api_key": API_KEY_EXPR}
+        # 触发词必须是 /droid：@droid 是 GitHub 真实用户名，会被解析成对无关用户的 mention。
+        assert len(clauses) == 5 and all("'/droid'" in c for c in clauses)
+        assert _droid_step(data, "droid")["with"] == {"factory_api_key": API_KEY_EXPR, "trigger_phrase": "/droid"}
 
     def test_tag_has_read_only_contents(self):
         assert _load(DROID_TAG)["jobs"]["droid"]["permissions"]["contents"] == "read"
