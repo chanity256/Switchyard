@@ -30,7 +30,7 @@
 - 9 风险与开放问题
 - 10 版本记录
 
-关联：[21_PDF_SCAN_OCR_FALLBACK_SPEC_frozen.md](21_PDF_SCAN_OCR_FALLBACK_SPEC_frozen.md)（「外部依赖 + 门控冒烟 + 失败降级」先例）、[30_EVALUATION_RAGAS_SPEC_frozen.md](30_EVALUATION_RAGAS_SPEC_frozen.md)（配置开关与未知键 fail-fast 先例）、[29_GOLDEN_SET_REFRESH_SPEC_frozen.md](29_GOLDEN_SET_REFRESH_SPEC_frozen.md)（golden set 绑定索引版本）、[OBSIDIAN_RAG_SPEC_backlog.md](../backlog/OBSIDIAN_RAG_SPEC_backlog.md)（Vault 本地图片链路，本规格是其远程延伸）、[ocr-followups_backlog.md](../backlog/ocr-followups_backlog.md) #1（OCR 与 Captioner 重复消费扫描页）。
+关联：[21_PDF_SCAN_OCR_FALLBACK_SPEC_frozen.md](21_PDF_SCAN_OCR_FALLBACK_SPEC_frozen.md)（「外部依赖 + 门控冒烟 + 失败降级」先例）、[30_EVALUATION_RAGAS_SPEC_frozen.md](30_EVALUATION_RAGAS_SPEC_frozen.md)（配置开关与未知键 fail-fast 先例）、[29_GOLDEN_SET_REFRESH_SPEC_frozen.md](29_GOLDEN_SET_REFRESH_SPEC_frozen.md)（golden set 绑定索引版本）、OBSIDIAN_RAG_SPEC_backlog.md（Vault 本地图片链路，本规格是其远程延伸；提案已于 2026-12-18 删除，原文见 git 历史）、[ocr-followups_backlog.md](../backlog/ocr-followups_backlog.md) #1（OCR 与 Captioner 重复消费扫描页）。
 
 ---
 

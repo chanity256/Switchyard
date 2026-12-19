@@ -89,7 +89,7 @@
 - **上传同名文件跨 collection 互相覆盖**（`save_uploads` 按文件名落盘）：既有行为，与本规格无关。
 - **把上传目录移进 `data/documents/`**（提案方案 B）：`scripts/ingest.py --path data/documents/` 会把其他 collection 的上传文件再摄取进 `default`，且已有文档的 `source_path` 全部变化。
 - **修改 sidecar 侧配置**（`SIRCHMUNK_*`）：本项目恒向 sidecar 发送经 PathGuard 校验的绝对路径（`src/libs/agentic_search/http_backend.py:232-234`），sidecar 无需改动。
-- **扩展到任意用户目录**（如 Obsidian vault）：属于 [OBSIDIAN_RAG_SPEC_backlog.md](../backlog/OBSIDIAN_RAG_SPEC_backlog.md) 的范围。
+- **扩展到任意用户目录**（如 Obsidian vault）：属于 OBSIDIAN_RAG_SPEC_backlog 提案的范围（该提案已于 2026-12-18 删除，原文见 git 历史）。
 
 ## 3. 技术选型与模块设计
 

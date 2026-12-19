@@ -99,7 +99,7 @@ sidecar 按文件系统路径检索，不认识 collection（03 规格）；上�
 - **CLI 摄取文件的同名覆盖防护**：`data/documents/` 下文件由用户就地管理，409 防护只覆盖 `POST /uploads`。
 - **Chat 前端 collection 选择器 UI**：Web UI Chat 前端本就不传 collection（Chat WS 帧已支持 `collection` 字段，`src/api/routes/chat.py:296`）；本规格只让 wiring 支持 collection，Chat UI 另议。
 - **Hybrid 主路（dense + BM25）行为变更**：collection 过滤语义现状不动。
-- **扩展 agentic 白名单到任意用户目录**（如 Obsidian vault）：归 [OBSIDIAN_RAG_SPEC_backlog.md](../backlog/OBSIDIAN_RAG_SPEC_backlog.md)。
+- **扩展 agentic 白名单到任意用户目录**（如 Obsidian vault）：归 OBSIDIAN_RAG_SPEC_backlog 提案（该提案已于 2026-12-18 删除，原文见 git 历史）。
 
 ## 3. 技术选型与模块设计
 

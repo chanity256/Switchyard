@@ -14,7 +14,7 @@
 >
 > **本文档自此冻结为架构与设计参考**，排期表不再新增或改动任务。后续增量工作转入独立规格跟踪：
 >
-> - [OBSIDIAN_RAG_SPEC_backlog.md](../backlog/OBSIDIAN_RAG_SPEC_backlog.md) — Obsidian 多格式解析（V 系列增量）
+> - OBSIDIAN_RAG_SPEC_backlog.md — Obsidian 多格式解析（V 系列增量；提案已于 2026-12-18 删除，原文见 git 历史）
 > - [03_SIRCHMUNK_INTEGRATION_SPEC_frozen.md](03_SIRCHMUNK_INTEGRATION_SPEC_frozen.md) — Sirchmunk Agentic 检索整合（S 系列，S0–S1 已收口，G0 未通过、S2/S3 门控未启动）
 > - [02_ACCEPTANCE_GAPS_frozen.md](02_ACCEPTANCE_GAPS_frozen.md) — 验收缺口台账（G1–G3 已关闭）
 
