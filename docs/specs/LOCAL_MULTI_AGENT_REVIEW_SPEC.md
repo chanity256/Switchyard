@@ -27,7 +27,7 @@
 
 （模板必备章节映射：§1=概述与决策依据，§2=In/Out of Scope，§3=选型与架构，§4=测试方案，§5=任务表，§6=验收清单；§7/§8 为推荐章节；§9/§10 为本规格追加章节。章节编号只追加不重排。）
 
-## 1 项目概述
+## 1. 项目概述
 
 ### 1.1 结论速览
 
@@ -58,7 +58,7 @@ CI 的 droid-action 自动 review 已实测具备两遍流水线（`action.yml` 
 | D11 | 结构化输出 | 模型在最终回复末尾输出一个 ```` ```lmr-findings ```` 围栏的 JSON 块（schema 见 §3.4）；空数组即 LGTM。取代 v0.1 的 `|` 分隔行格式（描述与代码片段常含 `|`，不可解析） | v0.2 采纳，LMR0 以真实输出终裁 |
 | D12 | 运行后端 | 编排层经可注入 runner 抽象：`rex`（默认，可视监控）与 `subprocess`（无 Rex 的机器、离线单测、CI 不可用 Rex 时的退路），两者运行同一个 worker 子命令，产物格式一致 | v0.2 采纳 |
 
-## 2 核心目标与范围
+## 2. 核心目标与范围
 
 ### 2.1 In Scope
 
@@ -84,7 +84,7 @@ CI 的 droid-action 自动 review 已实测具备两遍流水线（`action.yml` 
 - **不做单位内多 reviewer 并行**（交互 `/review` 的分组 reviewer 形态）；如需更深，另行立项。
 - **AGENTS.md 的 fork/origin remote 描述过时问题**（实测 `origin` ≠ 上游）另行 docs 小 PR 修正，与本规格解耦。
 
-## 3 技术选型与模块设计
+## 3. 技术选型与模块设计
 
 ### 3.1 三层架构
 
@@ -208,7 +208,7 @@ rex run -s "$sess" -c "$REPO" --label "<任务ID>" --focus=false --json \
 - **快照隔离**：快照只含已提交内容，不含主工作树的未提交改动与未跟踪的 `.env-*` 文件（`.env-*` 未入库）。
 - **成本**：dry-run 显示实例数估计与各单位 diff 行数；`--max-units` 门控（§3.2）；单次运行的实际用量若 `-o` 输出提供则记入 manifest。
 
-## 4 测试方案
+## 4. 测试方案
 
 - **离线确定性**：归因引擎为纯函数，单测构造临时 git fixture（`git init` + 受控 commit 序列 + 临时 specs/ 与 frozen/ 规格文件），覆盖：
   - 标签解析：单任务、子编号 `SD4.2`、字母后缀 `PI0.4a`、范围 `WR1-WR4`、斜杠多标签 `MRI1/MRI5`、系列级 `[PI]`、小写 `[eval]`、无标签；
@@ -222,7 +222,7 @@ rex run -s "$sess" -c "$REPO" --label "<任务ID>" --focus=false --json \
 - **真实运行门控**：LMR0 鉴权冒烟与 LMR4 端到端为人工触发的真实模型运行（花 token），不进 `pytest tests`（对齐 evals 先例）；验收以人工留档为准。
 - **既有测试语义（不得破坏）**：`test_review_guidelines.py`（checklist 逐字锁定）、`test_docs_links.py`（坏链与 MOC 登记）、`test_skill_mirrors.py`；本规格不改上述测试与其锁定的文件。
 
-## 5 任务排期与进度
+## 5. 任务排期与进度
 
 | 编号 | 任务 | 验收标准 | 状态 |
 |------|------|----------|------|
@@ -235,7 +235,7 @@ rex run -s "$sess" -c "$REPO" --label "<任务ID>" --focus=false --json \
 
 依赖顺序：LMR0 → LMR1 → LMR2 → LMR3 → LMR4 → LMR5（LMR2/LMR3 可在 LMR1 后并行）。LMR4 的范围参数：OF 尚未合入时 `--range fork/main..fork/feat/of-ocr-followups`；已合入时 `--range <OF 合并 commit>^1..<OF 合并 commit>^2`。
 
-## 6 验收清单
+## 6. 验收清单
 
 - [ ] `--dry-run` 对 LMR4 范围输出的审查单位清单与 LMR0 手工推演一致（含已排除、未归属、待指派分区）
 - [ ] 归因引擎、编排器与 worker（fake）、验证合并与聚合器离线单测全绿，零网络零真实模型
@@ -245,7 +245,7 @@ rex run -s "$sess" -c "$REPO" --label "<任务ID>" --focus=false --json \
 - [ ] 报告与中间产物全部位于 `logs/reviews/`；`git worktree list` 无残留；实现分支 `git status` 干净（不误入库）
 - [ ] 全量禁网 pytest 全绿、红线检查 0 违规、文档守卫全绿
 
-## 7 实现合入后的回写清单
+## 7. 实现合入后的回写清单
 
 - `docs/MOC.md`：specs/ 分区索引与文档谱系表（**立项时已同步，v0.2 已更新描述**；任务状态回填走分区索引说明，不进 AGENTS.md）。
 - 根目录 `README.md`「开发文档」导航表：specs 行（**立项时已同步，v0.2 已更新描述**）。
@@ -254,18 +254,18 @@ rex run -s "$sess" -c "$REPO" --label "<任务ID>" --focus=false --json \
 - 冻结时：按 docs-governance 分配冻结编号（当时 frozen/ 最大编号 +1，当前最大 34）、补冻结记录头、`AGENTS.md`「开发文档参考」新增必读条目（仅冻结时，活跃期不加）。
 - `scripts/ingest.py` 双登记 drift guard 不涉及（无摄取扩展名变更）。
 
-## 8 隐私注记
+## 8. 隐私注记
 
 - **外发边界**：审查 prompt 与 agent 读取的代码经 droid CLI 外发至模型端点（默认 OpenCode BYOK 的 DeepSeek）。droid 默认会把会话同步到 Factory 云，本管线默认加 `--no-cloud-sync` 关闭；用户显式 `--cloud-sync` 时外发面增加 Factory。
 - **敏感文件**：快照只含已提交内容（`.env-*` 未入库）；prompt 禁读 `.env*`、`~`、`data/`、`logs/`；`--only-tools` 白名单限制工具面；模型解析不读取含明文 apiKey 的 `~/.factory/settings.json`；输出写盘前做密钥模式脱敏（§3.5）。
 - **本地落盘**：报告、原始输出与事件流仅落 `logs/reviews/`（gitignored），不出本机；Rex 终端滚动缓冲中的可视内容同样只在本机；`--env` 不传密钥。
 - **默认关闭策略**：整条管线为显式人工触发（dry-run 确认门 + `--max-units` 门控），无任何自动定时或 CI 内默认执行。
 
-## 9 LMR4 试运行记录与裁决
+## 9. LMR4 试运行记录与裁决
 
 （LMR4 执行后填写：运行 run_id、范围与 base/head sha、模型与参数、各单位状态与用时、发现清单摘要（稳定 ID、级别、验证状态）、逐条裁决 `fix-now / fix-later / won't-fix(理由)`、需修复项对应的 backlog 提案链接。报告原文不复制到本章，只记裁决结论与必要摘要。）
 
-## 10 变更记录
+## 10. 变更记录
 
 - **v0.2（2026-12-19）**：立项后首轮自审修订。
   - 归因：注册表纳入 `docs/frozen/`；补标签语法（子编号、字母后缀、范围、斜杠多标签、系列级、非任务标签）与状态归一化规则；任务表切分规避行内代码中的 `|`；新增注册冲突处理。
