@@ -1,16 +1,24 @@
-<!-- 开发中规格：OCR 系列（21 号，已冻结）遗留候选池三项的收口规格，由 ocr-followups 台账拆分移交（候选池 #1 / #2 / #4，含与 #4 同源的已知局限 #4）。基线：OCR 冻结于 2026-11-29，frozen/ 现有最大编号 33。本规格只动 OCR 摄取链路的可观测性与成本：load 阶段 OCR 分批进度、ImageCaptioner 对 OCR 回填页的去重、fallback 降级文件在汇总中单列与显式补跑；不改 OCR 识别能力、sidecar HTTP 契约、检索链路与 `ingestion.ocr.enabled` 默认值。台账已于 2026-12-19 归档 frozen/（保留已知局限 #1–#3 与已移交的候选 #3 指针）。 -->
+<!-- 规格定位：OCR 系列（21 号，已冻结）遗留候选池三项的收口规格，由 ocr-followups 台账拆分移交（候选池 #1 / #2 / #4，含与 #4 同源的已知局限 #4）。基线：OCR 冻结于 2026-11-29。本规格只动 OCR 摄取链路的可观测性与成本：load 阶段 OCR 分批进度、ImageCaptioner 对 OCR 回填页的去重、fallback 降级文件在汇总中单列与显式补跑；不改 OCR 识别能力、sidecar HTTP 契约、检索链路与 `ingestion.ocr.enabled` 默认值。 -->
 
 # OCR 规格遗留候选收口规格 (OCR_FOLLOWUPS_SPEC)
 
-> 版本：0.1 — 立项版（2026-12-19）：自 [ocr-followups_backlog_frozen.md](../frozen/ocr-followups_backlog_frozen.md)（时为 backlog 台账 ocr-followups_backlog.md，2026-12-19 归档）拆分移交候选池 #1（OCR + ImageCaptioner 重复消费）、#2（`ingest.py` 降级文件单列 + 补跑）、#4（OCR 分批进度上报，含同源的已知局限 #4）；前置决策 D1–D7 已裁决（§1.4）
+> **📌 冻结记录**
 >
-> 起源与决策依据：[21_PDF_SCAN_OCR_FALLBACK_SPEC_frozen.md](../frozen/21_PDF_SCAN_OCR_FALLBACK_SPEC_frozen.md) §2.2 Out of Scope 与 §9 风险 R5 / R9 / R10，冻结时归位到 [ocr-followups_backlog_frozen.md](../frozen/ocr-followups_backlog_frozen.md)（时为 backlog 台账）；流转方式为**拆分移交**（台账已于 2026-12-19 归档 frozen/，已移交条目只留指针）。台账三问的答案并入 §1.3
+> - 冻结时间：2026-12-19（git 记录为准）
+> - 完成概要：OF0–OF6 全部交付——OF0 D1–D7 裁决与基线留档（12 文件 260 passed）；OF1 load 阶段 OCR 分批进度回调（`BaseLoader.load_with_progress` + `ocr_pdf_pages(on_progress=)` + 管线接线）；OF2 ImageCaptioner 跳过 OCR 已回填页图片（`ingestion.image_captioner.skip_ocr_pages` 默认 true，trace `images_skipped_ocr`）；OF3 fallback 降级文件在 CLI 汇总与 Web UI 任务结果单列（`IngestionResult/FileOutcome/IngestSummary/IngestionSummary` 增 `degraded` 字段）；OF4 `ingest.py --retry-degraded`（`probe_ready` 探活 + 按 `parser_version` 选取 force 补跑）；OF5 USAGE_GUIDE 第 14 章 / settings.yaml / 模块文档字符串回写；OF6 门控真实冒烟 3/3 passed（2026-12-19：进度分批 4 批末批 done==total、降级补跑 parser_version 翻转、Captioner OCR 回填页 Vision 调用 0，§5.1）；全量禁网 pytest exit 0、红线 0 违规、文档守卫全绿；验收清单 7/7。
+> - 遗留：无（台账 [ocr-followups_backlog_frozen.md](ocr-followups_backlog_frozen.md) 可行动条目已全部移交本规格收口，余项为已知局限记录）
+
+> 版本：1.0 — 收口冻结版（2026-12-19）：OF0–OF6 全部交付，OF6 门控真实冒烟（用户授权由 agent 自行启动 sidecar 执行）3/3 passed 后按 §7 完成回写，冻结为 34 号规格
+>
+> 0.1 — 立项版（2026-12-19）：自 [ocr-followups_backlog_frozen.md](ocr-followups_backlog_frozen.md)（时为 backlog 台账 ocr-followups_backlog.md，2026-12-19 归档）拆分移交候选池 #1（OCR + ImageCaptioner 重复消费）、#2（`ingest.py` 降级文件单列 + 补跑）、#4（OCR 分批进度上报，含同源的已知局限 #4）；前置决策 D1–D7 已裁决（§1.4）
+>
+> 起源与决策依据：[21_PDF_SCAN_OCR_FALLBACK_SPEC_frozen.md](21_PDF_SCAN_OCR_FALLBACK_SPEC_frozen.md) §2.2 Out of Scope 与 §9 风险 R5 / R9 / R10，冻结时归位到 [ocr-followups_backlog_frozen.md](ocr-followups_backlog_frozen.md)（时为 backlog 台账）；流转方式为**拆分移交**（台账已于 2026-12-19 归档 frozen/，已移交条目只留指针）。台账三问的答案并入 §1.3
 >
 > 基线：OCR 系列已收口冻结（21 号）；`ingestion.ocr.enabled` 与 `ingestion.image_captioner.enabled` 默认均为 `false`；OCR sidecar 默认模型 `PP-OCRv5_mobile_det/rec` @ 200 DPI；OCR5 门控实测印刷扫描件 88/88 页、约 8.6 s/页
 >
 > 日期：2026-12-19
 >
-> 关联：[04_INGESTION_ROBUSTNESS_SPEC_frozen.md](../frozen/04_INGESTION_ROBUSTNESS_SPEC_frozen.md)（摄取管线、`--retry-failed` 先例）、[06_WEBUI_CHAT_SPEC_frozen.md](../frozen/06_WEBUI_CHAT_SPEC_frozen.md)（任务进度 `{stage, current, total}` 契约）、[22_MULTI_SIDECAR_MANAGEMENT_SPEC_frozen.md](../frozen/22_MULTI_SIDECAR_MANAGEMENT_SPEC_frozen.md)（OCR sidecar 托管，台账候选 #3 已移交）、[32_MARKDOWN_REMOTE_IMAGE_SPEC_frozen.md](../frozen/32_MARKDOWN_REMOTE_IMAGE_SPEC_frozen.md)（Captioner 内容哈希去重 MRI3、§2.2 把 OCR 重复消费留给本台账）
+> 关联：[04_INGESTION_ROBUSTNESS_SPEC_frozen.md](04_INGESTION_ROBUSTNESS_SPEC_frozen.md)（摄取管线、`--retry-failed` 先例）、[06_WEBUI_CHAT_SPEC_frozen.md](06_WEBUI_CHAT_SPEC_frozen.md)（任务进度 `{stage, current, total}` 契约）、[22_MULTI_SIDECAR_MANAGEMENT_SPEC_frozen.md](22_MULTI_SIDECAR_MANAGEMENT_SPEC_frozen.md)（OCR sidecar 托管，台账候选 #3 已移交）、[32_MARKDOWN_REMOTE_IMAGE_SPEC_frozen.md](32_MARKDOWN_REMOTE_IMAGE_SPEC_frozen.md)（Captioner 内容哈希去重 MRI3、§2.2 把 OCR 重复消费留给本台账）
 
 ## 目录
 
@@ -181,7 +189,7 @@ scripts/ingest.py
 | OF3 | 降级单列：`IngestionResult` / `FileOutcome` / `IngestSummary` / Web UI `IngestionSummary` 追加字段；`render_summary` 条件追加降级行 | §4 OF3 用例全绿；无降级时汇总文本逐字不变；API 任务结果含 `degraded` / `degraded_files` | 已完成（2026-12-19） |
 | OF4 | `--retry-degraded`：`probe_ready`；参数互斥；按 `parser_version` 选取并 force 重摄取 | §4 OF4 用例全绿；sidecar 未就绪零重摄取；补跑后再次运行选不到 | 已完成（2026-12-19） |
 | OF5 | 文档：USAGE_GUIDE 第 14 章补三项行为（进度、去重开关、`--retry-degraded`）；`config/settings.yaml` 注释补 `skip_ocr_pages` | 文档与实现一致；文档守卫两项测试全绿 | 已完成（2026-12-19） |
-| OF6 | 门控真实冒烟与收口（D7）：按 §4 执行真实 sidecar 冒烟；全量禁网 pytest + 红线 + 文档守卫；按 §7 回写 | §4 门控三项均见 passed 并记录耗时与计数；全量回归全绿；回写完成后进入冻结流程 | 待开始 |
+| OF6 | 门控真实冒烟与收口（D7）：按 §4 执行真实 sidecar 冒烟；全量禁网 pytest + 红线 + 文档守卫；按 §7 回写 | §4 门控三项均见 passed 并记录耗时与计数；全量回归全绿；回写完成后进入冻结流程 | 已完成（2026-12-19，Fix-Rounds: 1） |
 
 依赖顺序：OF0 → OF1 / OF2 / OF3（互相独立）→ OF4（依赖 OF3 的结果字段）→ OF5 → OF6。
 
@@ -206,21 +214,29 @@ scripts/ingest.py
 
 > 合计 260 passed。基线测量前按 AGENTS.md 纪暂存了工作树未提交的 `config/settings.yaml` 本地开关（stash：`OF0 pre-build: settings.yaml local toggles`）。
 
+- **OF6 门控真实冒烟记录（2026-12-19，用户授权由 agent 自行启动 sidecar 执行）**：
+  - **环境**：本机真实 OCR sidecar（`bash scripts/ocr/start_sidecar.sh`，`.env-ocr` token，`127.0.0.1:8586`，`/api/v1/status` → `ready: true`）；paddleocr 3.7.0 / paddlepaddle 3.3.1 / pypdfium2 5.15.2，`PP-OCRv5_mobile_det/rec` @ 200 DPI（权重缓存命中）。样本为 §4.1 印刷扫描版 88 页取前 10 页子集（pypdf 切片，纯无文本层）。
+  - **① 进度分批**（`test_real_ocr_progress_reports_batches_per_load`，`max_pages_per_request=3`）：`batch_events = [('load', 3, 10), ('load', 6, 10), ('load', 9, 10), ('load', 10, 10)]`——4 批推进、末批 `done == total`，随后 OCR 关闭文档的 `('load', 1, 1)` 关闭序列正常。
+  - **② 降级补跑闭环**（`test_real_degraded_ingest_summary_then_retry_degraded`）：不可达 sidecar（`127.0.0.1:9`）降级摄取 `wall_s ≈ 0.1`（每批 connection refused，无长等待）→ `ocr_fallback = True` + CLI 汇总出现 degraded 单列行；sidecar 就绪后 `--retry-degraded` 补跑 → 历史表 `parser_version` 由 `PdfLoader+ocr_fallback` 翻转为 `PdfLoader+ocr`，再次运行选取 0 条。
+  - **③ Captioner 跳过**（`test_real_captioner_skips_ocr_backfilled_pages`，fake Vision 计数器）：10 页子集提取图片 15 张、其中 15 张位于 OCR 回填页（`ocr_pages = [1..10]`），Vision 调用数 **0**。
+  - **耗时与 Fix-Rounds**：三用例合计 169.20 s（每例含 10 页真实 OCR 推理约 50–60 s，sidecar `/ocr/pages` 全程 200）。Fix-Rounds: 1——用例③ 初版按列表迭代反查到的 `images`，而 Chroma 经 `_chroma_safe_value` 将 dict 列表 metadata 序列化为 JSON 字符串，导致逐字符解析失败误 skip；改为 record 级整体 `json.loads` 后再取 dict 形态（测试侧修正，业务代码无改动）。
+  - **收口**：冻结流程见 §7（编号取 frozen/ 现有最大 +1）。
+
 > 交付后在各任务行回填状态与实测数据；全部收口后本规格移入 `docs/frozen/`（编号取 frozen/ 现有最大 +1），同步 MOC、根目录 README 与 ocr-followups 台账移交指针。
 
 ## 6. 验收清单
 
-- [ ] OCR 触发的长扫描件摄取期间，Web UI 与 CLI `--verbose` 能看到 load 阶段按批推进，末次 `done == total`
-- [ ] OCR 与 Captioner 同开时，OCR 已回填页上的图片不调用 Vision；OCR 降级页的图片照常描述；开关可关
-- [ ] fallback 降级文件在 CLI 汇总与 Web UI 任务结果中单列；无降级时输出与现状一致
-- [ ] sidecar 就绪后 `--retry-degraded` 一条命令补跑全部降级文件，历史表 `parser_version` 翻转；未就绪时零重摄取
-- [ ] OCR 关闭时进度序列、汇总文本、Captioner 行为与基线逐字一致
-- [ ] CI 等价禁网全量 pytest 全绿、`check_redlines.py` 0 违规、文档守卫两项测试全绿
-- [ ] 回写完成（§7）
+- [x] OCR 触发的长扫描件摄取期间，Web UI 与 CLI `--verbose` 能看到 load 阶段按批推进，末次 `done == total`（OF6① 实测 batch 序列 3/6/9/10）
+- [x] OCR 与 Captioner 同开时，OCR 已回填页上的图片不调用 Vision；OCR 降级页的图片照常描述；开关可关（OF6③ 实测 vision_calls=0；OF2 单测覆盖开关与降级页）
+- [x] fallback 降级文件在 CLI 汇总与 Web UI 任务结果中单列；无降级时输出与现状一致（OF3 单测 + OF6② 实测）
+- [x] sidecar 就绪后 `--retry-degraded` 一条命令补跑全部降级文件，历史表 `parser_version` 翻转；未就绪时零重摄取（OF6② 实测翻转 + 重跑选 0 条）
+- [x] OCR 关闭时进度序列、汇总文本、Captioner 行为与基线逐字一致（OF1–OF3 离线单测锁定）
+- [x] CI 等价禁网全量 pytest 全绿、`check_redlines.py` 0 违规、文档守卫两项测试全绿（OF6 后最终变更复跑 exit 0；红线 0 违规、文档守卫 37 passed）
+- [x] 回写完成（§7）
 
 ## 7. 实现合入后的回写清单
 
-- **立项时（随本次拆分移交完成）**：`docs/backlog/ocr-followups_backlog.md` 文件头记录移交，候选 #1 / #2 / #4 与已知局限 #4 只留指针（该台账已于 2026-12-19 经用户裁决归档为 [ocr-followups_backlog_frozen.md](../frozen/ocr-followups_backlog_frozen.md)，候选 #3 指针保留）；`docs/backlog/README.md`「当前候选」更新台账一句话说明（归档后该条目移出）；`docs/MOC.md` specs/ 分区登记本规格、谱系表 OCR 行「后续」列补链接并新增 OF 行；根目录 `README.md` 开发文档导航表 specs/ 行登记本规格。
+- **立项时（随本次拆分移交完成）**：`docs/backlog/ocr-followups_backlog.md` 文件头记录移交，候选 #1 / #2 / #4 与已知局限 #4 只留指针（该台账已于 2026-12-19 经用户裁决归档为 [ocr-followups_backlog_frozen.md](ocr-followups_backlog_frozen.md)，候选 #3 指针保留）；`docs/backlog/README.md`「当前候选」更新台账一句话说明（归档后该条目移出）；`docs/MOC.md` specs/ 分区登记本规格、谱系表 OCR 行「后续」列补链接并新增 OF 行；根目录 `README.md` 开发文档导航表 specs/ 行登记本规格。
 - **交付时**：`docs/reference/USAGE_GUIDE.md` 第 14 章（14.2 运行行为补进度与去重说明，「降级可查询」一条改为汇总单列 + `--retry-degraded`）；`config/settings.yaml` `ingestion.image_captioner` 注释；`scripts/ingest.py` 模块文档字符串的模式说明。
 - **冻结时**：本规格移入 frozen/ 并分配编号；ocr-followups 台账（frozen/）的移交指针改指本规格冻结文件；AGENTS.md 只在本规格对某模块构成「编码前必读」契约时追加一行，不回填进度。
 

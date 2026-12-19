@@ -29,6 +29,7 @@
 - `docs/frozen/33_PAGEINDEX_FOLLOWUPS_SPEC_frozen.md` — PF 系列 PageIndex sidecar 遗留收口；改动 sidecar 存储回收（`storage_gc.py` / 重建回收 / 共享引用保护）、孤儿维护端点或 `pageindex_sync.py --purge-orphans` 前先读。
 - `docs/frozen/20_CROSS_ENCODER_RERANKER_SPEC_frozen.md` — CER 系列本地 Cross-Encoder 精排；改动 `src/libs/reranker/` 或精排装配链路前先读。
 - `docs/frozen/21_PDF_SCAN_OCR_FALLBACK_SPEC_frozen.md` — OCR 系列扫描件 PDF 逐页 OCR 兜底（红线：主 venv 永不 `import paddleocr` / `paddle` / `pypdfium2`，只经 HTTP 调 `scripts/ocr/` 独立进程）；改动 `src/libs/ocr/`、`PdfLoader` OCR 链路、`scripts/ocr/`、`config/settings.yaml` `ingestion.ocr` 节或摄取链路前先读。
+- `docs/frozen/34_OCR_FOLLOWUPS_SPEC_frozen.md` — OF 系列 OCR 遗留收口（load 阶段 OCR 分批进度回调 / Captioner 跳过 OCR 回填页 / 降级文件汇总单列 + `--retry-degraded` 补跑）；改动 `BaseLoader.load_with_progress` 进度契约、image_captioner `skip_ocr_pages` 跳过逻辑、`degraded` / `degraded_files` 汇总字段或 `scripts/ingest.py --retry-degraded` 前先读。
 - `docs/frozen/22_MULTI_SIDECAR_MANAGEMENT_SPEC_frozen.md` — MS 系列多 sidecar 托管编排；改动 `scripts/sidecar_manager.py`、`scripts/start_api.py` 的 sidecar 托管链路或 `--sidecars` 解析前先读。
 - `docs/frozen/24_RERANKER_MULTILINGUAL_UPGRADE_SPEC_frozen.md` — RMU 系列 Reranker 中文/多语适配与输入长度治理（默认 `BAAI/bge-reranker-v2-m3`；`rerank.extra.*` 写在 `rerank:` 节顶层，勿嵌套 `extra:` 子字典）；改动 `src/libs/reranker/`、`config/settings.yaml` `rerank` 节或精排参数前先读。
 - `docs/frozen/SIRCHMUNK_HYBRID_BENCHMARK_SPEC_frozen.md` — SB 系列 Sirchmunk（Agentic FAST/DEEP）与 Hybrid Search 生产对比评测；改动 `scripts/benchmark_*sb*`、基准语料/题集或引用其结论前先读。
