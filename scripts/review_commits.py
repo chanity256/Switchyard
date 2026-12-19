@@ -3,7 +3,8 @@
 LMR1 交付归因引擎与 ``plan`` 子命令：从 commit 范围按 ``[<任务ID>]`` 标签把
 代码类 commit（feat/fix/refactor/perf/test）聚合到规格任务表中「已完成」的
 任务，形成审查单位；dry-run 清单供人工确认后才进入编排（花 token 前的拦截门）。
-``run`` / ``worker`` 子命令（编排层与执行层）属 LMR2/LMR3，在同一文件追加。
+``run`` / ``worker`` 子命令（编排层与执行层）属 LMR2，在同一文件追加。
+LMR3 交付 ``report`` 子命令（验证遍 + 报告聚合器，§3.4–§3.7）。
 
 归因为纯规则（D5：LLM 不拥有归因决定权）：可复现、可审计、零 token。
 git 调用全部经 :data:`GitRunner` 注入；单测以真实 git 在临时仓库运行
@@ -14,6 +15,8 @@ importlib 按路径加载本模块（未注册 sys.modules），与 sidecar_mana
 """
 
 import argparse
+import concurrent.futures
+import hashlib
 import json
 import re
 import subprocess
@@ -742,8 +745,795 @@ def cmd_plan(args: argparse.Namespace, git: GitRunner = subprocess_git) -> int:
 
 
 # ---------------------------------------------------------------------------
-# CLI 入口（run / worker 子命令由 LMR2 追加）
+# LMR3：验证遍 + 报告聚合器（§3.4 验证 prompt / §3.5 报告与裁决流 / §3.7 失败处理）
 # ---------------------------------------------------------------------------
+
+FINDINGS_FENCE = "lmr-findings"
+VALIDATION_FENCE = "lmr-validation"
+SEVERITY_ORDER = {"P0": 0, "P1": 1, "P2": 2, "P3": 3}
+P01_SEVERITIES = frozenset({"P0", "P1"})
+MAX_P3_PER_UNIT = 5  # REVIEW.md 口径：单次 review 最多 5 条 P3
+MAX_CONCURRENT_VALIDATION = 4  # D6：pass 1 与验证实例共用槽位上限
+DEFAULT_VALIDATE_TIMEOUT = 1200
+
+# 单位状态（§3.5 总览表口径；失败类状态必须出现在总览表，不静默缺失）。
+UNIT_LGTM = "LGTM"
+UNIT_NEEDS_FIX = "需修复"
+UNIT_FAILED = "失败"
+UNIT_TIMEOUT = "超时"
+UNIT_PARSE_FAILED = "解析失败"
+UNIT_LAUNCH_FAILED = "启动失败"
+
+# 验证状态（§3.5：已确认 / 已降级 / 未验证；验证实例失败 → 验证失败；rejected 进附录）。
+VAL_CONFIRMED = "已确认"
+VAL_DOWNGRADED = "已降级"
+VAL_UNVERIFIED = "未验证"
+VAL_FAILED = "验证失败"
+VAL_REJECTED = "rejected"
+
+# 脱敏模式（§3.5 写盘前最后防线）：命中即替换为 *** 并在报告头告警。
+SECRET_PATTERNS = (
+    re.compile(r"sk-[A-Za-z0-9][A-Za-z0-9_\-]*"),
+    re.compile(r"Bearer\s+\S+"),
+    re.compile(r"apiKey"),
+)
+SECRET_FIELD_NAMES = ("title", "file", "commit", "description", "rule_source", "suggested_fix")
+FINDING_FIELD_NAMES = SECRET_FIELD_NAMES + ("line",)
+
+
+class FindingsParseError(RuntimeError):
+    """raw.jsonl / validate-raw.jsonl 的结构化块缺失或 JSON 非法（§3.7：记解析失败）。"""
+
+
+def _fenced_blocks(text: str, tag: str) -> list[str]:
+    """提取全部 ```<tag> 围栏块；末尾缺闭合围栏时容忍到文本结束。"""
+    return re.findall(r"```" + tag + r"[ \t]*\r?\n(.*?)(?:```|\Z)", text, re.DOTALL)
+
+
+def extract_final_text(event: object) -> "str | None":
+    """从单行 stream-json 事件取 completion.finalText（宽容兼容顶层与嵌套落点）。"""
+    if not isinstance(event, dict):
+        return None
+    kind = event.get("type") or event.get("event")
+    if str(kind or "") != "completion":
+        return None
+    for holder in (event, event.get("completion")):
+        if isinstance(holder, dict) and isinstance(holder.get("finalText"), str):
+            return holder["finalText"]
+    return None
+
+
+def extract_usage(event: object) -> "dict | None":
+    if not isinstance(event, dict):
+        return None
+    for holder in (event, event.get("completion")):
+        if isinstance(holder, dict) and isinstance(holder.get("usage"), dict):
+            return holder["usage"]
+    return None
+
+
+def extract_findings(final_text: str) -> list[dict]:
+    """取**最后一个** ```lmr-findings 围栏 JSON 数组（D11）；无块或非法 → 解析失败。"""
+    blocks = _fenced_blocks(final_text, FINDINGS_FENCE)
+    if not blocks:
+        raise FindingsParseError("最终回复中无 lmr-findings 结构化块")
+    try:
+        data = json.loads(blocks[-1])
+    except ValueError as exc:
+        raise FindingsParseError(f"lmr-findings JSON 非法：{exc}") from exc
+    if not isinstance(data, list):
+        raise FindingsParseError("lmr-findings 块不是 JSON 数组")
+    findings: list[dict] = []
+    for i, item in enumerate(data):
+        if not isinstance(item, dict):
+            raise FindingsParseError(f"第 {i} 个元素不是对象")
+        severity = str(item.get("severity") or "").upper()
+        if severity not in SEVERITY_ORDER:
+            raise FindingsParseError(f"第 {i} 个元素 severity 非法：{severity!r}")
+        line = item.get("line")
+        findings.append({
+            "severity": severity,
+            "title": str(item.get("title") or ""),
+            "file": str(item.get("file") or ""),
+            "line": line if isinstance(line, int) else None,
+            "commit": str(item.get("commit") or ""),
+            "description": str(item.get("description") or ""),
+            "rule_source": str(item.get("rule_source") or ""),
+            "suggested_fix": str(item.get("suggested_fix") or ""),
+        })
+    return findings
+
+
+def extract_validation(final_text: str) -> list[dict]:
+    """解析 ```lmr-validation 围栏 JSON 数组（D9）；无块或非法 → 解析失败。"""
+    blocks = _fenced_blocks(final_text, VALIDATION_FENCE)
+    if not blocks:
+        raise FindingsParseError("验证实例最终回复中无 lmr-validation 结构化块")
+    try:
+        data = json.loads(blocks[-1])
+    except ValueError as exc:
+        raise FindingsParseError(f"lmr-validation JSON 非法：{exc}") from exc
+    if not isinstance(data, list):
+        raise FindingsParseError("lmr-validation 块不是 JSON 数组")
+    verdicts: list[dict] = []
+    for i, item in enumerate(data):
+        if not isinstance(item, dict):
+            raise FindingsParseError(f"第 {i} 个元素不是对象")
+        verdict = str(item.get("verdict") or "").lower()
+        if verdict not in {"confirmed", "rejected", "downgraded"}:
+            raise FindingsParseError(f"第 {i} 个元素 verdict 非法：{verdict!r}")
+        new_severity = str(item.get("new_severity") or "").upper()
+        verdicts.append({
+            "candidate_index": item.get("candidate_index"),
+            "verdict": verdict,
+            "new_severity": new_severity if new_severity in SEVERITY_ORDER else None,
+            "reason": str(item.get("reason") or ""),
+        })
+    return verdicts
+
+
+def _normalize_path(path: object) -> str:
+    s = str(path or "").replace("\\", "/").strip()
+    while s.startswith("./"):
+        s = s[2:]
+    return s.lstrip("/")
+
+
+def _normalize_title(title: object) -> str:
+    return re.sub(r"\s+", " ", str(title or "")).strip()
+
+
+def fingerprint_of(task_id: str, file: str, title: str) -> str:
+    """fingerprint = sha1(任务ID + 规范化文件路径 + 规范化标题) 前 8 位（§3.5 机器层）。"""
+    payload = f"{task_id}|{_normalize_path(file)}|{_normalize_title(title)}"
+    return hashlib.sha1(payload.encode("utf-8")).hexdigest()[:8]
+
+
+def redact_text(text: str) -> "tuple[str, int]":
+    """脱敏扫描：sk- 前缀 / Bearer <token> / apiKey 命中替换为 ***，返回 (文本, 命中数)。"""
+    total = 0
+    for pattern in SECRET_PATTERNS:
+        text, count = pattern.subn("***", text)
+        total += count
+    return text, total
+
+
+def redact_finding(finding: dict) -> int:
+    count = 0
+    for key in SECRET_FIELD_NAMES:
+        value = finding.get(key)
+        if isinstance(value, str) and value:
+            finding[key], hits = redact_text(value)
+            count += hits
+    return count
+
+
+# ---------------------------------------------------------------------------
+# LMR3：单位解析（raw.jsonl → findings / 状态，§3.7）
+# ---------------------------------------------------------------------------
+
+def _read_json_file(path: Path) -> "dict | None":
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _read_text_file(path: Path) -> str:
+    try:
+        return path.read_text(encoding="utf-8")
+    except OSError:
+        return ""
+
+
+def _last_completion(raw_text: str) -> "tuple[str | None, dict | None]":
+    final_text: "str | None" = None
+    usage: "dict | None" = None
+    for line in raw_text.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        text = extract_final_text(event)
+        if text is not None:
+            final_text = text  # 取最后一个 completion 事件
+        found_usage = extract_usage(event)
+        if found_usage is not None:
+            usage = found_usage
+    return final_text, usage
+
+
+def parse_unit_raw(run_dir: Path, unit_id: str) -> dict:
+    """解析单单位产物，产出初始状态与 pass 1 发现（失败类判定见 §3.7）。
+
+    status 为 None 表示「待定」——需等验证合并后按 P0/P1 内容最终定级
+    （LGTM / 需修复）；失败类状态（失败/超时/解析失败/启动失败）在此定死。
+    """
+    unit_dir = run_dir / "units" / unit_id
+    exit_info = _read_json_file(unit_dir / "exit.json")
+    raw_text = _read_text_file(unit_dir / "raw.jsonl")
+    state: dict = {
+        "unit_id": unit_id,
+        "exit": exit_info,
+        "raw_present": bool(raw_text.strip()),
+        "findings": [],
+        "candidates": [],
+        "rejected": [],
+        "parse_error": "",
+        "usage": None,
+        "p3_truncated": 0,
+        "status": None,
+    }
+    if exit_info is None and not state["raw_present"]:
+        state["status"] = UNIT_LAUNCH_FAILED
+        return state
+    failure_status = None
+    if exit_info is not None:
+        if exit_info.get("timed_out"):
+            failure_status = UNIT_TIMEOUT
+        elif exit_info.get("exit_code") not in (0, None):
+            failure_status = UNIT_FAILED
+    if state["raw_present"]:
+        final_text, usage = _last_completion(raw_text)
+        state["usage"] = usage
+        if final_text is None:
+            state["parse_error"] = "raw.jsonl 中无 completion.finalText"
+        else:
+            try:
+                state["findings"] = extract_findings(final_text)
+            except FindingsParseError as exc:
+                state["parse_error"] = str(exc)
+    if failure_status is not None:
+        state["status"] = failure_status
+    elif state["parse_error"]:
+        state["status"] = UNIT_PARSE_FAILED
+    return state
+
+
+# ---------------------------------------------------------------------------
+# LMR3：验证遍（D9，§3.4 验证 prompt / §3.5 合并规则）
+# ---------------------------------------------------------------------------
+
+def build_validate_prompt(state: dict) -> str:
+    """§3.4 验证 prompt：输入 = pass 1 的 P0/P1 候选 JSON + 同一 commit 列表。"""
+    lines: list[str] = [f"# 验证遍：任务 {state['task_id']}（P0/P1 候选二次验证）", ""]
+    lines.append("## 审查对象")
+    spec_note = f"（规格 `{state['spec_path']}`）" if state.get("spec_path") else ""
+    lines.append(f"任务 `{state['task_id']}`{spec_note}。")
+    if state.get("commits"):
+        lines.append("commit 列表（以 `git show <sha>` 为 diff 来源；快照中其他代码仅作上下文，不对未列出的 commit 提发现）：")
+        for commit in state["commits"]:
+            lines.append(f"- `{commit.get('sha', '')} {commit.get('subject', '')}`")
+    lines.append("")
+    lines.append("## 待验证候选（pass 1 的 P0/P1）")
+    lines.append("```json")
+    lines.append(json.dumps(
+        [{k: cand.get(k) for k in FINDING_FIELD_NAMES + ("candidate_index",)} for cand in state["candidates"]],
+        ensure_ascii=False, indent=2,
+    ))
+    lines.append("```")
+    lines.append("")
+    lines.append("## 方法")
+    lines.append("逐条复现论证：在快照中核对候选对应 commit 的 diff 与相关代码，判定：")
+    lines.append("- `confirmed`：问题真实存在，维持级别；")
+    lines.append("- `rejected`：问题不存在或为误报；")
+    lines.append("- `downgraded`：问题存在但级别应下调（给出 `new_severity`）。")
+    lines.append("")
+    lines.append("## 边界")
+    lines.append("不读 `.env*`、`~` 下任何文件、`data/`、`logs/`；不修改文件；不在输出中复述任何密钥或令牌。")
+    lines.append("")
+    lines.append("## 输出")
+    lines.append("最终回复末尾一个 ```lmr-validation 围栏 JSON 数组，元素字段：")
+    lines.append('`{"candidate_index": <候选下标>, "verdict": "confirmed|rejected|downgraded", '
+                 '"new_severity": "P0|P1|P2|P3（仅 downgraded 需要）", "reason": "<中文理由>"}`；')
+    lines.append("无候选可验证时输出 `[]`。")
+    return "\n".join(lines) + "\n"
+
+
+def subprocess_validation_worker(run_dir: Path, unit_id: str, timeout: int) -> int:
+    """共享契约：Python subprocess 直接调 worker --phase validate（不经过 rex 槽位）。"""
+    cmd = [
+        sys.executable, str(Path(__file__).resolve()), "worker",
+        "--run-dir", str(run_dir), "--unit", unit_id,
+        "--phase", "validate", "--timeout", str(timeout),
+    ]
+    return subprocess.call(cmd)
+
+
+def launch_validation_workers(
+    run_dir: Path,
+    unit_ids: list[str],
+    timeout: int,
+    runner: "Callable[[Path, str, int], int] | None" = None,
+    max_concurrent: int = MAX_CONCURRENT_VALIDATION,
+) -> dict[str, int]:
+    """并发启动验证实例（≤4 槽位，D6）；runner 可注入（单测以 fake 替换）。"""
+    runner = runner or subprocess_validation_worker
+    results: dict[str, int] = {}
+    workers = max(1, min(max_concurrent, len(unit_ids)))
+    with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+        futures = {pool.submit(runner, run_dir, unit_id, timeout): unit_id for unit_id in unit_ids}
+        for future, unit_id in futures.items():
+            try:
+                results[unit_id] = future.result()
+            except Exception as exc:  # noqa: BLE001 — runner 异常按实例失败处理，不中断聚合
+                print(f"警告：验证实例 {unit_id} 启动异常：{exc}", file=sys.stderr)
+                results[unit_id] = -1
+    return results
+
+
+def merge_validation(state: dict, run_dir: Path, launched: bool, worker_code: "int | None" = None) -> None:
+    """解析 validate-raw.jsonl 的 lmr-validation 块并合并结论（§3.5）。
+
+    - 实例失败（非零退出 / 超时 / 块缺失或非法）→ 全部候选保留原级别标「验证失败」。
+    - confirmed 保留 / rejected 进附录 / downgraded 按新级别入正文。
+    - 纯解析模式下无 validate-raw.jsonl → 「未验证」。
+    """
+    unit_dir = run_dir / "units" / state["unit_id"]
+    raw_text = _read_text_file(unit_dir / "validate-raw.jsonl")
+    verdicts: list[dict] = []
+    parse_ok = False
+    parse_error = ""
+    if raw_text.strip():
+        final_text, _ = _last_completion(raw_text)
+        if final_text is None:
+            parse_error = "validate-raw.jsonl 中无 completion.finalText"
+        else:
+            try:
+                verdicts = extract_validation(final_text)
+                parse_ok = True
+            except FindingsParseError as exc:
+                parse_error = str(exc)
+    instance_status = "未运行"
+    if launched:
+        ok = worker_code == 0
+        exit_info = _read_json_file(unit_dir / "exit.json")
+        if exit_info is not None:
+            if exit_info.get("timed_out"):
+                ok = False
+            elif exit_info.get("exit_code") not in (0, None):
+                ok = False
+        if not ok or not parse_ok:
+            instance_status = "失败"
+        else:
+            instance_status = "成功"
+    elif raw_text.strip():
+        instance_status = "成功" if parse_ok else "失败"
+    state["validation"] = {"instance_status": instance_status, "verdicts": verdicts,
+                           "parse_error": parse_error}
+    if not state["candidates"]:
+        return
+    if instance_status == "未运行":
+        for cand in state["candidates"]:
+            cand["validation_status"] = VAL_UNVERIFIED
+        return
+    if not (parse_ok and instance_status == "成功"):
+        for cand in state["candidates"]:
+            cand["validation_status"] = VAL_FAILED
+        return
+    by_index: dict[int, dict] = {}
+    for verdict in verdicts:
+        index = verdict.get("candidate_index")
+        if isinstance(index, int) and index not in by_index:
+            by_index[index] = verdict
+    for cand in state["candidates"]:
+        verdict = by_index.get(cand.get("candidate_index"))
+        if verdict is None:
+            cand["validation_status"] = VAL_UNVERIFIED
+            continue
+        cand["validation_reason"] = verdict["reason"]
+        if verdict["verdict"] == "confirmed":
+            cand["validation_status"] = VAL_CONFIRMED
+        elif verdict["verdict"] == "rejected":
+            cand["validation_status"] = VAL_REJECTED
+        elif verdict["verdict"] == "downgraded" and verdict["new_severity"]:
+            cand["severity"] = verdict["new_severity"]
+            cand["validation_status"] = VAL_DOWNGRADED
+        else:
+            cand["validation_status"] = VAL_FAILED
+    kept: list[dict] = []
+    for finding in state["findings"]:
+        if finding.get("validation_status") == VAL_REJECTED:
+            state["rejected"].append(finding)  # 附录：保留原级别与理由
+        else:
+            kept.append(finding)
+    state["findings"] = kept
+
+
+def truncate_p3(state: dict) -> None:
+    """P3 按单位截断至 5 条（REVIEW.md 口径），超出数在总览表备注（§3.5）。"""
+    p3 = [f for f in state["findings"] if f["severity"] == "P3"]
+    if len(p3) <= MAX_P3_PER_UNIT:
+        return
+    keep_ids = {id(f) for f in p3[:MAX_P3_PER_UNIT]}
+    state["findings"] = [f for f in state["findings"] if f["severity"] != "P3" or id(f) in keep_ids]
+    state["p3_truncated"] = len(p3) - MAX_P3_PER_UNIT
+
+
+# ---------------------------------------------------------------------------
+# LMR3：去重、稳定 ID 与 report.md（§3.5）
+# ---------------------------------------------------------------------------
+
+def dedup_findings(states: list[dict]) -> list[dict]:
+    """跨单位去重：同指纹，或同文件且行号相距 ≤3 且同级别 → 合并保留最高级别。"""
+    merged: list[dict] = []
+    for state in states:
+        for finding in state["findings"]:
+            norm_file = _normalize_path(finding["file"])
+            target = None
+            for entry in merged:
+                if finding["fingerprint"] in entry["members"]:
+                    target = entry
+                    break
+                if (
+                    norm_file
+                    and entry["norm_file"] == norm_file
+                    and isinstance(entry["line"], int)
+                    and isinstance(finding["line"], int)
+                    and abs(entry["line"] - finding["line"]) <= 3
+                    and entry["severity"] == finding["severity"]
+                ):
+                    target = entry
+                    break
+            if target is None:
+                merged.append({
+                    "severity": finding["severity"], "title": finding["title"],
+                    "file": finding["file"], "line": finding["line"],
+                    "commit": finding["commit"], "description": finding["description"],
+                    "rule_source": finding["rule_source"], "suggested_fix": finding["suggested_fix"],
+                    "fingerprint": finding["fingerprint"], "norm_file": norm_file,
+                    "validation_status": finding.get("validation_status", VAL_UNVERIFIED),
+                    "validation_reason": finding.get("validation_reason", ""),
+                    "sources": [state["unit_id"]], "primary_unit": state["unit_id"],
+                    "members": [finding["fingerprint"]], "id": "",
+                })
+                continue
+            if state["unit_id"] not in target["sources"]:
+                target["sources"].append(state["unit_id"])
+            target["members"].append(finding["fingerprint"])
+            if SEVERITY_ORDER[finding["severity"]] < SEVERITY_ORDER[target["severity"]]:
+                # 更高级别的成员成为代表（其指纹与验证状态随之代表本组）
+                for key in ("severity", "title", "file", "line", "commit", "description",
+                            "rule_source", "suggested_fix", "fingerprint", "norm_file",
+                            "validation_status", "validation_reason"):
+                    target[key] = finding[key]
+                target["primary_unit"] = state["unit_id"]
+    return merged
+
+
+def load_prior_id_map(prior_dir: Path, current_run: Path) -> "tuple[dict[str, str], dict[str, int]]":
+    """扫既往运行的 findings.json，得 (指纹→稳定 ID, 各任务已用最大编号)。"""
+    id_map: dict[str, str] = {}
+    max_nn: dict[str, int] = {}
+    if not prior_dir.is_dir():
+        return id_map, max_nn
+    for path in sorted(prior_dir.glob("*/units/*/findings.json")):
+        # parents: [单位目录, units, 运行目录, prior_dir, ...]；当前运行自己的产物不是「既往」
+        if len(path.parents) > 3 and path.parents[2] == current_run:
+            continue
+        data = _read_json_file(path)
+        if data is None:
+            continue
+        for finding in data.get("findings") or []:
+            if not isinstance(finding, dict):
+                continue
+            fp, fid = finding.get("fingerprint"), finding.get("id")
+            if isinstance(fp, str) and isinstance(fid, str) and fp and fid:
+                id_map.setdefault(fp, fid)
+                match = re.match(r"^R-(.+)-(\d+)$", fid)
+                if match:
+                    task_key = match.group(1)
+                    max_nn[task_key] = max(max_nn.get(task_key, 0), int(match.group(2)))
+    return id_map, max_nn
+
+
+def assign_stable_ids(merged: list[dict], id_map: dict[str, str], max_nn: dict[str, int]) -> None:
+    """稳定 ID `R-<任务ID>-NN`：同指纹沿用既往 ID，新指纹在该任务下顺延（§3.5）。"""
+    for entry in merged:
+        reused = next((id_map[fp] for fp in entry["members"] if fp in id_map), None)
+        if reused is not None:
+            entry["id"] = reused
+            continue
+        task = entry["primary_unit"]
+        nn = max_nn.get(task, 0) + 1
+        max_nn[task] = nn
+        entry["id"] = f"R-{task}-{nn:02d}"
+        for fp in entry["members"]:
+            id_map.setdefault(fp, entry["id"])
+
+
+def _manifest_value(manifest: dict, plan: dict, keys: tuple[str, ...], default: str = "未知") -> str:
+    for source in (manifest, plan):
+        for key in keys:
+            value = source.get(key)
+            if value not in (None, ""):
+                return str(value)
+    return default
+
+
+def _finding_line_text(finding: dict) -> str:
+    return f"`{finding['file']}:{finding['line']}`" if finding["line"] is not None else f"`{finding['file']}`"
+
+
+VAL_LABELS = {VAL_CONFIRMED: "已确认", VAL_DOWNGRADED: "已降级", VAL_UNVERIFIED: "未验证",
+              VAL_FAILED: "验证失败", VAL_REJECTED: "rejected"}
+
+
+def _val_label(status: str) -> str:
+    return VAL_LABELS.get(status, status)
+
+
+def render_report(
+    run_dir: Path,
+    manifest: dict,
+    plan: dict,
+    states: list[dict],
+    merged: list[dict],
+) -> str:
+    """§3.5 人读层：运行信息 / 总览表 / 发现正文 / 附录；语言中文（D7）。
+
+    脱敏告警由调用方在全文扫描定数后插入（避免告警行自身被模式命中）。
+    """
+    run_id = str(manifest.get("run_id") or run_dir.name)
+    rng = _manifest_value(manifest, plan, ("range",))
+    base_sha = _manifest_value(manifest, plan, ("base_sha",))
+    head_sha = _manifest_value(manifest, plan, ("head_sha",))
+    model = _manifest_value(manifest, plan, ("model", "model_id"))
+    effort = _manifest_value(manifest, plan, ("effort", "-r", "reasoning_effort"))
+    droid_version = _manifest_value(manifest, plan, ("droid_version", "droid"))
+    rex_version = _manifest_value(manifest, plan, ("rex_version", "rex"))
+    prompt_sha = _manifest_value(manifest, plan, ("prompt_sha256", "prompt_template_sha256"))
+
+    lines: list[str] = [f"# 本地多 Agent Review 报告（{run_id}）", ""]
+    lines.append("## 运行信息")
+    lines.append("")
+    lines.append("| 项 | 值 |")
+    lines.append("|----|----|")
+    lines.append(f"| run_id | {run_id} |")
+    lines.append(f"| 范围 | `{rng}`（base `{base_sha}` → head `{head_sha}`） |")
+    lines.append(f"| 模型 | {model}（-r {effort}） |")
+    lines.append(f"| droid 版本 | {droid_version} |")
+    lines.append(f"| rex 版本 | {rex_version} |")
+    lines.append(f"| prompt 模板 sha256 | `{prompt_sha}` |")
+    lines.append("")
+
+    lines.append("## 总览表")
+    lines.append("")
+    lines.append("| 单位 | commit 数 | P0 | P1 | P2 | P3 | 状态 | 原始输出 | 备注 |")
+    lines.append("|------|-----------|----|----|----|----|------|----------|------|")
+    for state in states:
+        counts = {s: 0 for s in SEVERITY_ORDER}
+        for finding in state["findings"]:
+            counts[finding["severity"]] += 1
+        raw_rel = f"units/{state['unit_id']}/raw.jsonl"
+        raw_cell = f"`{raw_rel}`" if state["raw_present"] else "—"
+        notes = []
+        if state.get("p3_truncated"):
+            notes.append(f"P3 截断 {state['p3_truncated']} 条")
+        if state.get("parse_error"):
+            notes.append(state["parse_error"])
+        if state.get("validation", {}).get("instance_status") == "失败":
+            notes.append("验证实例失败")
+        lines.append(
+            f"| {state['unit_id']} | {len(state.get('commits') or [])} "
+            f"| {counts['P0']} | {counts['P1']} | {counts['P2']} | {counts['P3']} "
+            f"| {state['status']} | {raw_cell} | {'；'.join(notes)} |"
+        )
+    lines.append("")
+
+    lines.append("## 发现正文")
+    lines.append("")
+    if merged:
+        lines.append("| 稳定 ID | 级别 | 标题 | 位置 | 来源单位 | rule_source | 验证状态 | 裁决 |")
+        lines.append("|---------|------|------|------|----------|-------------|----------|------|")
+        for entry in merged:
+            sources = "、".join(entry["sources"])
+            lines.append(
+                f"| {entry['id']} | {entry['severity']} | {entry['title']} "
+                f"| {_finding_line_text(entry)} | {sources} | {entry['rule_source']} "
+                f"| {_val_label(entry['validation_status'])} | |"
+            )
+        lines.append("")
+        for entry in merged:
+            lines.append(f"#### {entry['id']} 详情")
+            lines.append("")
+            if entry["commit"]:
+                lines.append(f"- commit：`{entry['commit']}`")
+            lines.append(f"- 描述：{entry['description']}")
+            if entry["suggested_fix"]:
+                lines.append(f"- 建议修复：{entry['suggested_fix']}")
+            if entry.get("validation_reason"):
+                lines.append(f"- 验证理由：{entry['validation_reason']}")
+            lines.append("- 裁决：（待人工填写：fix-now / fix-later / won't-fix(理由)）")
+            lines.append("")
+    else:
+        lines.append("（无发现）")
+        lines.append("")
+
+    lines.append("## 附录")
+    lines.append("")
+    lines.append("### 验证 rejected 候选")
+    lines.append("")
+    rejected_rows = [
+        (state["unit_id"], finding)
+        for state in states
+        for finding in state["rejected"]
+    ]
+    if rejected_rows:
+        lines.append("| 单位 | 级别 | 标题 | 理由 |")
+        lines.append("|------|------|------|------|")
+        for unit_id, finding in rejected_rows:
+            lines.append(f"| {unit_id} | {finding['severity']} | {finding['title']} "
+                         f"| {finding.get('validation_reason', '')} |")
+    else:
+        lines.append("（无）")
+    lines.append("")
+    lines.append("### 未归属 commit")
+    lines.append("")
+    unattributed = plan.get("unattributed") if isinstance(plan.get("unattributed"), list) else []
+    if unattributed:
+        for item in unattributed:
+            if isinstance(item, dict):
+                lines.append(f"- `{item.get('sha', '')}` {item.get('subject', '')}（{item.get('note', '')}）")
+    else:
+        lines.append("（无）")
+    lines.append("")
+    lines.append("### 待指派（系列级标签）")
+    lines.append("")
+    series = plan.get("series_pending") if isinstance(plan.get("series_pending"), list) else []
+    if series:
+        for item in series:
+            if isinstance(item, dict):
+                lines.append(f"- `{item.get('sha', '')}` [{item.get('tag', '')}] {item.get('subject', '')}")
+    else:
+        lines.append("（无）")
+    lines.append("")
+    return "\n".join(lines)
+
+
+def resolve_unit_sources(run_dir: Path, manifest: dict, plan: dict) -> list[dict]:
+    """单位清单：manifest.plan 的 units 为准；缺失时回退扫 units/ 目录。"""
+    for source in (plan, manifest):
+        units = source.get("units")
+        if isinstance(units, list) and units:
+            result = []
+            for unit in units:
+                if isinstance(unit, dict) and unit.get("unit_id"):
+                    result.append(unit)
+            if result:
+                return result
+    units_dir = run_dir / "units"
+    if not units_dir.is_dir():
+        return []
+    return [
+        {"unit_id": path.name, "task_id": path.name, "commits": []}
+        for path in sorted(units_dir.iterdir()) if path.is_dir()
+    ]
+
+
+def write_unit_machine_layer(run_dir: Path, state: dict) -> None:
+    """机器层落盘：findings.json（含 fingerprint / 稳定 ID / 验证状态）与 validation.json。"""
+    unit_dir = run_dir / "units" / state["unit_id"]
+    unit_dir.mkdir(parents=True, exist_ok=True)
+    findings_payload = {
+        "task_id": state["task_id"],
+        "unit_id": state["unit_id"],
+        "status": state["status"],
+        "parse_error": state["parse_error"],
+        "findings": [
+            {k: f.get(k) for k in FINDING_FIELD_NAMES + ("fingerprint", "id", "candidate_index",
+                                                         "validation_status", "validation_reason")}
+            for f in state["findings"]
+        ],
+        "rejected": [
+            {k: f.get(k) for k in FINDING_FIELD_NAMES + ("fingerprint", "candidate_index",
+                                                         "validation_status", "validation_reason")}
+            for f in state["rejected"]
+        ],
+    }
+    (unit_dir / "findings.json").write_text(
+        json.dumps(findings_payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+    )
+    if "validation" in state or state["candidates"] or state["rejected"]:
+        validation_payload = {
+            "task_id": state["task_id"],
+            "instance_status": state.get("validation", {}).get("instance_status", "未运行"),
+            "verdicts": state.get("validation", {}).get("verdicts", []),
+        }
+        for verdict in validation_payload["verdicts"]:
+            verdict["reason"], _hits = redact_text(str(verdict.get("reason") or ""))
+        (unit_dir / "validation.json").write_text(
+            json.dumps(validation_payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+        )
+
+
+def cmd_report(args: argparse.Namespace, worker_runner=None) -> int:
+    run_dir = Path(args.run_dir).resolve()
+    if not run_dir.is_dir():
+        print(f"错误：run 目录不存在：{run_dir}", file=sys.stderr)
+        return 1
+    manifest = _read_json_file(run_dir / "manifest.json") or {}
+    plan_raw = manifest.get("plan")
+    plan = plan_raw if isinstance(plan_raw, dict) else {}
+
+    redaction_count = 0
+    states: list[dict] = []
+    for source in resolve_unit_sources(run_dir, manifest, plan):
+        unit_id = str(source["unit_id"])
+        state = parse_unit_raw(run_dir, unit_id)
+        state["task_id"] = str(source.get("task_id") or unit_id)
+        state["commits"] = source.get("commits") if isinstance(source.get("commits"), list) else []
+        state["spec_path"] = str(source.get("spec_path") or "")
+        for finding in state["findings"]:
+            finding["fingerprint"] = fingerprint_of(state["task_id"], finding["file"], finding["title"])
+            redaction_count += redact_finding(finding)
+        state["candidates"] = [f for f in state["findings"] if f["severity"] in P01_SEVERITIES]
+        for index, cand in enumerate(state["candidates"]):
+            cand["candidate_index"] = index
+        states.append(state)
+
+    # 验证遍（D9）：仅有 P0/P1 候选的单位；先写 validate-prompt.md，--write-validation 才实跑。
+    validation_units = [s for s in states if s["candidates"]]
+    for state in validation_units:
+        prompt_path = run_dir / "units" / state["unit_id"] / "validate-prompt.md"
+        prompt_path.parent.mkdir(parents=True, exist_ok=True)
+        prompt_path.write_text(build_validate_prompt(state), encoding="utf-8")
+    worker_codes: dict[str, int] = {}
+    if args.write_validation and validation_units:
+        worker_codes = launch_validation_workers(
+            run_dir, [s["unit_id"] for s in validation_units], args.timeout, worker_runner,
+        )
+    for state in validation_units:
+        merge_validation(state, run_dir, launched=bool(worker_codes),
+                         worker_code=worker_codes.get(state["unit_id"]))
+        for finding in state["rejected"]:
+            redaction_count += redact_finding(finding)
+
+    for state in states:
+        truncate_p3(state)
+
+    merged = dedup_findings(states)
+    # 发现正文全局按 P0→P3 排序（§3.5）；同级内按来源单位顺序与指纹保持确定性
+    unit_order = {s["unit_id"]: i for i, s in enumerate(states)}
+    merged.sort(key=lambda e: (
+        SEVERITY_ORDER[e["severity"]],
+        unit_order.get(e["sources"][0], len(unit_order)),
+        e["fingerprint"],
+    ))
+    prior_dir = Path(args.prior_dir).resolve() if args.prior_dir else run_dir.parent
+    id_map, max_nn = load_prior_id_map(prior_dir, run_dir)
+    assign_stable_ids(merged, id_map, max_nn)
+
+    # 状态终判：失败类已定死；其余按验证合并后是否仍有 P0/P1 定 LGTM / 需修复。
+    for state in states:
+        if state["status"] is None:
+            has_p01 = any(f["severity"] in P01_SEVERITIES for f in state["findings"])
+            state["status"] = UNIT_NEEDS_FIX if has_p01 else UNIT_LGTM
+        write_unit_machine_layer(run_dir, state)
+
+    body = render_report(run_dir, manifest, plan, states, merged)
+    body, extra_hits = redact_text(body)
+    total_hits = redaction_count + extra_hits
+    if total_hits > 0:
+        head, _, rest = body.partition("\n")
+        warning = (
+            f"> ⚠ 脱敏告警：检测到 {total_hits} 处疑似密钥内容"
+            "（`sk-` 前缀令牌 / `Bearer` 令牌 / `apiKey` 字段），已替换为 `***`。"
+        )
+        body = f"{head}\n\n{warning}\n{rest}"
+    (run_dir / "report.md").write_text(body, encoding="utf-8")
+
+    summary = "、".join(f"{s['unit_id']}={s['status']}" for s in states) or "（无单位）"
+    print(f"报告已生成：{run_dir / 'report.md'}")
+    print(f"单位状态：{summary}")
+    return 0
+
+
+
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
@@ -761,6 +1551,15 @@ def build_parser() -> argparse.ArgumentParser:
     plan.add_argument("--model", default=DEFAULT_MODEL, help=f"review 模型 displayName（默认 {DEFAULT_MODEL}）")
     plan.add_argument("--json", action="store_true", help="只输出审查计划 JSON（替代 dry-run 文本）")
     plan.add_argument("--repo", default=".", help="仓库根（默认当前目录）")
+
+    report = sub.add_parser("report", help="LMR3：验证遍 + 报告聚合器（单一 report.md）")
+    report.add_argument("--run-dir", dest="run_dir", required=True, help="运行目录 logs/reviews/<run_id>")
+    report.add_argument("--prior-dir", dest="prior_dir", default=None,
+                        help="既往运行根目录（默认 run-dir 父目录；扫 findings.json 沿用稳定 ID）")
+    report.add_argument("--write-validation", dest="write_validation", action="store_true",
+                        help="实际启动验证实例（subprocess 调 worker --phase validate，≤4 并发）；缺省纯解析模式")
+    report.add_argument("--timeout", type=int, default=DEFAULT_VALIDATE_TIMEOUT,
+                        help=f"验证实例超时秒数（默认 {DEFAULT_VALIDATE_TIMEOUT}）")
     return parser
 
 
@@ -769,6 +1568,8 @@ def main(argv: "list[str] | None" = None) -> int:
     args = parser.parse_args(argv)
     if args.command == "plan":
         return cmd_plan(args)
+    if args.command == "report":
+        return cmd_report(args)
     parser.error(f"未知子命令：{args.command}")
     return 1
 

@@ -396,3 +396,367 @@ def test_cli_dry_run_text_sections(repo: Path):
 def test_cli_bad_range_format_fails(repo: Path):
     proc = _run_cli(repo, "--range", "HEAD")
     assert proc.returncode == 1
+
+
+# ---------------------------------------------------------------------------
+# LMR3：聚合器与验证合并（§4「聚合器与验证合并」清单）
+# 全部固定 JSON fixture，不依赖真实运行产物；零网络、零真实模型。
+# ---------------------------------------------------------------------------
+
+def _finding(sev, title, file="src/a.py", line=1, commit="abcd1234", desc="描述", rule="R1", fix="修复"):
+    return {
+        "severity": sev, "title": title, "file": file, "line": line, "commit": commit,
+        "description": desc, "rule_source": rule, "suggested_fix": fix,
+    }
+
+
+def _findings_block(items: list[dict]) -> str:
+    return "```lmr-findings\n" + json.dumps(items, ensure_ascii=False) + "\n```"
+
+
+def _completion_line(final_text: str) -> str:
+    return json.dumps({"type": "completion", "finalText": final_text}, ensure_ascii=False)
+
+
+def _put_raw(run_dir: Path, unit_id: str, final_text: str) -> None:
+    unit_dir = run_dir / "units" / unit_id
+    unit_dir.mkdir(parents=True, exist_ok=True)
+    (unit_dir / "raw.jsonl").write_text(
+        json.dumps({"type": "system", "session_id": "s"}) + "\n" + _completion_line(final_text) + "\n",
+        encoding="utf-8",
+    )
+
+
+def _put_exit(run_dir: Path, unit_id: str, exit_code: int = 0, timed_out: bool = False) -> None:
+    unit_dir = run_dir / "units" / unit_id
+    unit_dir.mkdir(parents=True, exist_ok=True)
+    (unit_dir / "exit.json").write_text(json.dumps({
+        "exit_code": exit_code, "timed_out": timed_out, "duration_s": 1.0, "phase": "pass1",
+    }), encoding="utf-8")
+
+
+def _manifest_unit(unit_id: str, commits: "list[dict] | None" = None) -> dict:
+    task_id = unit_id
+    return {
+        "unit_id": unit_id, "task_id": task_id,
+        "commits": commits if commits is not None else [
+            {"sha": "a" * 8, "type": "feat", "subject": f"feat: [{task_id}] t"}
+        ],
+        "snapshot_sha": "a" * 8, "spec_path": "docs/specs/X_SPEC.md", "spec_frozen": False,
+        "model": "oc-deepseek-v4.1-flash",
+    }
+
+
+def _make_run(base: Path, run_id: str, units: list[dict], plan_extra: "dict | None" = None) -> Path:
+    run_dir = base / "logs" / "reviews" / run_id
+    run_dir.mkdir(parents=True, exist_ok=True)
+    manifest = {
+        "run_id": run_id, "range": "base..head", "base_sha": "aaaa1111", "head_sha": "bbbb2222",
+        "model": "oc-deepseek-v4.1-flash", "effort": "high", "droid_version": "1.38.0",
+        "rex_version": "0.1.0", "prompt_sha256": "deadbeef",
+        "plan": {
+            "units": [_manifest_unit(u["unit_id"], u.get("commits")) for u in units],
+            "unattributed": (plan_extra or {}).get("unattributed", []),
+            "series_pending": (plan_extra or {}).get("series_pending", []),
+        },
+    }
+    (run_dir / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
+    return run_dir
+
+
+def _run_report(run_dir: Path, *extra: str, worker_runner=None) -> int:
+    args = review_commits.build_parser().parse_args(["report", "--run-dir", str(run_dir), *extra])
+    return review_commits.cmd_report(args, worker_runner=worker_runner)
+
+
+def _fake_validate_runner(verdicts_by_unit: "dict[str, list[dict]]", code: int = 0):
+    calls: list[tuple[str, str, int]] = []
+
+    def runner(run_dir: Path, unit_id: str, timeout: int) -> int:
+        calls.append((str(run_dir), unit_id, timeout))
+        unit_dir = run_dir / "units" / unit_id
+        unit_dir.mkdir(parents=True, exist_ok=True)
+        if unit_id in verdicts_by_unit:
+            text = "复现论证…\n```lmr-validation\n" + json.dumps(
+                verdicts_by_unit[unit_id], ensure_ascii=False) + "\n```\n"
+            (unit_dir / "validate-raw.jsonl").write_text(_completion_line(text) + "\n", encoding="utf-8")
+        (unit_dir / "exit.json").write_text(json.dumps({
+            "exit_code": code, "timed_out": False, "duration_s": 1.0, "phase": "validate",
+        }), encoding="utf-8")
+        return code
+
+    runner.calls = calls
+    return runner
+
+
+# --- 结构化块提取 -----------------------------------------------------------------
+
+def test_extract_findings_takes_last_block():
+    text = (
+        "先给一个旧块\n```lmr-findings\n[" + json.dumps(_finding("P1", "旧发现"), ensure_ascii=False)
+        + "]\n```\n中间说明\n```lmr-findings\n["
+        + json.dumps(_finding("P0", "最终发现"), ensure_ascii=False) + "]\n```\n收尾"
+    )
+    findings = review_commits.extract_findings(text)
+    assert len(findings) == 1
+    assert findings[0]["severity"] == "P0"
+    assert findings[0]["title"] == "最终发现"
+
+
+def test_extract_findings_invalid_json_raises():
+    with pytest.raises(review_commits.FindingsParseError):
+        review_commits.extract_findings("```lmr-findings\n{不是 json}\n```")
+    with pytest.raises(review_commits.FindingsParseError):
+        review_commits.extract_findings("回复里没有结构化块")
+
+
+def test_parse_failure_unit_recorded_in_overview(tmp_path: Path):
+    run_dir = _make_run(tmp_path, "run1", [{"unit_id": "OF1"}])
+    _put_raw(run_dir, "OF1", "```lmr-findings\n{坏 json}\n```")
+    _put_exit(run_dir, "OF1")
+    assert _run_report(run_dir) == 0
+    report = (run_dir / "report.md").read_text(encoding="utf-8")
+    assert "解析失败" in report
+    assert "| OF1 |" in report
+    findings_json = json.loads((run_dir / "units" / "OF1" / "findings.json").read_text(encoding="utf-8"))
+    assert "lmr-findings" in findings_json["parse_error"]
+
+
+# --- 去重 / 排序 / 稳定 ID / P3 截断 ----------------------------------------------
+
+def test_dedup_fingerprint_and_proximity(tmp_path: Path):
+    run_dir = _make_run(tmp_path, "run1", [{"unit_id": "OF1"}, {"unit_id": "OF2"}])
+    _put_raw(run_dir, "OF1", "x\n" + _findings_block([
+        _finding("P1", "同题发现", file="src/a.py", line=10),
+        _finding("P2", "近邻发现", file="src/b.py", line=100),
+        _finding("P3", "远邻发现", file="src/c.py", line=5),
+    ]) + "\n```")
+    _put_exit(run_dir, "OF1")
+    _put_raw(run_dir, "OF2", "x\n" + _findings_block([
+        _finding("P0", "同题发现", file="src/a.py", line=10),   # 同指纹 → 并入，保留最高级别 P0
+        _finding("P2", "不同题", file="src/b.py", line=102),     # 同文件 ±3 且同级 → 合并
+        _finding("P3", "另一发现", file="src/c.py", line=9),     # 行距 4 → 不合并
+    ]) + "\n```")
+    _put_exit(run_dir, "OF2")
+    assert _run_report(run_dir) == 0
+    report = (run_dir / "report.md").read_text(encoding="utf-8")
+    body = report.split("## 发现正文")[1].split("## 附录")[0]
+    assert "src/a.py:10" in body and "P0" in body  # 同题发现保留最高级别
+    assert "OF1、OF2" in body                       # 并列来源单位
+    assert body.count("src/b.py") == 1              # 近邻合并为一行
+    assert "src/c.py:5" in body and "src/c.py:9" in body  # 远邻不合并
+
+
+def test_report_sorts_p0_to_p3(tmp_path: Path):
+    run_dir = _make_run(tmp_path, "run1", [{"unit_id": "OF1"}])
+    _put_raw(run_dir, "OF1", "x\n" + _findings_block([
+        _finding("P2", "乙", file="f2.py", line=2),
+        _finding("P0", "甲", file="f0.py", line=0),
+        _finding("P3", "丁", file="f3.py", line=3),
+        _finding("P1", "丙", file="f1.py", line=1),
+    ]) + "\n```")
+    _put_exit(run_dir, "OF1")
+    assert _run_report(run_dir) == 0
+    body = (run_dir / "report.md").read_text(encoding="utf-8").split("## 发现正文")[1].split("## 附录")[0]
+    positions = [body.find(title) for title in ("甲", "丙", "乙", "丁")]
+    assert all(p != -1 for p in positions)
+    assert positions == sorted(positions)
+
+
+def test_stable_id_reuse_across_runs(tmp_path: Path):
+    finding = _finding("P1", "跨运行同指纹", file="src/x.py", line=7)
+    run1 = _make_run(tmp_path, "run1", [{"unit_id": "OF1"}])
+    _put_raw(run1, "OF1", "x\n" + _findings_block([finding]) + "\n```")
+    _put_exit(run1, "OF1")
+    assert _run_report(run1) == 0
+    assert "R-OF1-01" in (run1 / "report.md").read_text(encoding="utf-8")
+
+    run2 = _make_run(tmp_path, "run2", [{"unit_id": "OF1"}])
+    _put_raw(run2, "OF1", "x\n" + _findings_block([
+        dict(finding),  # 同指纹 → 沿用 R-OF1-01
+        _finding("P2", "新指纹发现", file="src/y.py", line=1),  # 新指纹 → 该任务下顺延 R-OF1-02
+    ]) + "\n```")
+    _put_exit(run2, "OF1")
+    assert _run_report(run2) == 0
+    body = (run2 / "report.md").read_text(encoding="utf-8").split("## 发现正文")[1].split("## 附录")[0]
+    assert "R-OF1-01" in body and "R-OF1-02" in body
+
+
+def test_p3_truncated_to_five_with_note(tmp_path: Path):
+    run_dir = _make_run(tmp_path, "run1", [{"unit_id": "OF1"}])
+    items = [_finding("P3", f"P3 第 {i} 条", file=f"f{i}.py", line=i) for i in range(7)]
+    _put_raw(run_dir, "OF1", "x\n" + _findings_block(items) + "\n```")
+    _put_exit(run_dir, "OF1")
+    assert _run_report(run_dir) == 0
+    report = (run_dir / "report.md").read_text(encoding="utf-8")
+    body = report.split("## 发现正文")[1].split("## 附录")[0]
+    assert body.count("P3 第") == 5
+    assert "P3 截断 2 条" in report
+
+
+# --- 验证遍合并（D9）-------------------------------------------------------------
+
+def _p01_unit_run(tmp_path: Path, run_id: str = "run1") -> Path:
+    run_dir = _make_run(tmp_path, run_id, [{"unit_id": "OF1"}])
+    _put_raw(run_dir, "OF1", "x\n" + _findings_block([
+        _finding("P0", "确认我", file="f0.py", line=0),
+        _finding("P1", "拒绝我", file="f1.py", line=1),
+        _finding("P1", "降级我", file="f2.py", line=2),
+    ]) + "\n```")
+    _put_exit(run_dir, "OF1")
+    return run_dir
+
+
+def test_validation_merge_confirmed_rejected_downgraded(tmp_path: Path):
+    run_dir = _p01_unit_run(tmp_path)
+    # 纯解析模式：预置 validate-raw.jsonl（模拟 --write-validation 先行运行后的产物）
+    verdict_text = (
+        "逐条复现…\n```lmr-validation\n" + json.dumps([
+            {"candidate_index": 0, "verdict": "confirmed", "reason": "问题属实"},
+            {"candidate_index": 1, "verdict": "rejected", "reason": "误报，代码路径不可达"},
+            {"candidate_index": 2, "verdict": "downgraded", "new_severity": "P2", "reason": "影响有限"},
+        ], ensure_ascii=False) + "\n```"
+    )
+    unit_dir = run_dir / "units" / "OF1"
+    (unit_dir / "validate-raw.jsonl").write_text(_completion_line(verdict_text) + "\n", encoding="utf-8")
+    assert _run_report(run_dir) == 0
+    report = (run_dir / "report.md").read_text(encoding="utf-8")
+    body = report.split("## 发现正文")[1].split("## 附录")[0]
+    appendix = report.split("## 附录")[1]
+    # confirmed 保留原级别入正文
+    assert "确认我" in body and "已确认" in body
+    # downgraded 按新级别 P2 入正文
+    assert "降级我" in body and "已降级" in body
+    assert body.count("| P2 |") == 1
+    # rejected 进附录并带理由
+    assert "拒绝我" in appendix and "误报，代码路径不可达" in appendix
+    assert "拒绝我" not in body
+    validation_json = json.loads((unit_dir / "validation.json").read_text(encoding="utf-8"))
+    assert validation_json["instance_status"] == "成功"
+    assert len(validation_json["verdicts"]) == 3
+    # 单位状态：仍有 P0 → 需修复
+    assert "| 需修复 |" in report
+
+
+def test_validation_failure_keeps_original_severity(tmp_path: Path):
+    run_dir = _p01_unit_run(tmp_path)
+    runner = _fake_validate_runner(verdicts_by_unit={}, code=1)
+    assert _run_report(run_dir, "--write-validation", worker_runner=runner) == 0
+    report = (run_dir / "report.md").read_text(encoding="utf-8")
+    body = report.split("## 发现正文")[1].split("## 附录")[0]
+    # 候选保留原级别，标「验证失败」
+    assert "验证失败" in body
+    assert "确认我" in body and "拒绝我" in body and "降级我" in body
+    assert "| 需修复 |" in report
+    assert "验证实例失败" in report  # 总览表备注
+
+
+def test_write_validation_launches_worker_only_for_p01_units(tmp_path: Path):
+    run_dir = _make_run(tmp_path, "run1", [{"unit_id": "OF1"}, {"unit_id": "OF2"}])
+    _put_raw(run_dir, "OF1", "x\n" + _findings_block([_finding("P0", "候选", file="f.py", line=1)]) + "\n```")
+    _put_exit(run_dir, "OF1")
+    _put_raw(run_dir, "OF2", "x\n" + _findings_block([_finding("P2", "低级", file="g.py", line=2)]) + "\n```")
+    _put_exit(run_dir, "OF2")
+    runner = _fake_validate_runner(verdicts_by_unit={
+        "OF1": [{"candidate_index": 0, "verdict": "confirmed", "reason": "属实"}],
+    })
+    assert _run_report(run_dir, "--write-validation", worker_runner=runner) == 0
+    assert [c[1] for c in runner.calls] == ["OF1"]  # 仅有 P0/P1 候选的单位启动验证实例
+    assert all(c[2] == review_commits.DEFAULT_VALIDATE_TIMEOUT for c in runner.calls)
+    prompt = (run_dir / "units" / "OF1" / "validate-prompt.md").read_text(encoding="utf-8")
+    assert "lmr-validation" in prompt and "candidate_index" in prompt
+    assert not (run_dir / "units" / "OF2" / "validate-prompt.md").exists()
+    body = (run_dir / "report.md").read_text(encoding="utf-8").split("## 发现正文")[1].split("## 附录")[0]
+    assert "已确认" in body
+
+
+def test_pure_parse_mode_without_validate_raw_marks_unverified(tmp_path: Path):
+    run_dir = _p01_unit_run(tmp_path)
+    assert _run_report(run_dir) == 0
+    body = (run_dir / "report.md").read_text(encoding="utf-8").split("## 发现正文")[1].split("## 附录")[0]
+    assert body.count("未验证") == 3
+    assert "validate-prompt.md" in {
+        p.name for p in (run_dir / "units" / "OF1").iterdir()
+    }
+
+
+# --- 总览表失败类状态 / 附录 / 脱敏 ------------------------------------------------
+
+def test_failed_timeout_and_launch_failed_units_in_overview(tmp_path: Path):
+    run_dir = _make_run(tmp_path, "run1", [{"unit_id": "F1"}, {"unit_id": "F2"}, {"unit_id": "T1"}])
+    _put_raw(run_dir, "F1", "x\n" + _findings_block([_finding("P2", "有输出但退出码非零", file="f.py", line=1)]) + "\n```")
+    _put_exit(run_dir, "F1", exit_code=1)
+    # F2：manifest 有单位但无任何产物 → 启动失败
+    _put_raw(run_dir, "T1", "x\n" + _findings_block([]) + "\n```")
+    _put_exit(run_dir, "T1", timed_out=True)
+    assert _run_report(run_dir) == 0
+    report = (run_dir / "report.md").read_text(encoding="utf-8")
+    assert "| 失败 |" in report and "| 启动失败 |" in report and "| 超时 |" in report
+
+
+def test_appendix_unattributed_and_series_pending(tmp_path: Path):
+    run_dir = _make_run(
+        tmp_path, "run1", [{"unit_id": "OF1"}],
+        plan_extra={
+            "unattributed": [{"sha": "c0ffee00", "subject": "feat: no tag at all", "note": "无任务标签"}],
+            "series_pending": [{"sha": "deadbeef", "tag": "PI", "subject": "docs: [PI] freeze"}],
+        },
+    )
+    _put_raw(run_dir, "OF1", "x\n" + _findings_block([]) + "\n```")
+    _put_exit(run_dir, "OF1")
+    assert _run_report(run_dir) == 0
+    appendix = (run_dir / "report.md").read_text(encoding="utf-8").split("## 附录")[1]
+    assert "c0ffee00" in appendix and "无任务标签" in appendix
+    assert "deadbeef" in appendix and "[PI]" in appendix
+
+
+def test_redaction_replaces_secret_patterns(tmp_path: Path):
+    run_dir = _make_run(tmp_path, "run1", [{"unit_id": "OF1"}])
+    _put_raw(run_dir, "OF1", "x\n" + _findings_block([
+        _finding("P1", "疑似泄露", file="f.py", line=1,
+                 desc="日志里出现 sk-proj-abc123XYZDEF789 与 Bearer eyJhbGciOiJIUzI1"),
+    ]) + "\n```")
+    _put_exit(run_dir, "OF1")
+    assert _run_report(run_dir) == 0
+    report = (run_dir / "report.md").read_text(encoding="utf-8")
+    assert "sk-proj-abc123XYZDEF789" not in report
+    assert "eyJhbGciOiJIUzI1" not in report
+    assert "***" in report
+    assert "脱敏告警" in report
+    findings_json = (run_dir / "units" / "OF1" / "findings.json").read_text(encoding="utf-8")
+    assert "sk-proj-abc123XYZDEF789" not in findings_json
+
+
+def test_report_run_info_from_manifest(tmp_path: Path):
+    run_dir = _make_run(tmp_path, "run1", [{"unit_id": "OF1"}])
+    _put_raw(run_dir, "OF1", "x\n" + _findings_block([]) + "\n```")
+    _put_exit(run_dir, "OF1")
+    assert _run_report(run_dir) == 0
+    header = (run_dir / "report.md").read_text(encoding="utf-8").split("## 总览表")[0]
+    assert "run1" in header and "base..head" in header
+    assert "aaaa1111" in header and "bbbb2222" in header
+    assert "oc-deepseek-v4.1-flash" in header and "high" in header
+    assert "1.38.0" in header and "deadbeef" in header
+
+
+def test_report_missing_manifest_fields_shown_as_unknown(tmp_path: Path):
+    run_dir = _make_run(tmp_path, "run1", [{"unit_id": "OF1"}])
+    manifest = json.loads((run_dir / "manifest.json").read_text(encoding="utf-8"))
+    for key in ("model", "effort", "droid_version", "rex_version", "prompt_sha256"):
+        manifest.pop(key)
+    (run_dir / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
+    _put_raw(run_dir, "OF1", "x\n" + _findings_block([]) + "\n```")
+    _put_exit(run_dir, "OF1")
+    assert _run_report(run_dir) == 0
+    header = (run_dir / "report.md").read_text(encoding="utf-8").split("## 总览表")[0]
+    assert header.count("未知") >= 5  # 缺字段标「未知」，不编造
+
+
+def test_report_lgtm_unit_with_empty_findings(tmp_path: Path):
+    run_dir = _make_run(tmp_path, "run1", [{"unit_id": "OF1"}])
+    _put_raw(run_dir, "OF1", "x\n" + _findings_block([]) + "\n```")
+    _put_exit(run_dir, "OF1")
+    assert _run_report(run_dir) == 0
+    report = (run_dir / "report.md").read_text(encoding="utf-8")
+    assert "| LGTM |" in report
+    assert "（无发现）" in report
