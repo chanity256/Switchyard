@@ -267,6 +267,7 @@ pageindex_sync.py（主 venv）──HTTP + Bearer──▶ server.py ──▶ 
 | 9 | P3 | `tests/unit/test_pageindex_sync.py` `TestPurgeOrphans.test_collection_mode_refused_with_usage_error` | `assert client.orphans_result == {...}` 恒真（初值未被改动），且未跟踪 maintenance_orphans 是否被调用 | PF3.2 |
 | 10 | P3 | `scripts/pageindex_sync.py` `__all__` | 新公共函数 `purge_orphans_step` 未列入声明面（其余公共符号均在列） | PF3.4 |
 | 11 | P3 | `scripts/pageindex/pi_adapter.py` 类 / 模块 docstring | 未更新 `orphans()` / `purge_orphans()` 维护面（类 docstring 仍只列 index / delete / documents / search / status） | PF3.4 |
+| 12 | P1（PF8 门控实测新发现，2026-12-19） | `scripts/pageindex/storage_gc.py` `plan_orphans` / `superseded` | 孤儿与共享引用判定按派生 PDF **全路径字符串**比对：`PAGEINDEX_STORAGE` 为相对路径时 adapter 扫描出相对路径，而 `tree_store` 记录里 PI4 恢复的两棵树（`应用开发…` / `05_Agent.md`）遗留改名前旧前缀绝对路径（经零 token 修复后为新前缀绝对路径）——同一文件两种形态互不匹配，**两份在用派生 PDF 被误报孤儿**，直接 purge 会误删在用文件（trash 可恢复但破坏树）。修复：派生 PDF 按内容哈希命名（D12①）且全局唯一，比对改按**文件名**（`plan_orphans` 与 `superseded` 共享判定同步），对存储配置形态与历史遗留路径免疫；补 2 个混合形态回归用例 | **已修复**（2026-12-19，随 PF8 修复提交；`tree_store.json` 旧路径前缀同日零 token 重写并 28/28 逐条核对，备份 `tree_store.json.bak_pf8_20261219`） |
 
 ### 12.2 PF4 代码审查遗留（2026-12-18，commit `e7abeb3`）
 

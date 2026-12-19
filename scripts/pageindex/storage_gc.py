@@ -35,11 +35,6 @@ class OrphanPlan:
     derived_pdfs: list[str] = field(default_factory=list)
 
 
-def _norm(path: object) -> str:
-    """路径比较的归一形态（``Path`` 构造已折叠多余分隔符）。"""
-    return str(Path(path)) if path else ""
-
-
 def superseded(old_rec: dict | None, new_rec: dict, records: list[dict]) -> SupersededPlan:
     """同 ``source_path`` 重建成功后，计算被取代且无其他引用的产物。
 
@@ -54,7 +49,8 @@ def superseded(old_rec: dict | None, new_rec: dict, records: list[dict]) -> Supe
     - 旧 ``doc_id`` 与新值不同、且不被其他记录引用 → 待删（PF2 接线删上游）。
 
     「其他记录」指 ``source_path`` 不同于旧记录的全部记录：两份内容相同的 MD
-    共享同一个 ``derived/<hash>.pdf``（D12①），共享时不得删。
+    共享同一个 ``derived/<hash>.pdf``（D12①），共享时不得删。共享判定同样按
+    文件名比对（同 ``plan_orphans``：路径形态差异不得破坏共享保护）。
     """
     if not old_rec or not new_rec:
         return SupersededPlan()
@@ -63,13 +59,14 @@ def superseded(old_rec: dict | None, new_rec: dict, records: list[dict]) -> Supe
 
     old_key = old_rec.get("source_path")
     others = [r for r in records if r.get("source_path") != old_key]
-    other_derived = {_norm(r.get("derived_pdf")) for r in others if r.get("derived_pdf")}
+    other_derived = {Path(r["derived_pdf"]).name for r in others
+                     if r.get("derived_pdf")}
     other_docs = {r.get("doc_id") for r in others if r.get("doc_id")}
 
     plan = SupersededPlan()
     old_derived = old_rec.get("derived_pdf")
     if (old_derived and old_derived != new_rec.get("derived_pdf")
-            and _norm(old_derived) not in other_derived):
+            and Path(old_derived).name not in other_derived):
         plan.derived_pdfs.append(old_derived)
     old_doc = old_rec.get("doc_id")
     if old_doc and old_doc != new_rec.get("doc_id") and old_doc not in other_docs:
@@ -85,12 +82,17 @@ def plan_orphans(records: list[dict], docstore_ids: list[str],
         records: ``tree_store`` 全部记录。
         docstore_ids: 上游 DocStore 的 doc_id 清单（``list_documents``）。
         derived_files: ``<storage>/derived/`` 下的文件路径清单。
+
+    派生 PDF 按内容哈希命名（D12①）且全局唯一：引用比对按**文件名**而非
+    全路径——``PAGEINDEX_STORAGE`` 相对 / 绝对配置与历史遗留的绝对路径记录
+    会让同一文件出现两种形态（PF8 实测误报：两份在用派生 PDF 被判孤儿），
+    文件名比对对其免疫。
     """
     referenced_docs = {r.get("doc_id") for r in records if r.get("doc_id")}
-    referenced_derived = {_norm(r.get("derived_pdf")) for r in records
+    referenced_derived = {Path(r["derived_pdf"]).name for r in records
                           if r.get("derived_pdf")}
     return OrphanPlan(
         doc_ids=sorted(doc_id for doc_id in docstore_ids if doc_id not in referenced_docs),
         derived_pdfs=sorted(str(f) for f in derived_files
-                            if _norm(f) not in referenced_derived),
+                            if Path(f).name not in referenced_derived),
     )

@@ -59,6 +59,19 @@ class TestSuperseded:
         assert plan.derived_pdfs == []
         assert plan.doc_ids == ["doc-old"]
 
+    def test_shared_derived_pdf_protected_across_path_forms(self):
+        """PF8 实测误报回归：共享记录与旧记录的派生 PDF 路径形态不同
+        （绝对 vs 相对）时，按文件名比对，共享保护不失效。"""
+        old = _rec("/d/a.md", HASH_A, doc_id="doc-old",
+                   derived_pdf="/abs/storage/derived/aa.pdf")
+        new = _rec("/d/a.md", HASH_B, doc_id="doc-new",
+                   derived_pdf="data/db/pageindex/derived/bb.pdf")
+        twin = _rec("/d/twin.md", HASH_A, doc_id="doc-twin",
+                    derived_pdf="data/db/pageindex/derived/aa.pdf")
+        plan = superseded(old, new, [new, twin])
+        assert plan.derived_pdfs == []
+        assert plan.doc_ids == ["doc-old"]
+
     def test_shared_doc_id_not_reclaimed(self):
         old = _rec("/d/a.md", HASH_A, doc_id="doc-old", derived_pdf="/db/derived/aa.pdf")
         new = _rec("/d/a.md", HASH_B, doc_id="doc-new", derived_pdf="/db/derived/bb.pdf")
@@ -109,6 +122,17 @@ class TestPlanOrphans:
         records = [_rec("/d/a.md", HASH_A)]
         plan = plan_orphans(records, docstore_ids=["doc-1"], derived_files=[])
         assert plan.doc_ids == ["doc-1"]
+
+    def test_derived_reference_matched_by_filename_across_path_forms(self):
+        """PF8 实测误报回归：引用为绝对路径、扫描为相对路径（或反之）时，
+        按文件名（内容哈希，D12①）比对，不得把在用派生 PDF 判成孤儿。"""
+        records = [_rec("/d/a.md", HASH_A, doc_id="doc-1",
+                        derived_pdf="/abs/storage/derived/aa.pdf")]
+        plan = plan_orphans(records, docstore_ids=["doc-1"],
+                            derived_files=["data/db/pageindex/derived/aa.pdf",
+                                           "data/db/pageindex/derived/orphan.pdf"])
+        assert plan.derived_pdfs == ["data/db/pageindex/derived/orphan.pdf"]
+        assert plan.doc_ids == []
 
     def test_pure_module_imports_no_upstream(self):
         # 红线：storage_gc 只用标准库，不 import pageindex / litellm
