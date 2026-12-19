@@ -230,6 +230,10 @@ class ImageCaptionerConfig:
     prompt_path: str = "config/prompts/image_captioning.txt"
     inject_into_text: bool = True
     max_caption_chars: int = 500
+    # OF2（OCR_FOLLOWUPS_SPEC §3.3，D3/D4）：true 时跳过位于 OCR 已回填页
+    # （chunk.metadata.ocr_pages）上的图片，不再调用 Vision 描述；只在 OCR 与
+    # Captioner 同时开启时生效。OCR 降级页不在 ocr_pages 中，其图片照常描述。
+    skip_ocr_pages: bool = True
     extra: dict[str, Any] = field(default_factory=dict)
 
 
@@ -821,17 +825,24 @@ def _build_ingestion(sec: dict[str, Any]) -> IngestionConfig:
         raise ConfigError(
             "config field 'ingestion.image_captioner.max_caption_chars' must be a positive integer"
         )
-    ic_known = {"enabled", "prompt_path", "inject_into_text", "max_caption_chars"}
+    ic_known = {"enabled", "prompt_path", "inject_into_text", "max_caption_chars", "skip_ocr_pages"}
     unknown_ic = {k for k in ic_sec if k not in ic_known}
     if unknown_ic:
         raise ConfigError(
             f"invalid field: ingestion.image_captioner unknown keys {sorted(unknown_ic)}"
+        )
+    skip_ocr_pages = _opt(ic_sec, "skip_ocr_pages", True)
+    if not isinstance(skip_ocr_pages, bool):
+        raise ConfigError(
+            "config field 'ingestion.image_captioner.skip_ocr_pages' must be a boolean, "
+            f"got {skip_ocr_pages!r}"
         )
     captioner = ImageCaptionerConfig(
         enabled=bool(_opt(ic_sec, "enabled", False)),
         prompt_path=_opt(ic_sec, "prompt_path", "config/prompts/image_captioning.txt"),
         inject_into_text=bool(_opt(ic_sec, "inject_into_text", True)),
         max_caption_chars=raw_max_caption,
+        skip_ocr_pages=skip_ocr_pages,
     )
     md_sec = sec.get("markdown") or {}
     if not isinstance(md_sec, dict):
