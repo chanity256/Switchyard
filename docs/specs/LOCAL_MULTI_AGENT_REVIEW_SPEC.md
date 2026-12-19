@@ -2,11 +2,11 @@
 
 # 本地多 Agent 并行 Review 规格 (LOCAL_MULTI_AGENT_REVIEW_SPEC)
 
-> **版本**：0.2 — 立项后首轮自审修订（2026-12-19；v0.1 → v0.2 变更见第 10 章）
+> **版本**：0.3 — LMR0 实测收口与勘误（2026-12-19；变更记录见第 10 章）
 >
 > **起源与决策依据**：会话内拍板，**跳过提案**（2026-12-19 会话：用户核对 CI review 与本地 `/review` 的流水线深度差异后，决定以本地逐任务并行 review 补 CI shallow 之短；决策依据见第 1、2 章，原文见 git 历史外的会话记录）。v0.2 的四项裁决（审查单位按任务聚合、仅 P0/P1 二次验证、冻结系列裁决落点、A+B+C 全量修订）同日经用户拍板。review 纪律锚点：根目录 [REVIEW.md](../../REVIEW.md)（三遍扫、P0–P3、最多 5 条 P3）与 [AI_NATIVE_SDLC_SPEC.md](AI_NATIVE_SDLC_SPEC.md) SD2（review 为建议性、P0/P1 必须修复或写明不修理由后才能合并）；本规格只引用其条目名，不复述 checklist 措辞（`tests/unit/test_review_guidelines.py` 锁定 REVIEW.md 与 `.factory/skills/review-guidelines/SKILL.md` 逐字一致，转述有漂移风险）。
 >
-> **基线**：立项时分支 `feat/of-ocr-followups` @ `c3312a8`（OF 系列已收口冻结 34 号，尚未合入 `fork/main`）；实现分支 `feat/lmr-spec` 待 OF 合入后自更新的 `fork/main` 开出。CI review 现状 `review_depth: shallow` + BYOK `custom:deepseek-v4.1-flash-0`；本机 droid CLI 已确认 `exec` 支持 `-m` / `-f` / `-o json|stream-json` / `--cwd` / `--only-tools` / `--no-cloud-sync` / `-r`，默认只读；Rex CLI 1.0.1 已确认 `new/run/events/capture/block call` 与 `program_status_changed` 事件（实测仅观察到 `working` 状态，终态以进程退出为准，见 §3.3）。
+> **基线**：立项时分支 `feat/of-ocr-followups` @ `c3312a8`（OF 系列已收口冻结 34 号，尚未合入 `fork/main`）；实现分支 `feat/lmr-spec` 待 OF 合入后自更新的 `fork/main` 开出。CI review 现状 `review_depth: shallow` + BYOK `custom:deepseek-v4.1-flash-0`；本机 droid CLI（1.38.0 实测）已确认 `exec` 支持 `-m` / `-f` / `-o json|stream-json` / `--cwd` / `--only-tools` / `--no-cloud-sync` / `-r`，默认只读；Rex CLI 已确认 `new/run/events/capture/ls/kill` 可用（LMR0 实测）；事件流实际为 `block_event`/`process_changed`（`generation` + `foreground` 字段，无终态语义），完成判定以产物文件为准，不依赖事件终态（LMR0 勘误原 `program_status_changed` 记载，见 §3.3、§5.1）。
 >
 > **日期**：2026-12-19
 >
@@ -46,7 +46,7 @@ CI 的 droid-action 自动 review 已实测具备两遍流水线（`action.yml` 
 | # | 决策 | 结论 | 状态 |
 |---|------|------|------|
 | D1 | 报告存放位置 | `logs/reviews/<run_id>/`（`.gitignore` 第 96 行已忽略 `logs/`；run_id 规则见 §3.6）；报告原文不入 docs/（docs/ 受 MOC 登记与坏链守卫治理，运行期报告入库会污染索引）；可持久记录 = 裁决结论写回规格或派生台账（§3.5） | 用户已拍板（2026-12-19） |
-| D2 | review 模型 | 默认 displayName `oc-deepseek-v4.1-flash`（OpenCode BYOK），运行时解析为 `custom:<displayName>-<index>`，解析不到即 fail-fast（不硬编码 index，`customModels` 顺序变化不致误指）；逐实例可经 `--model` 换任何内置 / custom 模型。**LMR0 必须先做单实例鉴权冒烟**：CI 侧对 OpenCode Go 注入了 `x-opencode-session` 头，本机条目走 `/anthropic` 路径且无该头；冒烟失败时由用户在「给本机条目补头」与「默认改用 `custom:deepseek-flash-0` 直连」之间裁决并回填本行 | 用户已拍板（2026-12-19）；鉴权冒烟待 LMR0 |
+| D2 | review 模型 | 默认 displayName `oc-deepseek-v4.1-flash`（OpenCode BYOK），运行时解析为 `custom:<displayName>-<index>`，解析不到即 fail-fast（不硬编码 index，`customModels` 顺序变化不致误指）；逐实例可经 `--model` 换任何内置 / custom 模型。**LMR0 必须先做单实例鉴权冒烟**：CI 侧对 OpenCode Go 注入了 `x-opencode-session` 头，本机条目走 `/anthropic` 路径且无该头；冒烟失败时由用户在「给本机条目补头」与「默认改用 `custom:deepseek-flash-0` 直连」之间裁决并回填本行 | 用户已拍板（2026-12-19）；鉴权冒烟已通过（LMR0 2026-12-19，实测 `custom:oc-deepseek-v4.1-flash-2` 直连可用、无需补头，维持默认模型；解析方式修正见 §3.4） |
 | D3 | 执行形态 | `droid exec` 无头模式，prompt 经 `-f <文件>` 传入（不走 argv，避免反引号、`|`、引号被二次解析）；输出经 `-o stream-json` 落文件；不走 TUI `/review`（审整段分支 diff 无法圈定任务、`/model` 写全局 settings 有并行互踩风险） | 会话讨论采纳，LMR0 终裁 |
 | D4 | 审查单位与圈定规则 | **按任务 ID 聚合**（v0.2 用户拍板）：范围内 commit 经标签归入任务 → 任务在注册表中状态为已完成 → 单位内只收代码类 commit（类型 ∈ {feat, fix, refactor, perf, test}），至少含一个代码类 commit 的任务才成为审查单位；docs/chore/ci/style 类 commit 不进单位，在 dry-run 中列「已排除」。范围默认 `fork/main..HEAD`（运行前 `git fetch fork`），`--range <a>..<b>` 覆盖；`origin` 实测指向 jerry-ai-dev 另一仓库，不可用作基线 | v0.2 用户拍板（审查单位）；类型集与范围参数 LMR0 终裁 |
 | D5 | 归因是否用大模型 | 否。归因为纯规则解析（可复现、可审计、零 token）；无标签或标签不可解析的代码类 commit 列「未归属」，系列级标签（如 `[PI]`）列「待指派」，均提示人工裁决，绝不静默纳入或跳过；LLM 不拥有归因决定权 | 会话讨论采纳，LMR0 终裁 |
@@ -143,7 +143,7 @@ rex run -s "$sess" -c "$REPO" --label "<任务ID>" --focus=false --json \
 ```
 
 - **worker 职责**：调用 `droid exec`（参数见 §3.4），把 `-o stream-json` 的事件流原样写入 `units/<unit_id>/raw.jsonl`，同时向终端打印可读进度（这是 pane 的可视内容）；stderr 写 `stderr.log`；超时（`--timeout`，默认 20 分钟）终止子进程；最后写 `exit.json`（`exit_code` / `timed_out` / `duration_s` / 用量信息若输出中提供）。
-- **完成判定**：编排器轮询 `exit.json` 的出现（间隔数秒），以它为唯一真相。`program_status_changed` 实测只见 `working` 状态，无文档化终态，不作判定依据。
+- **完成判定**：编排器轮询 `exit.json` 的出现（间隔数秒），以它为唯一真相。LMR0 实测事件流为 `block_event`/`process_changed`（载荷含 `generation` 与 `foreground` 进程信息），无终态语义，`events` 只作可视与留档（§5.1）。
 - **pane 生命周期**：worker 退出后 tab 随之关闭；数据已在文件中，无需 `rex capture`。不用 `--keep-open`（死 pane 不可输入）。排障时 `--hold` 让 worker 结束前等待回车，保留 tab 供人查看；`rex capture -b <block> --trim --unwrap` 仅作人工排障手段。
 - **启动失败**：`rex run` 返回非零或 30 秒内未出现 `units/<unit_id>/started` 标记 → 该单位记「启动失败」，释放槽位。
 - **subprocess runner**：同一 worker 命令以子进程并发运行（无可视面），用于无 Rex 环境与离线单测。
@@ -151,9 +151,9 @@ rex run -s "$sess" -c "$REPO" --label "<任务ID>" --focus=false --json \
 
 ### 3.4 执行层与模型策略
 
-- **只读与最小权限**：`droid exec` 不带 `--auto`（只读）；`--only-tools` 白名单限制为读取、检索与只读 shell 类工具（具体工具名与「只读模式下能否执行 `git show`」于 LMR0 实测后锁定）；默认加 `--no-cloud-sync`（会话不同步至 Factory 云，见 §8），可经 `--cloud-sync` 显式开启。
+- **只读与最小权限**：`droid exec` 不带 `--auto`（目标模型默认自治级即 read-only，LMR0 实测）；`--only-tools` 白名单锁定为 `Read,Grep,Glob,LS,Execute`（LMR0 实测：只读模式下 `Execute` / `Skill` / `FetchUrl` / `WebSearch` 等仍为 allowed，必须显式收窄工具面；`git show` 在白名单下可执行，但首次调用可能被权限门拒绝、模型原样重试即成功，worker 无需干预）；默认加 `--no-cloud-sync`（会话不同步至 Factory 云，见 §8），可经 `--cloud-sync` 显式开启。
 - **命令形态**：`droid exec -m <解析后的模型 id> -r <effort> --cwd <快照目录> --no-cloud-sync --only-tools <白名单> -o stream-json -f <prompt 文件>`。`-r` 默认 `high`（DeepSeek 默认值），可配置；所有实际参数写入 manifest。
-- **模型解析**（D2）：`--model` 接受 displayName 或完整 id；displayName 从 `droid exec --help` 的可用模型列表解析，**不读取** `~/.factory/settings.json`（该文件含明文 apiKey）；找不到或多重匹配即 fail-fast。
+- **模型解析**（D2）：`--model` 接受 displayName 或完整 id；可用模型清单经 `droid exec -m <非法 id> --list-tools` 的报错输出获取（含内置与 custom 条目及其 displayName，LMR0 实测），**不读取** `~/.factory/settings.json`（该文件含明文 apiKey）；displayName `oc-deepseek-v4.1-flash` 实测解析为 `custom:oc-deepseek-v4.1-flash-2`（id 带 `oc-` 前缀，不能按 `custom:<displayName>-<index>` 拼装，必须从清单逐条匹配）；找不到或多重匹配即 fail-fast。
 - **pass 1 prompt 模板**（落盘为 `units/<unit_id>/prompt.md`，模板 sha256 写 manifest）：
   - 审查对象：任务 `<任务ID>`（规格 `<spec_path>` 中该任务行原文），commit 列表 `<sha> <subject>`，以 `git show <sha>` 为 diff 来源；快照中其他代码仅作上下文，不对未列出的 commit 提发现。
   - 方法：按 REVIEW.md 三遍扫（bugs → security → 与 docs/frozen 规格的一致性），P0–P3，最多 5 条 P3。
@@ -161,6 +161,7 @@ rex run -s "$sess" -c "$REPO" --label "<任务ID>" --focus=false --json \
   - 输出：最终回复末尾一个 ```` ```lmr-findings ```` 围栏 JSON 数组，元素字段 `severity`（`P0`–`P3`）、`title`、`file`、`line`（整数或 null）、`commit`、`description`、`rule_source`（REVIEW.md 条目名或规格条款）、`suggested_fix`；描述类字段用中文；无发现输出 `[]`。
 - **验证 prompt**（D9）：输入为该单位 pass 1 的 P0/P1 候选 JSON 与同一 commit 列表；要求逐条复现论证，输出 ```` ```lmr-validation ```` 围栏 JSON：`{candidate_index, verdict: confirmed|rejected|downgraded, new_severity, reason}`。
 - **会话存储**：droid 会话按 uuid 落 `~/.factory/sessions/`，多实例并发不互踩（已实测确认）。**并行实例不得依赖 TUI `/model`**（写全局 settings 互踩）。
+- **stream-json 结构**（LMR0 实测）：事件序列 `system(init)` → `message` / `reasoning` / `tool_call` / `tool_result` … → `message` → `completion`；最终文本在 `completion.finalText`，用量在 `completion.usage`（含 `by_model` 分解），另有 `tool_call_counts` / `durationMs` / `session_id` / `cli_version`；结构化解析取 `completion.finalText` 中最后一个 ```` ```lmr-findings ```` 块。
 
 ### 3.5 报告与裁决流
 
@@ -226,7 +227,7 @@ rex run -s "$sess" -c "$REPO" --label "<任务ID>" --focus=false --json \
 
 | 编号 | 任务 | 验收标准 | 状态 |
 |------|------|----------|------|
-| LMR0 | 前置裁决、能力实测与基线留档 | ① D3–D12 终裁落表；② droid 能力实测留档：默认模型单实例鉴权冒烟（D2，失败则按 D2 裁决回填）、`-f` + `-o stream-json` + `--cwd` + `--no-cloud-sync` + `--only-tools` 组合可用、只读模式下 `git show` 可执行性、stream-json 中最终消息与用量字段位置；③ rex 实测：tab 随程序退出关闭、`events` 状态值清单；④ 手工按 §3.2 规则推演 OF 分支，预期 5 个审查单位 / 6 个 commit（OF1 `82c0215`、OF2 `404ad09`、OF3 `8caa525`、OF4 `aaab5b9`、OF6 `43a0dc7` + `5460a4a`），OF5 与其余 docs commit 列「已排除」 | 待开始 |
+| LMR0 | 前置裁决、能力实测与基线留档 | ① D3–D12 终裁落表；② droid 能力实测留档：默认模型单实例鉴权冒烟（D2，失败则按 D2 裁决回填）、`-f` + `-o stream-json` + `--cwd` + `--no-cloud-sync` + `--only-tools` 组合可用、只读模式下 `git show` 可执行性、stream-json 中最终消息与用量字段位置；③ rex 实测：tab 随程序退出关闭、`events` 状态值清单；④ 手工按 §3.2 规则推演 OF 分支，预期 5 个审查单位 / 6 个 commit（OF1 `82c0215`、OF2 `404ad09`、OF3 `8caa525`、OF4 `aaab5b9`、OF6 `43a0dc7` + `5460a4a`），OF5 与其余 docs commit 列「已排除」 | 已完成（2026-12-19，实测记录见 §5.1） |
 | LMR1 | 归因引擎实现 + 离线单测 | 先写 `.agents/plans/LMR1.md`；§4 归因用例全绿；`--dry-run` 分区输出含归因依据与实例数估计；基线缺失 fail-fast | 待开始 |
 | LMR2 | 编排器 + worker（rex / subprocess runner） | 先写 `.agents/plans/LMR2.md`；fake runner 单测全绿；真实 rex 起 1 个单位 → worker 运行 → `exit.json` 判完成 → 快照清理，人工冒烟通过 | 待开始 |
 | LMR3 | 验证遍 + 报告聚合器 | 先写 `.agents/plans/LMR3.md`；§4 聚合与验证合并单测全绿；report.md 含运行信息 / 总览表（含失败类状态）/ 稳定 ID / rule_source / 验证状态 / 附录 | 待开始 |
@@ -234,6 +235,18 @@ rex run -s "$sess" -c "$REPO" --label "<任务ID>" --focus=false --json \
 | LMR5 | 回写与收口准备 | §7 回写清单逐项核对；全量禁网 pytest 全绿；`check_redlines.py` 0 违规；`git worktree list` 无残留 | 待开始 |
 
 依赖顺序：LMR0 → LMR1 → LMR2 → LMR3 → LMR4 → LMR5（LMR2/LMR3 可在 LMR1 后并行）。LMR4 的范围参数：OF 尚未合入时 `--range fork/main..fork/feat/of-ocr-followups`；已合入时 `--range <OF 合并 commit>^1..<OF 合并 commit>^2`。
+
+### 5.1 LMR0 实测记录（2026-12-19）
+
+- **环境**：droid CLI 1.38.0；Rex CLI（`new` / `run` / `events` / `capture` / `ls` / `kill` 实测可用）；实现分支 `feat/lmr-spec`。
+- **④ OF 归因推演**：范围 `dc7c535^1..dc7c535^2`（OF 已合入，merge commit `dc7c535`）共 12 个 commit；审查单位 5 个 / 代码 commit 6 个，与验收预期逐 sha 一致（OF1 `82c0215`、OF2 `404ad09`、OF3 `8caa525`、OF4 `aaab5b9`、OF6 `43a0dc7` + `5460a4a`）；`1af759f`（OF5，docs）与立项 / MOC / 冻结等 6 个 docs commit 列「已排除」；`c3312a8` 的 `[OF]` 为系列级标签且类型 docs，双重排除；无未归属 / 待指派的代码类 commit。
+- **③ rex 实测**：`rex run` 拉起的命令进程退出后 tab（block）随即关闭（结束后 `capture` 报 block not found）；`events` 事件类型清单：`client_connected` / `client_disconnected` / `block_created` / `block_owner_changed` / `window_created` / `session_view_changed` / `block_event(process_changed)`；`process_changed` 载荷为 `{generation, foreground}`（foreground 含 pid / cwd 等进程信息，起止各一条），无终态语义 → 完成判定维持 `exit.json` 唯一真相（§3.3）。
+- **② droid 实测**：
+  - 模型清单获取：`droid exec -m <非法 id> --list-tools` 报错并列出全部内置 / custom 模型及 displayName；`oc-deepseek-v4.1-flash` → `custom:oc-deepseek-v4.1-flash-2`（id 带 `oc-` 前缀，非 `custom:<displayName>-<index>` 拼装）；备选 `custom:deepseek-flash-0` 在列。
+  - `--list-tools`（目标模型）：默认自治级 read-only，但 `Execute` / `Skill` / `FetchUrl` / `WebSearch` 等仍 allowed → `--only-tools` 白名单锁定 `Read,Grep,Glob,LS,Execute`。
+  - 冒烟运行（单实例、临时 detached worktree）：`droid exec -m custom:oc-deepseek-v4.1-flash-2 -r high --cwd <快照> --no-cloud-sync --only-tools Read,Grep,Glob,LS,Execute -o stream-json -f <prompt>`，exit 0，**鉴权直连可用、无需补头（D2 维持默认模型）**；模型按 prompt 执行 `git show --stat HEAD` 成功（首次调用被权限门拒绝、原样重试第二次成功——worker 需容忍 refused 调用）；最终回复含空 ` ```lmr-findings ` 块（D11 格式成立）。
+  - stream-json 字段位置：`completion.finalText` / `completion.usage`（`input_tokens` 28,378 / `output_tokens` 242 / `cache_read_input_tokens` 13,952 / `thinking_tokens` 74，含 `by_model` 分解）/ `tool_call_counts` / `durationMs`（16,791 ms）/ `session_id` / `cli_version`；`usage.factory_credits` 字段非 0（3,099）但计费实际走 OpenCode BYOK 额度，该字段语义存疑，仅留档、不作为成本口径。
+- **D3–D12 终裁落表**：D2（维持默认模型）、D3（`-f` 传 prompt + `-o stream-json` 命令形态）、D4（类型集 {feat, fix, refactor, perf, test} 与范围参数）、D5（纯规则归因）、D6（≤4 并发、新开 tab）、D7（引用条目名、报告中文）、D8（detached worktree 快照）、D9（仅 P0/P1 验证）、D10（冻结系列落派生台账）、D11（`lmr-findings` JSON 围栏）、D12（rex 默认 + subprocess 退路）全部按 v0.2 表述终裁确认，无变更。
 
 ## 6. 验收清单
 
@@ -267,6 +280,10 @@ rex run -s "$sess" -c "$REPO" --label "<任务ID>" --focus=false --json \
 
 ## 10. 变更记录
 
+- **v0.3（2026-12-19）**：LMR0 收口。
+  - 勘误：rex 事件名（原记 `program_status_changed` → 实测 `block_event`/`process_changed`，无终态语义）；模型清单获取方式（原记 `droid exec --help` → 实测经非法模型 id 报错输出，displayName `oc-deepseek-v4.1-flash` 解析为 `custom:oc-deepseek-v4.1-flash-2`，不能按 `custom:<displayName>-<index>` 拼装）。
+  - 锁定：`--only-tools` 白名单 `Read,Grep,Glob,LS,Execute`（只读模式下 `Execute` 仍 allowed，需显式收窄）；实测只读下 `git show` 可执行（含权限门拒绝后重试成功的行为）；补 stream-json 结构与字段位置（`completion.finalText` / `usage` / `tool_call_counts`）。
+  - D2 鉴权冒烟通过、维持默认模型；④ OF 归因推演与预期一致（5 单位 / 6 commit）；D3–D12 终裁落表。实测记录见 §5.1。
 - **v0.2（2026-12-19）**：立项后首轮自审修订。
   - 归因：注册表纳入 `docs/frozen/`；补标签语法（子编号、字母后缀、范围、斜杠多标签、系列级、非任务标签）与状态归一化规则；任务表切分规避行内代码中的 `|`；新增注册冲突处理。
   - 审查单位改为按任务 ID 聚合（D4，用户拍板），类型集扩至 feat/fix/refactor/perf/test；范围参数化（`--range`、运行前 `git fetch fork`），给出 OF 合入前后的 LMR4 范围写法。
