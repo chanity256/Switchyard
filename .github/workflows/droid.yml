@@ -1,5 +1,7 @@
 # AI_NATIVE_SDLC_SPEC SD2.3：在 issue / PR / review 评论中 /droid 时由 Factory Droid 响应。
-# 触发词不用 /droid：GitHub 会把 /droid 解析成对同名真实用户（无关联）的 mention，已收到对方投诉与 spam 预警。
+# 触发词不用 @droid：GitHub 会把 @droid 解析成对同名真实用户（无关联）的 mention，已收到对方投诉与 spam 预警。
+# 限制：droid-action 的命令解析器硬编码 @droid（src/core/review/triggers/parse-command.ts），/droid <子命令>
+# 会静默降级为普通 code review；只支持裸 /droid，子命令待上游让命令解析器读取 trigger_phrase 后再放开。
 # 仅作辅助，不是分支保护的必需 check；需要 Actions secret FACTORY_API_KEY，且仓库已安装 Factory Droid GitHub App。
 name: Droid Tag
 
