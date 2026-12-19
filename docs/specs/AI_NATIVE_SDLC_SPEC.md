@@ -316,6 +316,8 @@ main ──▶ measure_process.py 读 git 历史 → docs/analysis/process-metri
 
 - **`/droid` 子命令限制与注释修正（2026-12-19，PR #81 Droid review 两发现收口）**：① **子命令静默降级（P1）**——实测核实 `Factory-AI/droid-action@main` 源码：`trigger_phrase` 只作用于触发门（`src/github/validation/trigger.ts`），命令解析器的 mention 正则硬编码 `@droid` 且 lookbehind 显式排除前缀 `/`（`src/core/review/triggers/parse-command.ts`），故 `/droid security`、`/droid fix`、`/droid review --full` 等子命令能通过两级触发门但命令解析返回空，**静默执行成普通 code review**。影响评估：security review 已由 `droid-review.yml` 的 `automatic_security_review: true` 自动执行，不依赖子命令；日常只使用裸 `/droid`（= 普通 review）。约定：子命令待上游让命令解析器读取 `trigger_phrase` 后再放开，`droid.yml` 头注释标注该限制，不宣传 `/droid <子命令>`。② **注释语义写反（P2）**——上一条目合入时 `droid.yml` 第 2 行注释中的 `@droid` 被同批批量替换误换成 `/droid`，与触发规则完全相反，已修正；上一条目初稿「用 `/droid review`、`/droid security` 等」为错误宣传，就地改正为仅裸 `/droid`。
 
+- **本地逐任务并行 review 的产物落点（2026-12-19，LMR 系列交叉引用）**：本地多 agent 逐任务并行 review（[LOCAL_MULTI_AGENT_REVIEW_SPEC.md](LOCAL_MULTI_AGENT_REVIEW_SPEC.md)）的运行期产物（运行目录、manifest、各 review 单位的原始输出与报告 `report.md`）一律落 `logs/reviews/<run_id>/`，目录已 gitignore、**不入 docs/**（与 `logs/traces/` 同一纪律：运行期产物不进文档树）；review 产生的裁决结论与规格修正按该规格 §7 的回写清单写回对应规格或派生台账，不在 review 报告中永久沉淀。
+
 ### 3.3 SD3 — 回归与 agent evals
 
 QA 计划测的是**产品行为**，改了 skill 文本，`ingest.py` 的输出不会变，所以这些用例测不出 agent 被改坏了没有。拆成两项：
