@@ -138,6 +138,9 @@ nonexistent_traces.jsonl/
 # 本地临时/个人文件
 board.html
 
+# Factory wiki 生成产物（wiki skill 输出，不入库）
+/droid-wiki/
+
 # 测试样例 PDF（含个人票据，不入主仓库）
 tests/fixtures/sample_documents/*.pdf
 
