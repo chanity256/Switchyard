@@ -23,7 +23,7 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Sequence
+from typing import Callable, Sequence
 
 
 class OcrError(RuntimeError):
@@ -92,6 +92,7 @@ class BaseOcrBackend(ABC):
         dpi: int,
         lang: str,
         stop_on_error: bool = False,
+        on_progress: Callable[[int, int], None] | None = None,
     ) -> OcrBatchResult:
         """识别 ``pdf_path`` 中 ``page_indices`` 指定的页。
 
@@ -101,4 +102,10 @@ class BaseOcrBackend(ABC):
             dpi: sidecar 栅格化 DPI。
             lang: PaddleOCR 语言参数。
             stop_on_error: True 时首个失败即停止后续批次。
+            on_progress: 可选进度回调 ``(已处理页数, 本次请求总页数)``
+                （OCR_FOLLOWUPS_SPEC §3.2）：每批结束上报一次，已处理页数
+                含成功页、失败页及停止后计为失败的剩余页，最后一次上报
+                ``done == total``；实现应吞掉回调异常不阻断识别。零页请求
+                不回调。调用方仅在回调非空时传入该关键字（兼容按旧签名
+                实现的自定义后端）。
         """

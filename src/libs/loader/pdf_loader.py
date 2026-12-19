@@ -32,7 +32,7 @@ from pypdf.generic import ContentStream
 
 from core.settings import IngestionOcrConfig
 from core.types import Document, ImageRef, image_placeholder, make_image_id
-from libs.loader.base_loader import BaseLoader
+from libs.loader.base_loader import BaseLoader, LoadProgressCallback
 from libs.ocr.base_ocr import BaseOcrBackend, OcrPageResult
 from observability.logger import get_logger
 
@@ -135,6 +135,23 @@ class PdfLoader(BaseLoader):
 
     def load(self, path: str) -> Document:
         """解析 PDF 为 ``Document``（图片失败降级，不阻塞文本）。"""
+        return self._load(path)
+
+    def load_with_progress(
+        self, path: str, *, on_progress: LoadProgressCallback | None = None
+    ) -> Document:
+        """带 OCR 页级进度的加载（OCR_FOLLOWUPS_SPEC §3.2）。
+
+        ``on_progress`` 为页级回调 ``(已处理 OCR 页数, 触发页总数)``，由
+        ``ocr_pdf_pages`` 每批（真实后端）或每页（fake）结束上报；仅在
+        非空时透传给后端（兼容按旧签名实现的自定义后端）。OCR 未触发
+        时不产生任何回调，``load`` 行为不变（等价于无回调）。
+        """
+        return self._load(path, ocr_progress=on_progress)
+
+    def _load(
+        self, path: str, *, ocr_progress: LoadProgressCallback | None = None
+    ) -> Document:
         file_path = Path(path)
         if not file_path.is_file():
             raise FileNotFoundError(f"file not found or not a regular file: {file_path}")
@@ -144,7 +161,9 @@ class PdfLoader(BaseLoader):
         text, pages = self._extract_text(file_path)
         ocr_meta: dict[str, Any] | None = None
         if self._ocr_backend is not None:
-            text, pages, ocr_meta = self._apply_ocr_backfill(file_path, text, pages)
+            text, pages, ocr_meta = self._apply_ocr_backfill(
+                file_path, text, pages, ocr_progress=ocr_progress
+            )
         image_refs: list[ImageRef] = []
         try:
             text, image_refs = self._extract_images(file_path, doc_hash, text, pages)
@@ -282,7 +301,12 @@ class PdfLoader(BaseLoader):
             return True
 
     def _apply_ocr_backfill(
-        self, file_path: Path, text: str, pages: list[str] | None
+        self,
+        file_path: Path,
+        text: str,
+        pages: list[str] | None,
+        *,
+        ocr_progress: LoadProgressCallback | None = None,
     ) -> tuple[str, list[str] | None, dict[str, Any] | None]:
         """D7 + D2 + D8：判定待 OCR 页 → 调后端 → 回填与元数据。
 
@@ -332,12 +356,18 @@ class PdfLoader(BaseLoader):
             stats["elapsed_ms"] = round((time.perf_counter() - started) * 1000, 3)
             return text, pages, None
 
+        # 仅在回调非空时传 on_progress 关键字：测试中按旧签名实现的
+        # BaseOcrBackend 子类不接收新参数（R5）。
+        ocr_kwargs: dict[str, Any] = (
+            {"on_progress": ocr_progress} if ocr_progress is not None else {}
+        )
         result = self._ocr_backend.ocr_pdf_pages(
             file_path,
             target_indices,
             dpi=cfg.dpi,
             lang=cfg.lang,
             stop_on_error=(cfg.on_error == "fail"),
+            **ocr_kwargs,
         )
         by_page: dict[int, OcrPageResult] = {p.page_index: p for p in result.pages}
         stats["succeeded_pages"] = sorted(by_page)

@@ -12,7 +12,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Any, Callable, Sequence
 
 from libs.ocr.base_ocr import (
     BaseOcrBackend,
@@ -64,9 +64,11 @@ class FakeOcrBackend(BaseOcrBackend):
         dpi: int,
         lang: str,
         stop_on_error: bool = False,
+        on_progress: Callable[[int, int], None] | None = None,
     ) -> OcrBatchResult:
         result = OcrBatchResult(engine="fake")
         indices = [int(i) for i in page_indices]
+        total = len(indices)
         if self._error is None:
             result.pages = [
                 OcrPageResult(
@@ -76,9 +78,16 @@ class FakeOcrBackend(BaseOcrBackend):
                 )
                 for i in indices
             ]
+            if on_progress is not None:
+                for done in range(1, total + 1):
+                    try:
+                        on_progress(done, total)
+                    except Exception:  # noqa: BLE001 - 进度回调失败不影响识别结果
+                        pass
             return result
 
         error = self._error
+        done = 0
         for i in indices:
             if self._error_pages is None or i in self._error_pages:
                 result.errors.append(error)
@@ -91,4 +100,11 @@ class FakeOcrBackend(BaseOcrBackend):
                         confidence=self._confidence,
                     )
                 )
+            # 按页回调（成功/失败页都计入），末次 done == total。
+            done += 1
+            if on_progress is not None:
+                try:
+                    on_progress(done, total)
+                except Exception:  # noqa: BLE001 - 进度回调失败不影响识别结果
+                    pass
         return result

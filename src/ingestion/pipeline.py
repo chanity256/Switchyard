@@ -302,7 +302,7 @@ class IngestionPipeline:
             # ---- 阶段 2：load ----
             with self._stage(STAGE_LOAD, source):
                 loader = self._resolve_loader(source)
-                document = loader.load(source)
+                document = self._run_loader_load(loader, source, on_progress)
                 image_count = len(document.image_refs)
                 ocr_details = self._ocr_trace_details(loader)
                 remote_details = self._remote_image_trace_details(loader)
@@ -895,6 +895,38 @@ class IngestionPipeline:
         if stats.get("failed_pages"):
             return f"{base}+ocr_fallback"
         return f"{base}+ocr"
+
+    def _run_loader_load(
+        self,
+        loader: BaseLoader,
+        source: str,
+        on_progress: ProgressCallback | None,
+    ) -> Any:
+        """执行 load 阶段（OF1 / D1）。
+
+        loader 实现 ``load_with_progress``（``BaseLoader`` 默认实现或
+        ``PdfLoader`` 覆写）时调用之，页级回调经 ``_emit_progress`` 转
+        成 ``load k/n`` 阶段事件（复用既有异常隔离）；OCR 未触发时后端
+        不回调，事件序列与基线逐条相同。测试注入的简化 fake 未实现该
+        方法时退回 ``load``。
+        """
+        load_with_progress = getattr(loader, "load_with_progress", None)
+        if load_with_progress is None:
+            return loader.load(source)
+        if on_progress is None:
+            return load_with_progress(source)
+        page_cb = self._make_load_progress_cb(on_progress)
+        return load_with_progress(source, on_progress=page_cb)
+
+    def _make_load_progress_cb(
+        self, on_progress: ProgressCallback
+    ) -> Callable[[int, int], None]:
+        """把页级 ``(done, total)`` 回调包装成 ``load`` 阶段事件发射器。"""
+
+        def _on_ocr_page_progress(done: int, total: int) -> None:
+            self._emit_progress(on_progress, STAGE_LOAD, done, total)
+
+        return _on_ocr_page_progress
 
     @staticmethod
     def _emit_progress(

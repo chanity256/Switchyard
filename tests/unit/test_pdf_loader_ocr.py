@@ -542,3 +542,64 @@ def test_parser_loader_name_suffixes():
     loader.last_ocr_stats = {"triggered_pages": [], "failed_pages": []}
     assert IngestionPipeline._parser_loader_name(loader) == "PdfLoader"
     assert IngestionPipeline._parser_loader_name(None) is None
+
+
+# ---------------------------------------------------------------------------
+# OF1：load_with_progress 页级进度（OCR_FOLLOWUPS_SPEC §3.2）
+# ---------------------------------------------------------------------------
+
+
+def test_load_with_progress_reports_per_page_and_backfills(tmp_path: Path):
+    # 2 扫描页 + 1 正常文本页：OCR 触发页 2 个，fake 每页回调一次。
+    pdf = _write_pdf(tmp_path / "progress.pdf", [
+        _add_scanned_page,
+        _add_scanned_page,
+        lambda w: _add_text_page(w, _TEXT_PAGE),
+    ])
+    loader = _loader(FakeOcrBackend(texts={0: "ocr p0", 1: "ocr p1"}))
+    reports: list[tuple[int, int]] = []
+    doc = loader.load_with_progress(str(pdf), on_progress=lambda d, t: reports.append((d, t)))
+    assert reports == [(1, 2), (2, 2)]
+    assert doc.metadata["ocr_pages"] == [1, 2]
+    # load() 行为不变（等价于无回调）。
+    loader2 = _loader(FakeOcrBackend(texts={0: "ocr p0", 1: "ocr p1"}))
+    doc2 = loader2.load(str(pdf))
+    assert doc2.metadata["ocr_pages"] == [1, 2]
+    # 统计口径一致（elapsed_ms 为计时值，不比较）。
+    stats_a = {k: v for k, v in (loader.last_ocr_stats or {}).items() if k != "elapsed_ms"}
+    stats_b = {k: v for k, v in (loader2.last_ocr_stats or {}).items() if k != "elapsed_ms"}
+    assert stats_a == stats_b
+
+
+def test_load_with_progress_no_trigger_no_callback(tmp_path: Path):
+    pdf = _write_pdf(tmp_path / "alltext.pdf", [
+        lambda w: _add_text_page(w, _TEXT_PAGE),
+        lambda w: _add_text_page(w, _TEXT_PAGE),
+    ])
+    loader = _loader(FakeOcrBackend(texts={0: "x"}))
+    reports: list[tuple[int, int]] = []
+    doc = loader.load_with_progress(str(pdf), on_progress=lambda d, t: reports.append((d, t)))
+    assert reports == []  # OCR 未触发：不发任何页级事件
+    assert "ocr_applied" not in doc.metadata
+
+
+def test_load_with_progress_none_callback_equals_load(tmp_path: Path):
+    pdf = _write_pdf(tmp_path / "scan2.pdf", [_add_scanned_page])
+    loader = _loader(FakeOcrBackend(texts={0: "ocr p0"}))
+    doc = loader.load_with_progress(str(pdf), on_progress=None)
+    assert doc.metadata["ocr_pages"] == [1]
+
+
+def test_load_with_progress_legacy_backend_without_callback(tmp_path: Path):
+    """按旧签名实现的 OCR 后端在无回调时不受新参数影响（R5）。"""
+    pdf = _write_pdf(tmp_path / "scan3.pdf", [_add_scanned_page])
+
+    class LegacyBackend(BaseOcrBackend):
+        def ocr_pdf_pages(self, pdf_path, page_indices, *, dpi, lang, stop_on_error=False):
+            return OcrBatchResult(
+                pages=[OcrPageResult(page_index=i, text="legacy") for i in page_indices]
+            )
+
+    loader = _loader(LegacyBackend())
+    doc = loader.load_with_progress(str(pdf), on_progress=None)
+    assert doc.metadata["ocr_pages"] == [1]

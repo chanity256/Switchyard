@@ -23,7 +23,7 @@ import io
 import json
 import time
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Any, Callable, Sequence
 
 from observability.logger import get_logger
 
@@ -91,19 +91,24 @@ class PaddleOcrHttpBackend(BaseOcrBackend):
         dpi: int,
         lang: str,
         stop_on_error: bool = False,
+        on_progress: Callable[[int, int], None] | None = None,
     ) -> OcrBatchResult:
         """分批识别；批级失败汇总进结果，全局不可用停止剩余批次。"""
         started = time.perf_counter()
         result = OcrBatchResult()
         indices = [int(i) for i in page_indices]
+        total = len(indices)
         batches = [
             indices[i : i + self._max_pages_per_request]
             for i in range(0, len(indices), self._max_pages_per_request)
         ]
         stopped = False
+        done = 0
         for batch_no, batch in enumerate(batches, start=1):
             if stopped:
                 result.failed_pages.extend(batch)
+                done += len(batch)
+                self._report_progress(on_progress, done, total)
                 continue
             batch_started = time.perf_counter()
             try:
@@ -127,12 +132,29 @@ class PaddleOcrHttpBackend(BaseOcrBackend):
                 len(failed),
                 elapsed_ms,
             )
+            done += len(batch)
+            self._report_progress(on_progress, done, total)
             if errors and (isinstance(errors[0], OcrUnavailableError) or stop_on_error):
                 # 全局不可用，或调用方要求首个失败即停：剩余批次不再发送
                 # （由循环顶部的 stopped 分支计入 failed_pages，避免重复）。
                 stopped = True
         result.elapsed_ms = round((time.perf_counter() - started) * 1000, 3)
         return result
+
+    @staticmethod
+    def _report_progress(
+        on_progress: Callable[[int, int], None] | None, done: int, total: int
+    ) -> None:
+        """上报一批进度；回调异常吞掉记 debug，不阻断识别主链路。"""
+        if on_progress is None:
+            return
+        try:
+            on_progress(done, total)
+        except Exception as exc:  # noqa: BLE001 - 进度回调失败不影响识别结果
+            logger.debug(
+                "ocr progress callback failed at %d/%d: %s: %s",
+                done, total, type(exc).__name__, exc,
+            )
 
     def _run_batch(
         self,
