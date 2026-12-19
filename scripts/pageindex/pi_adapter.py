@@ -14,6 +14,8 @@
 - 检索：组装 ``tree_loop.LoopDoc``，注入 ``complete``（litellm）与
   ``read_node``（D12 证据回映射：MD 证据 ``source_path`` 永为原 MD 路径，
   读前核对文件哈希，漂移 / 越界安全回退 ``get_page_content``）。
+- 维护（PF3 / D3 选项 a）：``orphans()`` 只列存量孤儿；``purge_orphans()``
+  先 trash 备份（D4）再经上游 ``delete_document`` 清理，备份失败跳过删除。
 """
 
 from __future__ import annotations
@@ -22,26 +24,29 @@ import asyncio
 import hashlib
 import json
 import os
+import shutil
 import sys
 import time
 from pathlib import Path
 
 try:  # 同目录导入（sidecar venv 直跑；测试不导入本模块，规格 §4）
+    from api_contract import API_VERSION
     from heading_index import HeadingIndex, build_heading_index
     from md_render import render
+    from storage_gc import SupersededPlan, plan_orphans, superseded
     from tree_loop import (LoopDoc, LoopResult, NodeRead, flat_nodes,
                            search, section_titles_for)
     from tree_store import TreeStore
 except ImportError:  # pragma: no cover - 包化导入回退
+    from .api_contract import API_VERSION  # type: ignore
     from .heading_index import HeadingIndex, build_heading_index  # type: ignore
     from .md_render import render  # type: ignore
+    from .storage_gc import SupersededPlan, plan_orphans, superseded  # type: ignore
     from .tree_loop import (LoopDoc, LoopResult, NodeRead, flat_nodes,  # type: ignore
                             search, section_titles_for)
     from .tree_store import TreeStore  # type: ignore
 
-API_VERSION = "1.0"
-
-#: D11 终裁（2026-11-22 用户拍板）：submit 建树默认 optimize="merge" 档。
+#: D11 终裁（2026-11-22 用户拍板）：submit 建树默认 optimize="merge" 档
 SUBMIT_OPTIMIZE = "merge"
 
 MD_SUFFIXES = (".md", ".markdown")
@@ -126,7 +131,12 @@ def patch_ratelimit(concurrency: int = 3) -> None:
 
 
 class PageIndexAdapter:
-    """上游 PageIndexClient 编排：index / delete / documents / search / status。"""
+    """上游 PageIndexClient 编排：index / delete / documents / search / status。
+
+    维护面（PF3，D3 选项 a）：``orphans()`` 只列存量孤儿（无记录引用的
+    上游 doc 与派生 PDF）；``purge_orphans(backup=True)`` 先备份到
+    ``<storage>/trash/<ts>/``（D4）再清理，备份失败条目跳过删除。
+    """
 
     def __init__(self, storage: str | os.PathLike[str], model: str, *,
                  api_base: str | None = None, api_key: str | None = None,
@@ -337,6 +347,7 @@ class PageIndexAdapter:
         rec = self.store.get(str(src))
         if rec and rec.get("file_hash") == file_hash:
             return self._index_response(rec)  # 同 file_hash 幂等返回（§3.4）
+        old_rec = rec
         if fmt == "md":
             derived = self.storage / "derived" / f"{file_hash}.pdf"  # D12①
             result = render(str(src), str(derived),
@@ -363,9 +374,36 @@ class PageIndexAdapter:
                 "node_count": len(flat_nodes(tree)),
             }
         self.store.upsert(rec)
+        # PF1/PF2：回收只在新记录 upsert 成功后进行；失败只告警，不使 /index 失败
+        self._reclaim_superseded(old_rec, rec)
         return self._index_response(rec, llm_tokens=tokens,
                                     render_ms=render_ms,
                                     derived_pages=derived_pages)
+
+    def _reclaim_superseded(self, old_rec: dict | None, new_rec: dict) -> None:
+        """重建成功后回收被取代的产物（PF1 派生 PDF；PF2 上游 doc 按 D1 删除）。
+
+        决策在纯模块 ``storage_gc.superseded``；这里只做 IO 接线（sidecar venv
+        专属，主 venv 测试不导入本模块）。任何一步失败只写 stderr 告警。
+        """
+        try:
+            plan = superseded(old_rec, new_rec, self.store.list_all())
+        except Exception as exc:  # pragma: no cover - 决策异常不影响索引结果
+            print(f"[pi_adapter] storage_gc.superseded failed: {exc}",
+                  file=sys.stderr)
+            return
+        for pdf in plan.derived_pdfs:
+            try:
+                Path(pdf).unlink(missing_ok=True)
+            except OSError as exc:
+                print(f"[pi_adapter] superseded derived pdf unlink failed: {exc}",
+                      file=sys.stderr)
+        for doc_id in plan.doc_ids:  # PF2（D1 裁决：重建后删除被取代的上游 doc）
+            try:
+                self._client().delete_document(doc_id)
+            except Exception as exc:
+                print(f"[pi_adapter] superseded doc delete failed "
+                      f"({doc_id}): {str(exc)[:200]}", file=sys.stderr)
 
     @staticmethod
     def _index_response(rec: dict, llm_tokens: int = 0,
@@ -383,12 +421,104 @@ class PageIndexAdapter:
     def delete(self, source_path: str) -> dict:
         rec = self.store.remove(source_path)
         if rec and rec.get("derived_pdf"):  # MD 连带删派生 PDF（D5）
-            try:
-                Path(rec["derived_pdf"]).unlink(missing_ok=True)
-            except OSError as exc:
-                print(f"[pi_adapter] derived pdf unlink failed: {exc}",
-                      file=sys.stderr)
+            # PF1 共享引用保护：两份内容相同的 MD 共享同一派生 PDF（D12①），
+            # 仍有其他记录引用时不删（只更保守，不扩大 D5 删除边界）
+            shared = any(r.get("derived_pdf") == rec["derived_pdf"]
+                         for r in self.store.list_all())
+            if not shared:
+                try:
+                    Path(rec["derived_pdf"]).unlink(missing_ok=True)
+                except OSError as exc:
+                    print(f"[pi_adapter] derived pdf unlink failed: {exc}",
+                          file=sys.stderr)
         return {"removed": rec is not None}
+
+    # -- PF3 存量孤儿维护（D3 选项 a：sidecar 是 DocStore 唯一写入方） -------
+
+    def _orphan_plan(self) -> tuple[list[str], list[str]]:
+        """对照 ``tree_store`` 记录列出无引用的上游 doc 与派生 PDF（只列不删）。"""
+        payload = self._client().list_documents(limit=10000)
+        docs = payload.get("documents", []) if isinstance(payload, dict) else []
+        docstore_ids = [d.get("id") for d in docs
+                        if isinstance(d, dict) and d.get("id")]
+        derived_dir = self.storage / "derived"
+        derived_files = ([str(p) for p in sorted(derived_dir.glob("*.pdf"))]
+                         if derived_dir.is_dir() else [])
+        plan = plan_orphans(self.store.list_all(), docstore_ids, derived_files)
+        return plan.doc_ids, plan.derived_pdfs
+
+    def orphans(self) -> dict:
+        doc_ids, derived = self._orphan_plan()
+        return {"doc_ids": doc_ids, "derived_pdfs": derived}
+
+    def purge_orphans(self, *, backup: bool = True) -> dict:
+        """显式清理存量孤儿；默认先备份到 ``<storage>/trash/<ts>/``（D4）再删。
+
+        备份失败的条目跳过删除（只记 ``failed``），保证可恢复优先于回收；
+        删除经上游 ``delete_document``（同步 manifest），不手删目录。
+        响应只含 ``removed_doc_ids`` / ``removed_derived_pdfs`` /
+        ``backup_dir`` / ``failed``（孤儿清单以 ``orphans()`` 为准，PF3.2 瘦身）。
+        """
+        doc_ids, derived = self._orphan_plan()
+        has_orphans = bool(doc_ids or derived)
+        backup_dir = None
+        if backup and has_orphans:
+            trash = self.storage / "trash"
+            stamp = time.strftime("%Y%m%d-%H%M%S")
+            backup_dir = trash / stamp
+            # 秒级时间戳同秒重试会撞已存在目录（copytree 抛 FileExistsError
+            # → 误判 backup failed 跳过删除，审查 P3 #8）：追加序号取新目录
+            suffix = 1
+            while backup_dir.exists():
+                backup_dir = trash / f"{stamp}-{suffix}"
+                suffix += 1
+        failed: list[dict] = []
+        removed_docs = 0
+        removed_pdfs = 0
+        for doc_id in doc_ids:
+            if backup_dir is not None:
+                try:
+                    self._backup_doc(doc_id, backup_dir)
+                except OSError as exc:
+                    failed.append({"doc_id": doc_id,
+                                   "error": f"backup failed: {exc}"})
+                    continue
+            try:
+                self._client().delete_document(doc_id)
+                removed_docs += 1
+            except Exception as exc:
+                failed.append({"doc_id": doc_id, "error": str(exc)[:200]})
+        for pdf in derived:
+            if backup_dir is not None:
+                try:
+                    dest = backup_dir / "derived" / Path(pdf).name
+                    dest.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(pdf, dest)
+                except OSError as exc:
+                    failed.append({"derived_pdf": pdf,
+                                   "error": f"backup failed: {exc}"})
+                    continue
+            try:
+                Path(pdf).unlink(missing_ok=True)
+                removed_pdfs += 1
+            except OSError as exc:
+                failed.append({"derived_pdf": pdf, "error": str(exc)})
+        return {"removed_doc_ids": removed_docs,
+                "removed_derived_pdfs": removed_pdfs,
+                "backup_dir": str(backup_dir) if backup_dir is not None else None,
+                "failed": failed}
+
+    def _backup_doc(self, doc_id: str, backup_dir: Path) -> None:
+        """备份上游 doc 目录（``<storage>/docs/<doc_id>/``）到 trash。"""
+        # doc_id 来自上游清单，仍拒绝带分隔符的值拼路径（纵深防御）
+        if Path(doc_id).name != doc_id or doc_id in (".", ".."):
+            raise ValueError(f"unsafe doc_id: {doc_id!r}")
+        src = self.storage / "docs" / doc_id
+        if not src.is_dir():
+            return  # DocStore 已无目录（manifest 残留）：无物可备
+        dest = backup_dir / "docs" / doc_id
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copytree(src, dest)
 
     def search(self, query: str, source_paths: list[str] | None, *,
                max_nodes: int = 5, max_loops: int = 3,

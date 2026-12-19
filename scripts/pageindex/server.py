@@ -12,6 +12,8 @@ str | null}``、Bearer 鉴权（``hmac.compare_digest``）、127.0.0.1 绑定。
 - ``POST /api/v1/index``           → ``{doc_id, format, node_count, llm_tokens, render_ms?, derived_pages?}``
 - ``POST /api/v1/index/delete``    → ``{removed: bool}``（POST 子路径而非带 body 的 DELETE，§3.4）
 - ``POST /api/v1/search``          → ``{evidences, llm_call_count, total_llm_tokens, telemetry}``
+- ``GET  /api/v1/maintenance/orphans``        → ``{doc_ids, derived_pdfs}``（PF3，只列不删）
+- ``POST /api/v1/maintenance/orphans/purge``  → ``{removed_doc_ids, removed_derived_pdfs, backup_dir, failed}``（PF3；默认 trash 备份，body ``{"backup": bool}`` 可关；仅空 body 走默认，非法 / 非对象 body 一律 ``_BODY_ERROR`` 不执行）
 
 ``/search`` 的 ``source_paths`` 三种取值（§3.4）：null 全部已索引；非空列表
 只在其中检索（未索引路径由 adapter 计入 ``telemetry.unindexed``，证据归属
@@ -22,6 +24,7 @@ str | null}``、Bearer 鉴权（``hmac.compare_digest``）、127.0.0.1 绑定。
 from __future__ import annotations
 
 import hmac
+import json
 import os
 import re
 import sys
@@ -37,11 +40,12 @@ SHA256_HEX = re.compile(r"[0-9a-f]{64}")
 _BODY_ERROR = "request body must be a JSON object"
 
 try:  # 同目录导入（RenderError 为纯模块，供 /index 错误分型）
+    from api_contract import API_VERSION
     from md_render import RenderError
 except ImportError:  # pragma: no cover - 包化导入回退
+    from .api_contract import API_VERSION  # type: ignore
     from .md_render import RenderError  # type: ignore
 
-API_VERSION = "1.0"
 LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
 
 #: /search 响应证据的契约字段（TreeEvidence，§3.4；丢弃 loop 内部
@@ -137,6 +141,48 @@ def create_app(adapter, token: str) -> FastAPI:
             print(f"[server] /index/delete failed: {type(exc).__name__}: "
                   f"{str(exc)[:200]}", file=sys.stderr)
             return envelope(False, error=f"delete failed: "
+                                         f"{type(exc).__name__}: {str(exc)[:200]}")
+        return envelope(True, data)
+
+    @app.get("/api/v1/maintenance/orphans")
+    def maintenance_orphans(request: Request):
+        _authorized(request, token)
+        try:
+            data = adapter.orphans()
+        except Exception as exc:
+            print(f"[server] /maintenance/orphans failed: {type(exc).__name__}: "
+                  f"{str(exc)[:200]}", file=sys.stderr)
+            return envelope(False, error=f"orphans failed: "
+                                         f"{type(exc).__name__}: {str(exc)[:200]}")
+        return envelope(True, data)
+
+    @app.post("/api/v1/maintenance/orphans/purge")
+    async def maintenance_orphans_purge(request: Request):
+        _authorized(request, token)
+        raw = await request.body()
+        if not raw:  # 空 body 允许：走默认 backup=True（D4）
+            body = None
+        else:
+            # PF3.1：删除端点不吞非法 body——截断 / 非 JSON / 非对象一律
+            # _BODY_ERROR 且不执行清理（与 /index、/search 同规）
+            try:
+                body = json.loads(raw)
+            except ValueError:
+                return envelope(False, error=_BODY_ERROR)
+            if not isinstance(body, dict):
+                return envelope(False, error=_BODY_ERROR)
+        backup = True  # D4：默认先备份到 trash，可显式关闭
+        backup_flag = body.get("backup") if body is not None else None
+        if backup_flag is not None:
+            if not isinstance(backup_flag, bool):
+                return envelope(False, error="backup must be a boolean")
+            backup = backup_flag
+        try:
+            data = adapter.purge_orphans(backup=backup)
+        except Exception as exc:
+            print(f"[server] /maintenance/orphans/purge failed: "
+                  f"{type(exc).__name__}: {str(exc)[:200]}", file=sys.stderr)
+            return envelope(False, error=f"purge failed: "
                                          f"{type(exc).__name__}: {str(exc)[:200]}")
         return envelope(True, data)
 

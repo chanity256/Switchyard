@@ -203,3 +203,28 @@ class TestRequestPassthroughConfig:
         section = _yaml.safe_load(repo_yaml.read_text(encoding="utf-8"))["agentic_search"]
         assert section["max_depth"] is None
         assert section["enable_dir_scan"] is True
+
+
+class TestPositiveIntErrorText:
+    """PF5：正整数字段错误信息全文锁定（收敛重复 `_positive_int` 闭包前
+    先锁文案，PAGEINDEX_FOLLOWUPS_SPEC §10.4——重构后必须逐字不变）。"""
+
+    @pytest.mark.parametrize(
+        "key", ["top_k_files", "max_loops", "max_token_budget"],
+    )
+    def test_non_positive_full_error_text(self, tmp_path: Path, key: str):
+        with pytest.raises(
+            ConfigError,
+            match=rf"config field 'agentic_search\.{key}' must be a positive integer",
+        ):
+            load_settings(_write(tmp_path, f"agentic_search:\n  {key}: 0\n"))
+
+    @pytest.mark.parametrize(
+        "key", ["top_k_files", "max_loops", "max_token_budget"],
+    )
+    def test_bool_rejected_full_error_text(self, tmp_path: Path, key: str):
+        with pytest.raises(
+            ConfigError,
+            match=rf"config field 'agentic_search\.{key}' must be a positive integer",
+        ):
+            load_settings(_write(tmp_path, f"agentic_search:\n  {key}: true\n"))

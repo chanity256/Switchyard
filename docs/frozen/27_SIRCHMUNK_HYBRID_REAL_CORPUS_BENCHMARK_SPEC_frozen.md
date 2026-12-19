@@ -7,7 +7,7 @@
 > - 冻结时间：2026-12-09
 > - 完成概要：RCB0–RCB5 全部交付（三层白名单合并快照 516 文件一致摄取 4,932 chunks、146 题冻结、运行器扩展与离线单测、三层实测 730 条去重记录——18 项预注册检验 Holm 后 2 项显著：repo 层 L1 有据性 Hybrid-Prod > FAST 16:0 / > DEEP 37:0，L2 全不显著、超时格单列；D12 120s 对照臂探索性附录完成率 95.7/100/97.9%）；RCB7 归档随冻结交付（报告 v0.3 追加 §14 真实语料章节 + USAGE_GUIDE §3 RCB 增补段 + 本规格冻结为 27 号）
 > - RCB6 裁决：人工抽检标注进行中（合并池 253 条：repo 129 / hotpotqa 85 / tenk 39；2026-12-09 用户裁决先行冻结）——逐层一致率与 L2 采信结论回填至 [SIRCHMUNK_VS_HYBRID_BENCHMARK_REPORT.md](../analysis/SIRCHMUNK_VS_HYBRID_BENCHMARK_REPORT.md) §14.5，本任务表与验收清单不再改动
-> - 遗留：无新台账（Sirchmunk 产品层局限——DEEP 对 PDF snippet 恒空、FAST 单文件读上限——已在既有 [pageindex-followups_backlog.md](../backlog/pageindex-followups_backlog.md) 与 [sirchmunk-hybrid-benchmark-followups_backlog.md](../backlog/sirchmunk-hybrid-benchmark-followups_backlog.md) 台账登记；本系列可回填项仅报告 §14.5）
+> - 遗留：无新台账（Sirchmunk 产品层局限——DEEP 对 PDF snippet 恒空、FAST 单文件读上限——已在既有 [PAGEINDEX_FOLLOWUPS_SPEC.md](../frozen/33_PAGEINDEX_FOLLOWUPS_SPEC_frozen.md) 与 [sirchmunk-hybrid-benchmark-followups_backlog.md](../backlog/sirchmunk-hybrid-benchmark-followups_backlog.md) 台账登记；本系列可回填项仅报告 §14.5）
 
 > 版本：1.0 — 冻结版（2026-12-09）：RCB0–RCB5 已完成、RCB7 归档随本冻结交付；**RCB6 人工抽检标注进行中**（合并池 253 条，用户 2026-12-09 裁决先行冻结）——逐层一致率与 L2 采信结论回填至报告 §14.5（报告为常驻分析文档，可更新），本任务表与验收清单此后不再改动。
 > 0.2 — 审计修订（2026-12-07）：外部审计 12 条意见逐条本机核实后采纳（§1.3 #9–#14）：锚点双抽取器核验与字母数字规范化、跨三次运行的统一汇总入口、摄取配置取已提交版本、judge 合法 `null` 记为 indeterminate、L1 检验只取可答题、按层人工抽检、按层摄取口径、slug 稳定、rga 冷缓存与 516 路径定界风险、成本与计数校正。
@@ -285,7 +285,7 @@ cache/benchmarks/rcb/
 
 1. **合并快照 vs 分层独立快照**：合并后三层互为真实干扰项，更接近混合知识库的使用场景；分层报告抵消体量不均。独立快照的成本相同，但测不到跨领域干扰（D2 用户裁决）。
 2. **冻结副本 vs 仓库当前版本**：当前版本已写入基准结论，会让「被测系统的考试答案」进入语料（§1.3 #2）。
-3. **规范化锚点命中 vs 页码级指标**：Hybrid 主链路 chunk 无 PDF 页码 metadata（[pageindex-followups_backlog.md](../backlog/pageindex-followups_backlog.md)），页码级需要移植 LB 的 chunk 重放；锚点命中用官方引用原文即可判定，实现成本低且对两侧同口径。
+3. **规范化锚点命中 vs 页码级指标**：Hybrid 主链路 chunk 无 PDF 页码 metadata（[PAGEINDEX_FOLLOWUPS_SPEC.md](../frozen/33_PAGEINDEX_FOLLOWUPS_SPEC_frozen.md)），页码级需要移植 LB 的 chunk 重放；锚点命中用官方引用原文即可判定，实现成本低且对两侧同口径。
 4. **续抽 vs 重抽 50 题**：保留已冻结 25 题可直接与 SBF4 结果对照，且遵守「冻结后不改」纪律。
 5. **新脚本 vs 改 SB1 校验器**：SB1 校验器硬编码快照 ID、题集文件名与每桶 12 题，改它会改变其冻结语义；RCB 校验器另写，复用其锚点核验口径。
 

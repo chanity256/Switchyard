@@ -26,6 +26,7 @@
 - `docs/frozen/16_ROOT_ANCHOR_SPEC_frozen.md` — RA 系列项目根锚定；改动 `src/core/project_root.py`、`load_settings()` 的路径锚定或入口默认数据路径前先读。
 - `docs/frozen/17_EVALS_JUDGE_RELIABILITY_SPEC_frozen.md` — EJR 系列 agent evals 判据可靠性；改动 evals 用例的 `diff_patterns` 判据或 `evals/run.py` 的 fixture 准备流程前先读。
 - `docs/frozen/19_PAGEINDEX_TREE_RETRIEVAL_SPEC_frozen.md` — PI 系列 PageIndex 树检索；改动 `scripts/pageindex/`、`src/libs/tree_search/`、`scripts/pageindex_sync.py`、`config/settings.yaml` `tree_search` 节或 Chat longdoc 链路前先读。
+- `docs/frozen/33_PAGEINDEX_FOLLOWUPS_SPEC_frozen.md` — PF 系列 PageIndex sidecar 遗留收口；改动 sidecar 存储回收（`storage_gc.py` / 重建回收 / 共享引用保护）、孤儿维护端点或 `pageindex_sync.py --purge-orphans` 前先读。
 - `docs/frozen/20_CROSS_ENCODER_RERANKER_SPEC_frozen.md` — CER 系列本地 Cross-Encoder 精排；改动 `src/libs/reranker/` 或精排装配链路前先读。
 - `docs/frozen/21_PDF_SCAN_OCR_FALLBACK_SPEC_frozen.md` — OCR 系列扫描件 PDF 逐页 OCR 兜底（红线：主 venv 永不 `import paddleocr` / `paddle` / `pypdfium2`，只经 HTTP 调 `scripts/ocr/` 独立进程）；改动 `src/libs/ocr/`、`PdfLoader` OCR 链路、`scripts/ocr/`、`config/settings.yaml` `ingestion.ocr` 节或摄取链路前先读。
 - `docs/frozen/22_MULTI_SIDECAR_MANAGEMENT_SPEC_frozen.md` — MS 系列多 sidecar 托管编排；改动 `scripts/sidecar_manager.py`、`scripts/start_api.py` 的 sidecar 托管链路或 `--sidecars` 解析前先读。

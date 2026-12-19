@@ -7,7 +7,7 @@
 
 用法::
 
-    python scripts/pageindex_sync.py [--collection C] [--dry-run] [--config PATH]
+    python scripts/pageindex_sync.py [--collection C] [--dry-run] [--purge-orphans] [--config PATH]
 
 行为契约：
 
@@ -23,6 +23,9 @@
 - 单文档失败不中断；``render:`` 前缀错误单列为转换失败（与建树失败区分，
   D5）；退出码 1 表示存在失败。
 - ``--dry-run`` 只打印计划，不发任何写请求。
+- ``--purge-orphans`` 仅全量模式可用（与 ``--collection`` 互斥，退出码 2，
+  PF3）：对账后清理 sidecar 存量孤儿，默认 trash 备份（D4）；``--dry-run``
+  下只列不删；失败计入退出码 1。
 
 可测试性：分类 / 执行 / 汇总全部是可导入的纯函数，``main(argv, *, settings=…,
 checker=…, history=…, client_factory=…)`` 支持注入（离线单测零网络，见
@@ -66,6 +69,7 @@ __all__ = [
     "collect_history",
     "plan_sync",
     "execute_sync",
+    "purge_orphans_step",
     "render_summary",
     "build_parser",
     "main",
@@ -103,7 +107,11 @@ class SidecarResponseError(SidecarError):
 
 
 class SidecarClient:
-    """PageIndex sidecar 同步端点客户端（仅 /documents、/index、/index/delete）。
+    """PageIndex sidecar HTTP 客户端。
+
+    覆盖端点：同步三件套 ``/documents`` / ``/index`` / ``/index/delete``，
+    以及 PF3 维护端点 ``GET /maintenance/orphans``（只列）与
+    ``POST /maintenance/orphans/purge``（清理，sidecar 端默认 trash 备份）。
 
     Args:
         base_url: sidecar 基地址（配置校验已限定 loopback http）。
@@ -147,6 +155,27 @@ class SidecarClient:
         if not isinstance(data, dict) or not isinstance(data.get("removed"), bool):
             raise SidecarResponseError("sidecar /index/delete data must contain removed: bool")
         return data["removed"]
+
+    def maintenance_orphans(self) -> dict:
+        """PF3：列出 sidecar 存量孤儿（只列不删）。"""
+        data = self._request("GET", "/api/v1/maintenance/orphans")
+        if (not isinstance(data, dict)
+                or not isinstance(data.get("doc_ids"), list)
+                or not isinstance(data.get("derived_pdfs"), list)):
+            raise SidecarResponseError(
+                "sidecar /maintenance/orphans data must contain "
+                "doc_ids and derived_pdfs lists")
+        return data
+
+    def purge_orphans(self, *, backup: bool = True) -> dict:
+        """PF3：显式清理存量孤儿（sidecar 端默认先备份到 trash，D4）。"""
+        data = self._request(
+            "POST", "/api/v1/maintenance/orphans/purge", json={"backup": backup}
+        )
+        if not isinstance(data, dict) or not isinstance(data.get("failed"), list):
+            raise SidecarResponseError(
+                "sidecar /maintenance/orphans/purge data must contain failed: list")
+        return data
 
     def _request(self, method: str, path: str, *, json: dict | None = None) -> Any:
         import httpx
@@ -364,6 +393,40 @@ def execute_sync(plan: SyncPlan, client: Any, *, dry_run: bool) -> SyncCounts:
     return counts
 
 
+def purge_orphans_step(client: Any, *, dry_run: bool) -> int:
+    """PF3：列出并（非 dry-run 时）清理 sidecar 存量孤儿，返回失败计数。
+
+    清理走 sidecar 端 ``purge_orphans(backup=True)``（D4 trash 备份）；
+    ``--dry-run`` 只列不删。仅全量模式调用（``--collection`` 在入口拒绝）。
+    """
+    try:
+        orphans = client.maintenance_orphans()
+    except SidecarError as exc:
+        print(f"orphans list failed: {exc}", file=sys.stderr)
+        return 1
+    doc_ids = orphans.get("doc_ids", [])
+    derived = orphans.get("derived_pdfs", [])
+    print(f"orphans: doc_ids={len(doc_ids)} derived_pdfs={len(derived)}")
+    for doc_id in doc_ids:
+        print(f"  orphan doc: {doc_id}")
+    for pdf in derived:
+        print(f"  orphan derived pdf: {pdf}")
+    if dry_run:
+        return 0
+    try:
+        result = client.purge_orphans(backup=True)
+    except SidecarError as exc:
+        print(f"purge failed: {exc}", file=sys.stderr)
+        return 1
+    for item in result.get("failed", []):
+        print(f"purge failed: {item}", file=sys.stderr)
+    print(f"purge: removed_doc_ids={result.get('removed_doc_ids', 0)} "
+          f"removed_derived_pdfs={result.get('removed_derived_pdfs', 0)} "
+          f"failed={len(result.get('failed', []))} "
+          f"backup_dir={result.get('backup_dir')}")
+    return len(result.get("failed", []))
+
+
 def render_summary(
     counts: SyncCounts,
     *,
@@ -396,6 +459,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--collection", default=None, help="只同步该 collection（不做删除）")
     parser.add_argument("--dry-run", action="store_true", help="只打印计划，不发写请求")
+    parser.add_argument("--purge-orphans", action="store_true",
+                        help="全量模式附带清理 sidecar 存量孤儿（默认 trash 备份；"
+                             "--dry-run 只列不删；与 --collection 互斥）")
     parser.add_argument("--config", default=None, help="配置文件路径（缺省走 load_settings 默认）")
     return parser
 
@@ -413,6 +479,12 @@ def main(
     退出码：0 = 无失败；1 = 存在 failed / convert_failed；2 = 用法 / 配置错误。
     """
     args = build_parser().parse_args(argv)
+
+    if args.purge_orphans and args.collection is not None:
+        print("pageindex_sync: --purge-orphans is only available in full mode "
+              "(without --collection); collection mode never deletes.",
+              file=sys.stderr)
+        return EXIT_USAGE
 
     if settings is None:
         from core.settings import load_settings
@@ -456,6 +528,8 @@ def main(
         full_mode=args.collection is None,
     )
     counts = execute_sync(plan, client, dry_run=args.dry_run)
+    if args.purge_orphans:
+        counts.failed += purge_orphans_step(client, dry_run=args.dry_run)
     print(render_summary(counts, collection=args.collection, dry_run=args.dry_run))
     if counts.failed or counts.convert_failed:
         return EXIT_FAILURE

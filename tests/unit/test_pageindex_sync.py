@@ -68,6 +68,14 @@ class FakeClient:
         self.delete_calls: list[str] = []
         self.index_errors = index_errors or {}
         self.delete_errors = delete_errors or {}
+        self.orphans_result = {"doc_ids": [], "derived_pdfs": []}
+        self.orphans_error: Exception | None = None
+        self.orphans_calls = 0
+        self.purge_calls: list[dict] = []
+        self.purge_error: Exception | None = None
+        # 与瘦身后的 sidecar 响应契约一致（PF3.2）：无 doc_ids / derived_pdfs
+        self.purge_result = {"removed_doc_ids": 0, "removed_derived_pdfs": 0,
+                             "backup_dir": None, "failed": []}
 
     def documents(self) -> list[dict]:
         return list(self.docs)
@@ -85,6 +93,18 @@ class FakeClient:
         if error is not None:
             raise error
         return True
+
+    def maintenance_orphans(self) -> dict:
+        self.orphans_calls += 1
+        if self.orphans_error is not None:
+            raise self.orphans_error
+        return self.orphans_result
+
+    def purge_orphans(self, *, backup: bool = True) -> dict:
+        if self.purge_error is not None:
+            raise self.purge_error
+        self.purge_calls.append({"backup": backup})
+        return self.purge_result
 
 
 @pytest.fixture
@@ -439,6 +459,83 @@ class TestMain:
 
 
 # ---------------------------------------------------------------------------
+# --purge-orphans（PF3，D3 选项 a / D4 trash 备份）
+# ---------------------------------------------------------------------------
+
+
+class TestPurgeOrphans:
+    def test_collection_mode_refused_with_usage_error(self, corpus):
+        root, files, hashes = corpus
+        settings = _settings(root, root)
+        client = FakeClient()
+        code = sync_mod.main(
+            ["--collection", "default", "--purge-orphans"], settings=settings,
+            checker=FakeChecker(hashes), history=FakeHistory([]),
+            client_factory=lambda cfg: client,
+        )
+        assert code == 2
+        # --collection 拒绝发生在入口：orphans / purge 均未被触碰（PF3.2 #9）
+        assert client.orphans_calls == 0 and client.purge_calls == []
+
+    def test_dry_run_lists_orphans_without_purge(self, corpus, capsys):
+        root, files, hashes = corpus
+        settings = _settings(root, root)
+        client = FakeClient()
+        client.orphans_result = {"doc_ids": ["doc-x"],
+                                 "derived_pdfs": ["/db/derived/x.pdf"]}
+        code = sync_mod.main(
+            ["--purge-orphans", "--dry-run"], settings=settings,
+            checker=FakeChecker(hashes), history=FakeHistory([]),
+            client_factory=lambda cfg: client,
+        )
+        assert code == 0
+        assert client.purge_calls == []  # 只列不删
+        out = capsys.readouterr().out
+        assert "doc_ids=1" in out and "derived_pdfs=1" in out
+        assert "orphan doc: doc-x" in out
+
+    def test_purge_runs_with_backup_and_counts_failures(self, corpus, capsys):
+        root, files, hashes = corpus
+        settings = _settings(root, root)
+        client = FakeClient()
+        client.orphans_result = {"doc_ids": ["doc-x"], "derived_pdfs": []}
+        client.purge_result = {"removed_doc_ids": 1, "removed_derived_pdfs": 0,
+                               "backup_dir": "/db/trash/20261218-000000",
+                               "failed": [{"doc_id": "doc-y", "error": "boom"}]}
+        code = sync_mod.main(
+            ["--purge-orphans"], settings=settings, checker=FakeChecker(hashes),
+            history=FakeHistory([]), client_factory=lambda cfg: client,
+        )
+        assert code == 1  # purge 失败计入 failed
+        assert client.purge_calls == [{"backup": True}]  # D4：默认备份
+        out = capsys.readouterr().out
+        assert "removed_doc_ids=1" in out and "failed=1" in out
+
+    def test_orphans_list_failure_counts_as_failed(self, corpus):
+        root, files, hashes = corpus
+        settings = _settings(root, root)
+        client = FakeClient()
+        client.orphans_error = sync_mod.SidecarBackendError("sidecar down")
+        code = sync_mod.main(
+            ["--purge-orphans"], settings=settings, checker=FakeChecker(hashes),
+            history=FakeHistory([]), client_factory=lambda cfg: client,
+        )
+        assert code == 1
+        assert client.purge_calls == []
+
+    def test_purge_request_failure_counts_as_failed(self, corpus):
+        root, files, hashes = corpus
+        settings = _settings(root, root)
+        client = FakeClient()
+        client.purge_error = sync_mod.SidecarBackendError("purge exploded")
+        code = sync_mod.main(
+            ["--purge-orphans"], settings=settings, checker=FakeChecker(hashes),
+            history=FakeHistory([]), client_factory=lambda cfg: client,
+        )
+        assert code == 1
+
+
+# ---------------------------------------------------------------------------
 # SidecarClient：HTTP 错误分型（MockTransport）
 # ---------------------------------------------------------------------------
 
@@ -525,6 +622,64 @@ class TestSidecarClient:
                                              "error": None})
 
         assert _client(handler).delete("/abs/gone.md") is True
+
+    def test_maintenance_orphans_parses_envelope(self):
+        import httpx
+
+        def handler(request):
+            assert request.method == "GET"
+            assert str(request.url) == "http://127.0.0.1:8585/api/v1/maintenance/orphans"
+            return httpx.Response(200, json={
+                "success": True,
+                "data": {"doc_ids": ["doc-x"], "derived_pdfs": ["/db/derived/x.pdf"]},
+                "error": None})
+
+        assert _client(handler).maintenance_orphans() == {
+            "doc_ids": ["doc-x"], "derived_pdfs": ["/db/derived/x.pdf"]}
+
+    def test_maintenance_orphans_malformed_data_is_response_error(self):
+        import httpx
+
+        def handler(request):
+            return httpx.Response(200, json={"success": True, "data": {},
+                                             "error": None})
+
+        with pytest.raises(sync_mod.SidecarResponseError):
+            _client(handler).maintenance_orphans()
+
+    def test_purge_orphans_posts_backup_flag(self):
+        import json as _json
+        import httpx
+
+        seen = {}
+
+        def handler(request):
+            seen["method"] = request.method
+            seen["path"] = request.url.path
+            seen["body"] = _json.loads(request.content)
+            return httpx.Response(200, json={
+                "success": True,
+                "data": {"removed_doc_ids": 1, "removed_derived_pdfs": 0,
+                         "backup_dir": "/db/trash/t", "failed": []},
+                "error": None})
+
+        data = _client(handler).purge_orphans()
+        # PF3.2 #5：method / 端点路径显式断言（客户端笔误不再静默通过）
+        assert seen["method"] == "POST"
+        assert seen["path"] == "/api/v1/maintenance/orphans/purge"
+        assert seen["body"] == {"backup": True}
+        assert data == {"removed_doc_ids": 1, "removed_derived_pdfs": 0,
+                        "backup_dir": "/db/trash/t", "failed": []}
+
+    def test_purge_orphans_malformed_data_is_response_error(self):
+        import httpx
+
+        def handler(request):
+            return httpx.Response(200, json={"success": True, "data": {"nope": 1},
+                                             "error": None})
+
+        with pytest.raises(sync_mod.SidecarResponseError):
+            _client(handler).purge_orphans()
 
 
 # ---------------------------------------------------------------------------

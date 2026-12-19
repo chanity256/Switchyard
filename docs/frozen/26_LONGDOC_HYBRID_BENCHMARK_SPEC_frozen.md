@@ -11,7 +11,7 @@
 
 > 版本：0.1 — 立项版（2026-12-04）：由提案立项为可执行规格，并按立项评审意见修订（官方题库口径勘误、A-Lite 抽样重设计、PI0.6 Hybrid 基线未经精排的实证、本地 PageIndex 版本差异、基线配置口径、页/行回溯方案、证据上限归一、盲审去标识、成本预估与预算门、Suite B 语料阻塞、链路对称）。勘误清单见 §1.3
 >
-> 起源与决策依据：由 longdoc-hybrid-benchmark_backlog.md 提案单文件晋升（该草案从未入库，原文不在 git 历史；三问答案并入 §1.2，评审更正记入 §1.3）。起源为会话调研（2026-12-04，官方 [VectifyAI/pageindex-benchmarks](https://github.com/VectifyAI/pageindex-benchmarks/tree/main) 拆解、本项目 LongDoc 规格与测试盘点、评估框架与 Hybrid 基线盘点；非文件来源）。契约依据 [19_PAGEINDEX_TREE_RETRIEVAL_SPEC_frozen.md](../frozen/19_PAGEINDEX_TREE_RETRIEVAL_SPEC_frozen.md)（§2.2 Out of Scope、§10.8 PI0.6 基线）、[24_RERANKER_MULTILINGUAL_UPGRADE_SPEC_frozen.md](../frozen/24_RERANKER_MULTILINGUAL_UPGRADE_SPEC_frozen.md)（Hybrid 精排新基线）、[pageindex-followups_backlog.md](../backlog/pageindex-followups_backlog.md)（PDF 题无区分度、主链路无 PDF 页码 metadata）
+> 起源与决策依据：由 longdoc-hybrid-benchmark_backlog.md 提案单文件晋升（该草案从未入库，原文不在 git 历史；三问答案并入 §1.2，评审更正记入 §1.3）。起源为会话调研（2026-12-04，官方 [VectifyAI/pageindex-benchmarks](https://github.com/VectifyAI/pageindex-benchmarks/tree/main) 拆解、本项目 LongDoc 规格与测试盘点、评估框架与 Hybrid 基线盘点；非文件来源）。契约依据 [19_PAGEINDEX_TREE_RETRIEVAL_SPEC_frozen.md](../frozen/19_PAGEINDEX_TREE_RETRIEVAL_SPEC_frozen.md)（§2.2 Out of Scope、§10.8 PI0.6 基线）、[24_RERANKER_MULTILINGUAL_UPGRADE_SPEC_frozen.md](../frozen/24_RERANKER_MULTILINGUAL_UPGRADE_SPEC_frozen.md)（Hybrid 精排新基线）、[PAGEINDEX_FOLLOWUPS_SPEC.md](../frozen/33_PAGEINDEX_FOLLOWUPS_SPEC_frozen.md)（PDF 题无区分度、主链路无 PDF 页码 metadata）
 >
 > 基线：PI0–PI7 已收口冻结（2026-11-25，Chat `longdoc` 模式可用）；CER（2026-11-27）与 RMU（2026-12-03）已收口，生产精排为 `BAAI/bge-reranker-v2-m3`（`top_m=10`）；frozen/ 现有最大编号 24
 >
@@ -283,7 +283,7 @@ Phase 1（A-Lite 22 + B 8 + C 20 = 50 题，4 组 × 3 轮，D3-a / D6-b 终裁�
 ## 7. 实现合入后的回写清单
 
 - `docs/analysis/longdoc-vs-hybrid-benchmark.md`：新增分析报告（LB5），登记 `docs/MOC.md` 分区索引与谱系表本行「后续」列。
-- [pageindex-followups_backlog.md](../backlog/pageindex-followups_backlog.md)：「PDF 题无区分度」一项注明由本规格 Suite A 承接及结论；补记 PI0.6 Hybrid 路未经精排的实证（§1.3 #3），原型脚本本身不改。
+- [PAGEINDEX_FOLLOWUPS_SPEC.md](../frozen/33_PAGEINDEX_FOLLOWUPS_SPEC_frozen.md)：「PDF 题无区分度」一项注明由本规格 Suite A 承接及结论；补记 PI0.6 Hybrid 路未经精排的实证（§1.3 #3），原型脚本本身不改。
 - `docs/reference/USAGE_GUIDE.md`：如需长期复跑，增补评测脚本用法与门控开关（LB5 决定）。
 - 根目录 `README.md` 与 `docs/MOC.md`：规格状态随进度回填（不写进 `AGENTS.md`）。
 
