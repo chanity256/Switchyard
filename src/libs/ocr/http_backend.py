@@ -156,6 +156,33 @@ class PaddleOcrHttpBackend(BaseOcrBackend):
                 done, total, type(exc).__name__, exc,
             )
 
+    def probe_ready(self) -> bool:
+        """探测 sidecar 就绪（OF4）：``GET /api/v1/status`` 带 Bearer。
+
+        HTTP 200 且 body ``ready is True`` 才返回 ``True``；连接失败、
+        401、非 200 或 ``ready: false`` 均返回 ``False``（不抛异常），
+        供 ``ingest.py --retry-degraded`` 前置探测（零重摄取退出）。
+        """
+        import httpx
+
+        headers = {"Authorization": f"Bearer {self._config.api_token}"}
+        url = f"{self._config.base_url.rstrip('/')}/api/v1/status"
+        try:
+            with httpx.Client(
+                transport=self._transport_factory(),
+                timeout=self._config.timeout_s,
+            ) as client:
+                resp = client.get(url, headers=headers)
+        except httpx.HTTPError:
+            return False
+        if resp.status_code != 200:
+            return False
+        try:
+            body = resp.json()
+        except ValueError:
+            return False
+        return isinstance(body, dict) and body.get("ready") is True
+
     def _run_batch(
         self,
         pdf_path: Path,

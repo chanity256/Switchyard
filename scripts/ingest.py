@@ -292,6 +292,14 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="重跑该集合历史表中 status=failed 的记录（--path 可选，用于限定范围）",
     )
+    mode.add_argument(
+        "--retry-degraded",
+        action="store_true",
+        help=(
+            "重跑该集合历史表中 parser_version=PdfLoader+ocr_fallback 的降级记录"
+            "（OF4；--path 可选；先探测 OCR sidecar 就绪，未就绪零重摄取退出）"
+        ),
+    )
     parser.add_argument(
         "--dry-run",
         action="store_true",
@@ -304,7 +312,7 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     """解析 argv（缺省取 ``sys.argv[1:]``；非法参数/组合由 argparse 退出码 2 处理）。"""
     parser = build_parser()
     args = parser.parse_args(argv)
-    if args.path is None and not args.retry_failed:
+    if args.path is None and not (args.retry_failed or args.retry_degraded):
         parser.error("the following arguments are required: --path")
     if args.dry_run and not (args.sync or args.prune):
         parser.error("--dry-run must be combined with --sync or --prune")
@@ -961,6 +969,56 @@ def select_failed_records(
     return selected, warnings
 
 
+def select_degraded_records(
+    integrity: Any, collection: str, path: str | Path | None = None
+) -> tuple[list[dict[str, Any]], list[str]]:
+    """选出该集合 ``parser_version="PdfLoader+ocr_fallback"`` 的降级记录（OF4）。
+
+    只选 ``status="success"``（降级文件按成功入库）；``path`` 给出时限定
+    在其范围内（目录前缀 / 单文件相等，与 :func:`select_failed_records`
+    同语义）。路径未知的占位记录无法重跑，计入告警返回。
+
+    Returns:
+        ``(records, warnings)``，按 ``source_path`` 排序。
+    """
+    scope = _scope_of(path) if path is not None else None
+    selected: list[dict[str, Any]] = []
+    warnings: list[str] = []
+    for record in integrity.list_processed():
+        if record.get("status") != "success":
+            continue
+        if record.get("parser_version") != "PdfLoader+ocr_fallback":
+            continue
+        if (record.get("collection") or _DEFAULT_COLLECTION) != collection:
+            continue
+        source = record.get("source_path")
+        if not source:
+            warnings.append(
+                f"degraded record with unknown source path (hash={str(record.get('file_hash'))[:12]}...) "
+                "cannot be retried"
+            )
+            continue
+        if scope is not None and not _in_scope(source, *scope):
+            continue
+        selected.append(record)
+    selected.sort(key=lambda r: str(r["source_path"]))
+    return selected, warnings
+
+
+def _probe_ocr_ready(settings: Settings, emit: Emit) -> bool:
+    """构造 OCR 后端并探测就绪（OF4）；未启用或探测失败均返回 False。"""
+    from libs.ocr.ocr_factory import OcrFactory
+
+    backend = OcrFactory.create(settings)
+    if backend is None:
+        return False
+    try:
+        return bool(backend.probe_ready())
+    except Exception as exc:  # 探测自身异常按未就绪处理，不外抛
+        emit(f"[warn] ocr readiness probe failed: {type(exc).__name__}: {exc}")
+        return False
+
+
 # ---------------------------------------------------------------------------
 # 入口
 # ---------------------------------------------------------------------------
@@ -1274,6 +1332,90 @@ def _main_retry(args: argparse.Namespace, emit: Emit, **injected: Any) -> int:
     return EXIT_OK if summary.failed == 0 else EXIT_FAILURE
 
 
+def _main_retry_degraded(args: argparse.Namespace, emit: Emit, **injected: Any) -> int:
+    """OF4：``--retry-degraded`` —— 补跑 OCR fallback 降级文件。
+
+    顺序（D5）：OCR 未启用 → 用法错误退出；sidecar 未就绪 → 提示并以
+    非零码退出（零重摄取）；否则选出该集合 ``PdfLoader+ocr_fallback``
+    的 success 记录逐个 ``force`` 重摄取。补跑成功后历史表覆盖写入新
+    ``parser_version``，再次运行只会选到仍然降级的文件（幂等）。
+    """
+    if args.path is not None and not Path(args.path).expanduser().exists():
+        emit(f"[usage] path does not exist: {Path(args.path).expanduser()}")
+        return EXIT_USAGE
+
+    # OCR 开关与就绪探测先于存储构建：未就绪时零重摄取、零 embedding。
+    settings = injected.get("settings")
+    if settings is None and injected.get("pipeline") is not None:
+        candidate = getattr(injected["pipeline"], "_settings", None)
+        settings = candidate if isinstance(candidate, Settings) else None
+    if settings is None:
+        try:
+            settings = load_settings(args.config)
+        except (ConfigError, FileNotFoundError) as exc:
+            emit(f"[usage] 配置加载失败: {exc}")
+            return EXIT_USAGE
+
+    if not settings.ingestion.ocr.enabled:
+        emit(
+            "[usage] ingestion.ocr.enabled is false; --retry-degraded only applies "
+            "to ocr fallback records (enable OCR first)"
+        )
+        return EXIT_USAGE
+
+    if not _probe_ocr_ready(settings, emit):
+        emit(
+            "[retry-degraded] ocr sidecar not ready (probe GET /api/v1/status failed); "
+            "start it first: bash scripts/ocr/start_sidecar.sh"
+        )
+        return EXIT_FAILURE
+
+    resources = _resolve_resources(args, need_manager=False, emit=emit, **injected)
+    if isinstance(resources, int):
+        return resources
+
+    try:
+        records, warnings = select_degraded_records(
+            resources.integrity, args.collection, args.path
+        )
+    except NotImplementedError:
+        emit("[usage] integrity checker does not support history listing (list_processed)")
+        return EXIT_USAGE
+    for warning in warnings:
+        emit(f"[warn] {warning}")
+    scope = f" under {args.path}" if args.path is not None else ""
+
+    present: list[dict[str, Any]] = []
+    for record in records:
+        if os.path.isfile(str(record["source_path"])):
+            present.append(record)
+        else:
+            emit(
+                f"[warn] {record['source_path']}: degraded record but file no longer on disk; "
+                "not retried (use --prune to clean it up)"
+            )
+    records = present
+
+    if not records:
+        emit(f"[info] no degraded records in collection {args.collection!r}{scope}")
+        return EXIT_OK
+
+    emit(f"[retry-degraded] {len(records)} degraded record(s) in collection {args.collection!r}{scope}")
+    for record in records:
+        emit(f"  [retry-degraded] {record['source_path']}")
+
+    summary = run_ingest(
+        resources.pipeline,
+        [str(record["source_path"]) for record in records],
+        args.collection,
+        force=True,
+        verbose=args.verbose,
+        out=emit,
+    )
+    emit(render_summary(summary))
+    return EXIT_OK if summary.failed == 0 else EXIT_FAILURE
+
+
 def main(
     argv: Sequence[str] | None = None,
     *,
@@ -1310,6 +1452,8 @@ def main(
         return _main_sync(args, emit, **injected)
     if args.retry_failed:
         return _main_retry(args, emit, **injected)
+    if args.retry_degraded:
+        return _main_retry_degraded(args, emit, **injected)
 
     # 目录扫描过滤（IR7.4）需要配置：注入 pipeline 时优先复用其 Settings，
     # 否则在此加载（供 source_filters 与默认 pipeline 构建共用）。

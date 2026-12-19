@@ -83,6 +83,15 @@ class BaseOcrBackend(ABC):
         """后端标识（与 ``settings.ingestion.ocr.backend`` 注册键一致）。"""
         return type(self).__name__
 
+    def probe_ready(self) -> bool:
+        """探测后端就绪（OF4，OCR_FOLLOWUPS_SPEC §3.5）。
+
+        默认返回 ``True``（无远端依赖的后端视为恒就绪）；HTTP 后端覆写为
+        带鉴权的 ``GET /api/v1/status`` 探测。实现不得抛异常：任何失败
+        （连接失败 / 401 / 非 200 / ``ready: false``）一律返回 ``False``。
+        """
+        return True
+
     @abstractmethod
     def ocr_pdf_pages(
         self,
