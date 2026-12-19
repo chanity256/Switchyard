@@ -2,7 +2,9 @@
 
 # PageIndex PI 规格遗留事项收口规格 (PAGEINDEX_FOLLOWUPS)
 
-> 版本：0.1 — 立项版（2026-12-18）：由 PI 遗留台账晋升为可执行规格；台账第 1–7 章原文保留，追加第 8–15 章（规格概述、范围、设计、测试方案、任务表、验收清单、回写清单、隐私注记）
+> 版本：1.0 — 收口冻结版（2026-12-19）：PF0–PF8 与审查修复 PF3.1–PF3.4 / PF4.1–PF4.2 / PF3.5 全部交付，门控 PF7 / PF8 真实执行通过，按 §14 完成回写后冻结为 33 号规格；未收口的记录类条目转入派生台账 [pageindex-sidecar-followups_backlog.md](../backlog/pageindex-sidecar-followups_backlog.md)
+>
+> 0.1 — 立项版（2026-12-18）：由 PI 遗留台账晋升为可执行规格；台账第 1–7 章原文保留，追加第 8–15 章（规格概述、范围、设计、测试方案、任务表、验收清单、回写清单、隐私注记）
 >
 > 起源与决策依据：由 backlog/pageindex-followups_backlog.md 台账单文件晋升（原文见 git 历史）；台账起源为 [19_PAGEINDEX_TREE_RETRIEVAL_SPEC_frozen](../frozen/19_PAGEINDEX_TREE_RETRIEVAL_SPEC_frozen.md)（PI 系列，已收口冻结 2026-11-25）。PI0 立项门收口（2026-11-23 D9 终裁达标，PI1 开工）时，按 PI0.7 任务把过程发现「派生台账条目、上游 issue 草稿、单测锁定项各自归位」；PI1–PI7 执行期间的新遗留与 PI 冻结后 LB / RCB / SPE / SB 等后续规格回写的 PI 相关事项均记入台账。台账三问的答案并入 §8.2，前置决策 D1–D6 见 §8.3（均待用户裁决）
 >
@@ -70,7 +72,7 @@
 | # | 事项 | 出处 | 说明 | 状态 |
 |---|------|------|------|------|
 | 1 | **摄取链路空文本防护**：PDF 空/扫描页文本 chunk 一路流到 embed 阶段才崩（`texts must be non-empty string`） | 规格 10.3 ① | IR 冻结契约对 pypdf 空文本「行为保持不变」、空文本按 load 失败记 `failed_stage` 只覆盖 markitdown loader；需在摄取链路补跳过或按 load 失败处理 + 单测 | **已修复**（2026-12-05 `916245c`，LB1 顺带）：`src/ingestion/pipeline.py` 在 transform 之后、encode 之前统一丢弃空白 chunk（告警 + trace `empty_dropped` 计数），单测 `tests/unit/test_ingestion_empty_chunk_guard.py`；对任意来源的空白 chunk 生效，覆盖 PDF 空页与 MD 空 chunk。同族草案 [ingestion-empty-text-chunk-guard](../backlog/ingestion-empty-text-chunk-guard_backlog.md) 已标已解决 |
-| 2 | **Chroma upsert 对 `images` 空 list 元数据的非空校验**：1.7 MB MD 摄取在 store 阶段失败并整体回滚（PI0.6 复测期间实测两轮复现） | 规格 10.8 #6 | 摄取历史不记 success，每次重跑都重试失败；与 #1 同属「异常内容流到 store 才崩」族，修复时可一并处理 | **已修复**（2026-12-05 `8736076`，SB2 顺带）：`src/libs/vector_store/chroma_store.py` `_chroma_safe_value` 把空列表视为不可存并丢弃该键（同时覆盖 `heading_outline` 空 list），单测 `tests/unit/test_chroma_store_metadata.py`。同族草案 [ingestion-empty-content-guard](../backlog/ingestion-empty-content-guard_backlog.md) 已标已解决（其回滚连锁噪声项仍有残留，见该草案）。未复测：PI0.6 / LB Suite B 的 1.7 MB 文件修复后能否完整入 Hybrid 库（2026-12-18 立项为门控任务 PF7） |
+| 2 | **Chroma upsert 对 `images` 空 list 元数据的非空校验**：1.7 MB MD 摄取在 store 阶段失败并整体回滚（PI0.6 复测期间实测两轮复现） | 规格 10.8 #6 | 摄取历史不记 success，每次重跑都重试失败；与 #1 同属「异常内容流到 store 才崩」族，修复时可一并处理 | **已修复**（2026-12-05 `8736076`，SB2 顺带）：`src/libs/vector_store/chroma_store.py` `_chroma_safe_value` 把空列表视为不可存并丢弃该键（同时覆盖 `heading_outline` 空 list），单测 `tests/unit/test_chroma_store_metadata.py`。同族草案 [ingestion-empty-content-guard](../backlog/ingestion-empty-content-guard_backlog.md) 已标已解决（其回滚连锁噪声项仍有残留，见该草案）。**复测完成（2026-12-19，PF7）**：1.7 MB 原大文件（`大模型应用_算法学习路线+八股+面试实战4.md`）经 `scripts/ingest.py` 完整入 Hybrid 库——success、1164 chunks 全写入、无 store 阶段回滚，§3 #2 关闭；测后已恢复基线语料（该文件不入默认库，与 PI0.3 口径一致） |
 
 ## 4. 裁决保留的可选优化
 
@@ -107,6 +109,7 @@
 - 2026-12-18：PF4（`e7abeb3`）代码审查：P2 2 项 / P3 1 项（「单一所有者」口径过强——`scripts/ocr/server.py:33` 另有一份 `API_VERSION = "1.0"` 而测试只扫 `scripts/pageindex/`；同源断言未覆盖真实 `pi_adapter.status()`；移动常量时误删 D11 `SUBMIT_OPTIMIZE` 注释），登记为 §12.2 并承接为 PF4.1–PF4.2（§12）；§11 PF8 门控项补 `/status` 与 `/openapi.json` 的 `info.version` 交叉核对（随本次记录完成，纯文档）。
 - 2026-12-18：PF3.1–PF3.4 审查修复离线交付（§12.1 全部闭环）：PF3.1 purge 请求体校验重写（空 body 放行默认 `backup=true`，截断 / 非 JSON / 非对象一律 `_BODY_ERROR` 且不执行清理，adapter 零调用有断言）；PF3.2 purge 响应瘦身（去 `doc_ids` / `derived_pdfs` 快照键）+ 四处测试断言补齐；PF3.3 USAGE_GUIDE §12.2 回写存储回收 / `--purge-orphans` / trash 三项说明（§14 该项完成）；PF3.4 trash 同秒重试加序号 + `__all__` / 各 docstring 同步。§10.2 契约同步定稿（响应字段与 body 规则为最终版）。
 - 2026-12-18：PF4.1–PF4.2 审查修复离线交付（§12.2 全部闭环，`Fix-Rounds: 1`——静态断言首版正则未容忍 try/except 缩进与 type: ignore 注释，修后 87 passed）：PF4.1「单一所有者」口径收敛到 `scripts/pageindex/` 范围（`api_contract.py` 头注 + 测试 docstring 点名 `scripts/ocr/server.py` 例外）+ 新增不导入 `pi_adapter` 的静态断言（导入且 `status()` 使用 `API_VERSION`、无硬编码字面量）；PF4.2 恢复 `SUBMIT_OPTIMIZE` 上方 D11 终裁注释。至此 PF0–PF6 与 PF3.x / PF4.x 离线任务全部完成，仅剩门控 PF7 / PF8 待真实环境执行。
+- 2026-12-19：门控 PF7 / PF8 真实执行（用户批准，D5 / D6）。PF7：1.7 MB 原大文件完整入 Hybrid 库（1164 chunks、无回滚，§3 #2 复测关闭），测后恢复基线语料。PF8：开跑前零 token 修复 `tree_store.json` 改名前旧路径（28/28 核对，备份留存）；由此暴露派生 PDF 路径形态比对误报（§12.1 #12，P1），按文件名比对修复（`a12506b`，承接记 PF3.5）；随后按 §11 全项通过——`/status` vs `/openapi.json` 同源、孤儿只列 4 doc / 0 derived 与基线一致、探针建树 / 重建回收（D1）/ 检索「章节 · 行号」/ 删除 D5 边界 / `--purge-orphans` trash 备份可恢复（docs=records=28）；`RAG_PAGEINDEX_INTEGRATION` 4 用例均见 passed（首轮 chat 瞬态失败，重跑 passed）；全量禁网 pytest 4042 passed / 38 skipped / 1 xfailed、红线 0 违规、文档守卫 36 passed。`tree_search.enabled` 临时开启已复位 false，sidecar 验证后停止。§13 验收清单 9/9 关闭，按 §14 完成回写后本规格冻结（33 号）。
 
 ## 8. 规格概述
 
@@ -241,8 +244,8 @@ pageindex_sync.py（主 venv）──HTTP + Bearer──▶ server.py ──▶ 
 | PF4 | `API_VERSION` 单一所有者：新建纯常量模块，`pi_adapter.py` 与 `server.py` 从它导入 | 仓库内 `API_VERSION =` 赋值仅一处；`/status` `version` 与 `app.version` 相等的断言通过；既有 `sidecar_server.API_VERSION` 用例不改仍通过 | **已完成**（2026-12-18，`e7abeb3`：`api_contract.py` 单一所有者；两条新断言通过；同日代码审查 P2 2 / P3 1，承接为 PF4.1–PF4.2，见 §12.2） |
 | PF5 | `_positive_int` 收敛：先补全文错误信息锁定用例（旧实现上通过），再收敛为模块级 helper | 两处闭包消失；六个字段的错误信息逐字不变（新用例锁定）；`test_agentic_config.py` / `test_tree_search_config.py` 全绿 | **已完成**（2026-12-18，`556a852`：`_positive_int_field` 收敛；12 个锁定用例先在旧实现跑绿再重构） |
 | PF6 | PI2 plan 笔误：`.agents/plans/PI2.md` 第 27 行改正 `PAGEINDEX_STORAGE` 读取归属 | 改后描述与 `pi_adapter.from_env()` / `server.main()` 实现一致 | **已完成**（2026-12-18，`da9e315`） |
-| PF7 | 1.7 MB MD 摄取复测（门控，D5）：确认 §3 #2 修复后该文件可完整入 Hybrid 库 | 摄取历史记 success、无 store 阶段回滚、chunk 数大于 0；结果回填 §3 #2 | 未开始（D5 已裁决执行；PF1–PF6 完成后按 §11 门控流程运行，真实 embedding 费用） |
-| PF8 | 真实 sidecar 验证与收口（门控，D6）：按 §11 执行真实建树 / 重建 / 清理验收；全量禁网 pytest + 红线 + 文档守卫；按 §14 回写 | §11 门控项全部通过并记录真实 token、计数与目录变化；全量回归全绿；回写完成后本规格进入冻结流程 | 未开始（D6 已裁决执行，预算上限 3 万 token；PF1–PF6 已完成，待 sidecar 启动） |
+| PF7 | 1.7 MB MD 摄取复测（门控，D5）：确认 §3 #2 修复后该文件可完整入 Hybrid 库 | 摄取历史记 success、无 store 阶段回滚、chunk 数大于 0；结果回填 §3 #2 | **已完成**（2026-12-19，真实 embedding 费用：`python scripts/ingest.py` 摄取 `大模型应用_算法学习路线+八股+面试实战4.md`（1,703,013 B）——success、**1164 chunks / written=1164、无 store 阶段回滚**（bm25 +1162 replaced=0、Chroma 1164 全写入），全链 163.8s；摄取历史记 success 无 failed_stage；测后该文档已从 Hybrid 库删除恢复基线语料（chroma 1164 / bm25 1162 / 历史记录删除） |
+| PF8 | 真实 sidecar 验证与收口（门控，D6）：按 §11 执行真实建树 / 重建 / 清理验收；全量禁网 pytest + 红线 + 文档守卫；按 §14 回写 | §11 门控项全部通过并记录真实 token、计数与目录变化；全量回归全绿；回写完成后本规格进入冻结流程 | **已完成**（2026-12-19，真实 sidecar `:8585`）：① `/status` version 与 `/openapi.json` `info.version` 同源（均 `1.0`，PF4 交叉核对）；② 孤儿只列与基线一致（4 doc / 0 derived；§12.1 #12 路径形态误报修复后实测）；③ 探针 MD（4.7 KB，摄取入历史后经 `pageindex_sync` 建树 `added=1`，docs 32→33 / derived 26→27）→ 内容修订重建 `rebuilt=1` 且**旧派生 PDF 与旧 DocStore 目录消失**（D1 实测），`/documents` 计数不变；④ `/search` 证据带「章节 · 行号」（L1–40）且回映射原 MD（402 token）；⑤ 删除探针后上游 DocStore 目录保留（D2 / PI D5 边界实测）成为第 5 个孤儿 → `--purge-orphans` `--dry-run` 零写、真删 `removed_doc_ids=5 failed=0`、trash 备份 5 目录（5.1 MB，doc.json / pages.json / tree.json 结构完整可恢复），**清理后 DocStore 目录数 = tree_store 记录数 = 28**；⑥ `RAG_PAGEINDEX_INTEGRATION=1` 既有门控 4 用例均见 passed（首轮 chat 端到端瞬态 error 帧，单独重跑 passed；md 9,241 token / pdf 1,182 token，chat 未回显）；真实成本合计在 D6 3 万 token 预算量级内。全量禁网 pytest **4042 passed / 38 skipped / 1 xfailed**、`check_redlines.py` 0 违规、文档守卫 36 passed。过程中顺带修复：PF8 开跑前发现 `tree_store.json` 28 条记录遗留改名前旧绝对路径（WR 本地改名未覆盖此文件），零 token 重写并 28/28 逐条核对（备份 `tree_store.json.bak_pf8_20261219`）；由此暴露 §12.1 #12 路径形态误报并修复（`a12506b`） |
 | PF3.1 | PF3 审查 P1：`POST /maintenance/orphans/purge` 对非法 JSON / 非对象 body 返回 `_BODY_ERROR` 信封且不执行清理（仅空 body 走默认 `backup=true`）；补截断 JSON / null / 非 JSON 用例并断言 adapter 零调用（§12.1 #1） | 恶意 / 截断 body 不再触发删除，与 `/index` 等既有 POST 端点同规；server 单测全绿 | **已完成**（2026-12-18：server 按「空 body 放行、其余先 `json.loads` 再对象校验」重写；新增 `test_maintenance_purge_malformed_body_is_body_error_without_purge` 覆盖截断 / null / 非 JSON 三态并断言 `purge_calls == []`） |
 | PF3.2 | PF3 审查 P2：purge 响应瘦身——去掉与 `orphans()` 快照重复的 `doc_ids` / `derived_pdfs` 键；server 测试补 purge 成功响应全量断言（`data["data"]` 逐字段 + `data["error"] is None`）；sync MockTransport 用例断言 `method == "POST"` 与端点路径；FakeClient 跟踪 list 调用并替换恒真断言（§12.1 #4–#6、#9） | purge 响应只含移除计数 / `backup_dir` / `failed`；四处测试断言补齐后全绿 | **已完成**（2026-12-18：`purge_orphans` 响应瘦身；两个 purge 成功用例改全量 `data` + `error is None` 断言；`test_purge_orphans_posts_backup_flag` 断言 method / path；FakeClient 加 `orphans_calls` 计数，collection 拒绝用例断言零调用） |
 | PF3.3 | PF3 审查 P2：`docs/reference/USAGE_GUIDE.md` 第 12 章交付时回写（§14）——存储回收行为（重建自动回收、`delete()` 保留窗口）、`--purge-orphans` 用法、trash 目录与手动清理说明 | §12.2 补齐三项说明；文档守卫两项测试全绿 | **已完成**（2026-12-18：USAGE_GUIDE §12.2 命令块补两条 `--purge-orphans` 示例，新增「存储回收」「存量孤儿清理」「trash 备份与手动恢复」三条说明；docs-links / spec-structure 守卫全绿） |
@@ -283,15 +286,15 @@ pageindex_sync.py（主 venv）──HTTP + Bearer──▶ server.py ──▶ 
 
 ## 13. 验收清单
 
-- [ ] MD 内容修订后重同步，旧派生 PDF 被回收；内容相同的两份 MD 共享的派生 PDF 不会因其中一份删除或重建而丢失
-- [ ] D1 裁决为删除时，重建后被取代的上游 DocStore 目录消失，`/search` 仍返回带「章节 · 行号」的证据
-- [ ] `delete()` 的上游保留行为与 PI D5 一致（D2 推翻除外），删除产生的孤儿可经 PF3 入口列出
-- [ ] 孤儿清理默认只列不删；显式清理后 DocStore 目录数 = `tree_store` 记录数，且按 D4 可恢复
-- [ ] `API_VERSION` 仅一处定义，`/status` 与 FastAPI 元数据同源
-- [ ] `settings.py` 无重复 `_positive_int` 闭包，六个字段的错误信息逐字不变
-- [ ] `.agents/plans/PI2.md` 的 `PAGEINDEX_STORAGE` 描述与实现一致
-- [ ] CI 等价禁网全量 pytest 全绿、`check_redlines.py` 0 违规、文档守卫两项测试全绿
-- [ ] 回写完成（§14）
+- [x] MD 内容修订后重同步，旧派生 PDF 被回收；内容相同的两份 MD 共享的派生 PDF 不会因其中一份删除或重建而丢失（2026-12-19 PF8 实测：探针重建 `rebuilt=1` 旧派生 PDF 消失；共享保护由 PF1 单测 + §12.1 #12 文件名比对修复锁定）
+- [x] D1 裁决为删除时，重建后被取代的上游 DocStore 目录消失，`/search` 仍返回带「章节 · 行号」的证据（PF8 实测：旧 DocStore 目录消失、探针检索证据 L1–40 带「章节 · 行号」）
+- [x] `delete()` 的上游保留行为与 PI D5 一致（D2 推翻除外），删除产生的孤儿可经 PF3 入口列出（PF8 实测：探针删除后 DocStore 保留、孤儿列出 5 个）
+- [x] 孤儿清理默认只列不删；显式清理后 DocStore 目录数 = `tree_store` 记录数，且按 D4 可恢复（PF8 实测：dry-run 零写；purge 后 docs=records=28；trash 5 目录 5.1 MB 结构完整）
+- [x] `API_VERSION` 仅一处定义，`/status` 与 FastAPI 元数据同源（离线断言 + PF8 `/status` vs `/openapi.json` `info.version` 实测同源 `1.0`）
+- [x] `settings.py` 无重复 `_positive_int` 闭包，六个字段的错误信息逐字不变（PF5 交付，12 个锁定用例）
+- [x] `.agents/plans/PI2.md` 的 `PAGEINDEX_STORAGE` 描述与实现一致（PF6 交付）
+- [x] CI 等价禁网全量 pytest 全绿、`check_redlines.py` 0 违规、文档守卫两项测试全绿（2026-12-19：4042 passed / 38 skipped / 1 xfailed；红线 0 违规；守卫 36 passed）
+- [x] 回写完成（§14）
 
 ## 14. 实现合入后的回写清单
 
