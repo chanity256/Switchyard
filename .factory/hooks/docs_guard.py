@@ -37,8 +37,10 @@ PYTEST_ARGS = ["-m", "pytest", "tests/unit/test_docs_links.py", "-q", "-p", "no:
 
 # 本轮改动路径前缀 -> 应核对的关联文档（仓库根相对路径）。
 # docs/MOC.md 本身的增删由 test_docs_links.py 兜底，不进映射表。
+# README 不进映射：它只按子目录粒度说明 docs/ 各目录职责（docs-governance §4.1），
+# 文档增删、状态回填均不要求同步 README（既有链接的可解析性仍由 test_docs_links.py 覆盖）。
 SEMANTIC_MAP: list[tuple[str, list[str]]] = [
-    ("docs/frozen/", ["AGENTS.md", "README.md", "docs/MOC.md"]),
+    ("docs/frozen/", ["AGENTS.md", "docs/MOC.md"]),
     ("docs/specs/", ["docs/MOC.md", "AGENTS.md"]),
     ("docs/backlog/", ["docs/backlog/README.md", "docs/MOC.md"]),
     ("docs/analysis/", ["docs/MOC.md"]),
