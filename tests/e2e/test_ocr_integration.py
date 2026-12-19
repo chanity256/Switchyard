@@ -210,3 +210,212 @@ def test_real_scanned_pdf_ingestion_and_query_hit(label, env_var, tmp_path):
     assert "127.0.0.1" not in blob
     assert ocr_text[:40] not in blob
     print(f"[{label}] ocr_stats={ocr_details}")
+
+
+# ---------------------------------------------------------------------------
+# OF6 门控冒烟（OCR_FOLLOWUPS_SPEC §4 门控，D7 裁决执行）
+# ---------------------------------------------------------------------------
+
+_OF6_SUBSET_PAGES = 10
+
+
+def _printed_subset(tmp_path: Path, n_pages: int = _OF6_SUBSET_PAGES) -> Path:
+    """印刷样本前 ``n_pages`` 页子集（真实样本不入库，pypdf 切片落 tmp）。"""
+    sample = os.environ.get("RAG_OCR_SAMPLE_PRINTED", "")
+    if not sample or not Path(sample).is_file():
+        pytest.skip("RAG_OCR_SAMPLE_PRINTED 未设置或文件不存在")
+    from pypdf import PdfReader, PdfWriter
+
+    reader = PdfReader(sample)
+    if len(reader.pages) < n_pages:
+        pytest.skip(f"印刷样本不足 {n_pages} 页（{len(reader.pages)} 页）")
+    writer = PdfWriter()
+    for page in reader.pages[:n_pages]:
+        writer.add_page(page)
+    out = tmp_path / f"printed_subset_{n_pages}.pdf"
+    with out.open("wb") as fh:
+        writer.write(fh)
+    return out
+
+
+def _require_ready_sidecar(settings) -> None:
+    """sidecar 不可达或预热中时 skip（不 fail）。"""
+    from libs.ocr.ocr_factory import OcrFactory
+
+    backend = OcrFactory.create(settings)
+    if backend is None or not backend.probe_ready():
+        pytest.skip("OCR sidecar 未就绪（probe /api/v1/status 失败或 ready=false）")
+
+
+def test_real_ocr_progress_reports_batches_per_load(tmp_path):
+    """OF6①：10 页子集真实摄取，load 阶段至少 2 次分批 `load k/n` 且末次 k == n。"""
+    subset = _printed_subset(tmp_path)
+    base = _real_ocr_settings()
+    _require_ready_sidecar(base)
+    # max_pages_per_request=3：10 页 → 4 批，保证多批可观测。
+    ocr = replace(base.ingestion.ocr, max_pages_per_request=3)
+    settings = replace(base, ingestion=replace(base.ingestion, ocr=ocr))
+    pipeline, _store, _bm25, _integrity = _build_real_pipeline(settings, tmp_path)
+
+    events: list[tuple[str, int, int]] = []
+    result = pipeline.run(
+        str(subset), collection="ocr_progress", on_progress=lambda s, c, t: events.append((s, c, t))
+    )
+    assert result.status == "success"
+
+    batch_events = [e for e in events if e[0] == "load" and e[2] > 1]
+    if not batch_events:
+        pytest.skip(f"10 页子集零 OCR 触发页（无进度可观测）：events={events[:6]}")
+    # 至少 2 次分批事件（≥2 批），且末次分批事件 done == total。
+    assert len(batch_events) >= 2, batch_events
+    assert batch_events[-1][1] == batch_events[-1][2], batch_events
+    # 单调递增且分批事件之后紧跟收尾 `load 1/1`（D2）。
+    dones = [e[1] for e in batch_events]
+    assert dones == sorted(dones)
+    final_idx = events.index(batch_events[-1])
+    assert events[final_idx + 1] == ("load", 1, 1), events[final_idx : final_idx + 3]
+    print(f"[progress] batch_events={batch_events}")
+
+
+def test_real_degraded_ingest_summary_then_retry_degraded(tmp_path):
+    """OF6②：sidecar 关闭摄取同子集 → `ocr_fallback` + 汇总降级行；
+    sidecar 就绪后 `--retry-degraded` 补跑，历史表翻转为 `PdfLoader+ocr`。"""
+    import importlib.util
+    import sys
+
+    subset = _printed_subset(tmp_path)
+    real = _real_ocr_settings()
+    _require_ready_sidecar(real)
+
+    # 第一段：sidecar 不可达（指向未监听端口）→ 全部触发页降级。
+    ocr_down = replace(real.ingestion.ocr, base_url="http://127.0.0.1:9")
+    settings_down = replace(real, ingestion=replace(real.ingestion, ocr=ocr_down))
+    pipeline_down, _s, _b, integrity = _build_real_pipeline(settings_down, tmp_path)
+    started = time.perf_counter()
+    result = pipeline_down.run(str(subset), collection="ocr_retry")
+    wall_s = time.perf_counter() - started
+    assert result.status == "success"
+    assert result.ocr_fallback is True, result
+    print(f"[degraded] wall_s={wall_s:.1f} (connection refused per batch)")
+
+    # CLI 汇总单列降级（进程内构造，零 subprocess）。
+    spec = importlib.util.spec_from_file_location(
+        "ingest_cli_of6", PROJECT_ROOT / "scripts" / "ingest.py"
+    )
+    cli = importlib.util.module_from_spec(spec)
+    sys.modules["ingest_cli_of6"] = cli
+    spec.loader.exec_module(cli)
+    summary = cli.aggregate("ocr_retry", [cli.FileOutcome.from_result(result)])
+    text = cli.render_summary(summary)
+    assert "degraded: 1 (ocr fallback; start the ocr sidecar" in text
+    assert f"    - {subset}" in text
+
+    # 第二段：sidecar 就绪后 --retry-degraded（真实 sidecar 重识别 10 页）。
+    settings_ready = real
+    pipeline_ready, _s2, _b2, _integrity_orig = _build_real_pipeline(settings_ready, tmp_path)
+    # 复用同一个历史表（同一 tmp_path）：补跑选取基于第一段留下的降级记录。
+    integrity2 = integrity
+    lines: list[str] = []
+    code = cli.main(
+        ["--retry-degraded", "--collection", "ocr_retry"],
+        pipeline=pipeline_ready,
+        integrity_checker=integrity,
+        settings=settings_ready,
+        out=lines.append,
+    )
+    assert code == cli.EXIT_OK == 0, "\n".join(lines)
+    record = integrity.get_record(str(subset), "ocr_retry")
+    assert record is not None
+    assert record["parser_version"] == "PdfLoader+ocr", record
+    # 幂等：再次运行选不到降级记录。
+    records, _warnings = cli.select_degraded_records(integrity, "ocr_retry")
+    assert records == []
+    print("[retry-degraded] parser_version flipped to PdfLoader+ocr")
+
+
+def _counting_fake_vision():
+    from libs.llm import ChatResponse
+
+    class _CountingVision:
+        name = "fake_vision"
+
+        def __init__(self) -> None:
+            self.calls: list[str] = []
+
+        def chat_with_image(self, text, image, *, trace=None, **kwargs):
+            self.calls.append(str(image))
+            return ChatResponse(content="fake caption", model="fake-vision")
+
+        def chat(self, messages, *, trace=None, **kwargs):
+            raise AssertionError("captioner should call chat_with_image")
+
+    return _CountingVision()
+
+
+def test_real_captioner_skips_ocr_backfilled_pages(tmp_path):
+    """OF6③：fake Vision 下开启 Captioner，OCR 已回填页图片的 Vision 调用数为 0。"""
+    subset = _printed_subset(tmp_path)
+    base = _real_ocr_settings()
+    _require_ready_sidecar(base)
+    # Captioner 启用（其余键走默认：skip_ocr_pages=true、inject_into_text=true）。
+    captioner_cfg = replace(
+        base.ingestion.image_captioner,
+        enabled=True,
+        prompt_path=str(PROJECT_ROOT / "config" / "prompts" / "image_captioning.txt"),
+    )
+    settings = replace(
+        base,
+        ingestion=replace(base.ingestion, image_captioner=captioner_cfg),
+    )
+    from ingestion.transform.image_captioner import ImageCaptioner
+
+    vision = _counting_fake_vision()
+    captioner = ImageCaptioner(settings, vision_llm=vision)
+
+    from ingestion import IngestionPipeline
+    from ingestion.embedding import BatchProcessor, DenseEncoder, SparseEncoder
+    from ingestion.storage import BM25Indexer, ImageStorage, VectorUpserter
+    from libs.loader.file_integrity import SQLiteIntegrityChecker
+    from libs.vector_store.chroma_store import ChromaStore
+    from tests.unit.test_ingestion_pipeline import FakeEmbedding
+
+    settings = replace(
+        settings,
+        vector_store=replace(settings.vector_store, persist_path=str(tmp_path / "chroma")),
+    )
+    store = ChromaStore(settings.vector_store, collection="ocr_caption")
+    integrity = SQLiteIntegrityChecker(db_path=tmp_path / "db" / "ingestion_history.db")
+    pipeline = IngestionPipeline(
+        settings,
+        integrity_checker=integrity,
+        dense_encoder=DenseEncoder(settings, FakeEmbedding()),
+        sparse_encoder=SparseEncoder(settings),
+        batch_processor=BatchProcessor(settings),
+        bm25_indexer=BM25Indexer(settings, index_path=tmp_path / "db" / "bm25" / "index.json"),
+        vector_upserter=VectorUpserter(settings, store=store),
+        image_storage=ImageStorage(
+            images_root=str(tmp_path / "images"),
+            db_path=str(tmp_path / "db" / "image_index.db"),
+        ),
+        image_captioner=captioner,
+    )
+    result = pipeline.run(str(subset), collection="ocr_caption")
+    assert result.status == "success"
+
+    records = store.get_by_metadata({"collection": "ocr_caption"})
+    images = [img for r in records for img in (r["metadata"].get("images") or [])]
+    ocr_pages = set(
+        p for r in records for p in (r["metadata"].get("ocr_pages") or [])
+    )
+    if not images:
+        pytest.skip("10 页子集无可提取整页图像，Captioner 路径无可观测调用")
+    on_ocr_pages = [img for img in images if isinstance(img.get("page"), int) and img["page"] + 1 in ocr_pages]
+    if not on_ocr_pages:
+        pytest.skip("子集图像均不在 OCR 回填页上，跳过路径无观测样本")
+    called_paths = {Path(p).name for p in vision.calls}
+    leaked = [img["id"] for img in on_ocr_pages if Path(img["path"]).name in called_paths]
+    assert not leaked, f"OCR 回填页图片被 Vision 重复描述：{leaked}"
+    print(
+        f"[captioner] images={len(images)} on_ocr_pages={len(on_ocr_pages)} "
+        f"vision_calls={len(vision.calls)}"
+    )
