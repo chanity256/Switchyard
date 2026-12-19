@@ -894,7 +894,7 @@ bash scripts/ocr/start_sidecar.sh
 # 4. 主项目配置：config/settings.yaml 设 ingestion.ocr.enabled: true
 ```
 
-> **预热提示**：托管与手动启动都只等 HTTP 存活，不等模型预热完成（`import paddleocr` 实测约 26 s，另加模型加载；首次启用还要下载权重）。托管启动后请等 `GET /api/v1/status` 返回 `ready: true` 再上传扫描件；预热窗口内上传会命中 `503 warming_up` 并按 14.2 降级，事后用 `python scripts/ingest.py --path <file> --force` 补跑。
+> **预热提示**：托管与手动启动都只等 HTTP 存活，不等模型预热完成（`import paddleocr` 实测约 26 s，另加模型加载；首次启用还要下载权重）。托管启动后请等 `GET /api/v1/status` 返回 `ready: true` 再上传扫描件；预热窗口内上传会命中 `503 warming_up` 并按 14.2 降级，事后用 `python scripts/ingest.py --retry-degraded`（或 `--path <file> --force`）补跑。
 
 ### 14.2 运行行为与配置
 
@@ -907,9 +907,10 @@ bash scripts/ocr/start_sidecar.sh
 | `timeout_s` / `max_pages_per_request` / `dpi` / `lang` | `180` / `10` / `200` / `ch` | 单批超时与切片、栅格化参数（OCR0 实测校准：高密度页单页最坏 ~11 s） |
 
 - **触发与回填**：命中页整页替换为 OCR 文本（页眉残字不与识别结果重复）；混合扫描 PDF（部分页有文本层）也会逐页检查，不会漏页。回填成功的文档 metadata 写入 `ocr_applied` / `ocr_pages` / `ocr_engine` / `ocr_avg_confidence`（随 chunk 继承）。
-- **降级可查询**：fallback 降级入库的文件在摄取历史表记 `parser_version = PdfLoader+ocr_fallback`（成功补全记 `PdfLoader+ocr`），启动 sidecar 后用 `python scripts/ingest.py --path <file> --force` 重摄取补全。
+- **分批进度（OF1）**：OCR 实际触发时，load 阶段按批上报 `load done/total`（Web UI 任务进度条与 CLI `--verbose` 可见），每批结束一次、末次 `done == total`；**进度单位是 OCR 触发页数而非文档总页数**（混合 PDF 显示的总数小于页数属预期）。OCR 关闭或零页触发时事件序列与基线完全相同。
+- **降级单列与补跑（OF3 / OF4）**：fallback 降级入库的文件在摄取历史表记 `parser_version = PdfLoader+ocr_fallback`（成功补全记 `PdfLoader+ocr`）；发生降级时 CLI 汇总会单列 `degraded: N` 与逐文件列表（`ingest.py` 逐文件成功行追加 ` ocr=fallback`），Web UI 任务结果 JSON 含 `degraded` / `degraded_files`。sidecar 恢复后一条命令补跑全部降级文件：`python scripts/ingest.py --retry-degraded [--path <file-or-dir>]`——先探测 sidecar 就绪（未启用报用法错误、未就绪非零退出且零重摄取），就绪后逐个 `force` 重摄取，补跑成功后历史表翻转为 `PdfLoader+ocr`，再次运行只会选到仍降级的文件（幂等，可重复执行）。
 - **旧扫描件不会自动重跑**：文件 SHA256 未变会被增量跳过，已按空文本入库的扫描件需 `--force` 触发版本替换重摄取。
-- **与 ImageCaptioner 的关系**：两者互补并存；同时开启时扫描页的整页图像既会被 OCR 提取文字、又可能被 Vision LLM 描述（额外 token 成本，暂不去重）。
+- **与 ImageCaptioner 的去重（OF2）**：两者互补并存；同时开启时，`ingestion.image_captioner.skip_ocr_pages: true`（默认）会跳过位于 OCR 已回填页上的图片、不再调用 Vision 描述（省 token 且避免内容重复），OCR 降级页（不在 `ocr_pages` 中）的图片照常描述作为文字缺失补充；被跳过图片的占位符与图片登记保持不变，trace 记 `images_skipped_ocr`。需要两路都描述时设 `skip_ocr_pages: false`。
 
 ### 14.3 隐私边界（必读）
 

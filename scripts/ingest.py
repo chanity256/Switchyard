@@ -42,6 +42,13 @@
 重试模式（M4 ``--retry-failed``）：重跑该集合历史表中 ``status="failed"``
 的记录（``--path`` 可选，给出时限定范围），日志标注 ``failed_stage``。
 
+降级补跑模式（OF4 ``--retry-degraded``，与 ``--sync``/``--prune``/
+``--retry-failed`` 互斥）：先探测 OCR sidecar 就绪（未启用 → 用法错误；
+未就绪 → 非零退出，零重摄取），就绪后重跑该集合历史表中
+``parser_version="PdfLoader+ocr_fallback"`` 的降级记录（``--path`` 可选，
+给出时限定范围），逐个 ``force`` 重摄取；补跑成功后历史表覆盖写入新
+``parser_version``，再次运行只会选到仍然降级的文件（幂等）。
+
 可测试性：解析/收集/聚合/渲染逻辑全部放在可导入的纯函数中，
 ``main(argv, *, pipeline=...)`` 支持注入已构建的 pipeline（离线 e2e
 注入确定性 embedding 即可全链路离线运行，见 ``tests/e2e/test_data_ingestion.py``）；

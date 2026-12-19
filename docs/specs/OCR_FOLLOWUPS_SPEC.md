@@ -180,7 +180,7 @@ scripts/ingest.py
 | OF2 | Captioner 去重：`skip_ocr_pages` 配置键与白名单；`_caption_one` 跳过逻辑；trace `images_skipped_ocr` | §4 OF2 用例全绿；OCR 回填页图片 Vision 调用为 0；开关关闭或无 `ocr_pages` 时行为不变 | 已完成（2026-12-19） |
 | OF3 | 降级单列：`IngestionResult` / `FileOutcome` / `IngestSummary` / Web UI `IngestionSummary` 追加字段；`render_summary` 条件追加降级行 | §4 OF3 用例全绿；无降级时汇总文本逐字不变；API 任务结果含 `degraded` / `degraded_files` | 已完成（2026-12-19） |
 | OF4 | `--retry-degraded`：`probe_ready`；参数互斥；按 `parser_version` 选取并 force 重摄取 | §4 OF4 用例全绿；sidecar 未就绪零重摄取；补跑后再次运行选不到 | 已完成（2026-12-19） |
-| OF5 | 文档：USAGE_GUIDE 第 14 章补三项行为（进度、去重开关、`--retry-degraded`）；`config/settings.yaml` 注释补 `skip_ocr_pages` | 文档与实现一致；文档守卫两项测试全绿 | 待开始 |
+| OF5 | 文档：USAGE_GUIDE 第 14 章补三项行为（进度、去重开关、`--retry-degraded`）；`config/settings.yaml` 注释补 `skip_ocr_pages` | 文档与实现一致；文档守卫两项测试全绿 | 已完成（2026-12-19） |
 | OF6 | 门控真实冒烟与收口（D7）：按 §4 执行真实 sidecar 冒烟；全量禁网 pytest + 红线 + 文档守卫；按 §7 回写 | §4 门控三项均见 passed 并记录耗时与计数；全量回归全绿；回写完成后进入冻结流程 | 待开始 |
 
 依赖顺序：OF0 → OF1 / OF2 / OF3（互相独立）→ OF4（依赖 OF3 的结果字段）→ OF5 → OF6。

@@ -55,6 +55,7 @@ ingestion:
     prompt_path: config/prompts/image_captioning.txt
     inject_into_text: true   # MRI4：启用且产出描述时把 caption 注入 chunk 正文（[图片描述: ...]），可被检索；false 时正文与基线一致
     max_caption_chars: 500   # 注入正文的单条描述长度上限（超出截断加省略号；metadata 存原文）
+    skip_ocr_pages: true     # OF2：与 OCR 同开时，跳过位于 OCR 已回填页（metadata.ocr_pages）上的图片，不再调用 Vision；需要两路都描述时设 false
   # Markdown 远程图片抓取（MRI1/MRI5，设计见 docs/frozen/32_MARKDOWN_REMOTE_IMAGE_SPEC_frozen.md §3.2/3.6）。
   # 隐私提示（规格 §8）：enabled: true 时摄取一篇 MD 会向图片所在第三方图床发起 GET，
   # 暴露本机出口 IP / User-Agent / 请求时间；不发 Referer、不带 Cookie / Authorization。
