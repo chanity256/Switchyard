@@ -6,10 +6,12 @@
 
 from __future__ import annotations
 
+import argparse
 import importlib.util
 import json
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -396,3 +398,643 @@ def test_cli_dry_run_text_sections(repo: Path):
 def test_cli_bad_range_format_fails(repo: Path):
     proc = _run_cli(repo, "--range", "HEAD")
     assert proc.returncode == 1
+
+
+# ---------------------------------------------------------------------------
+# LMR2：模型解析（§3.4 / D2）
+# ---------------------------------------------------------------------------
+
+DROID_LISTING = """\
+Error: Unknown model: __lmr_invalid_model_probe__
+
+Available models:
+  GLM-5.3-Flash (GLM)
+  custom:oc-deepseek-v4.1-flash-2 (oc-deepseek-v4.1-flash)
+  custom:deepseek-flash-0 (deepseek-flash)
+"""
+
+
+def test_parse_model_list_resolves_display_name():
+    assert (
+        review_commits.parse_model_list(DROID_LISTING, "oc-deepseek-v4.1-flash")
+        == "custom:oc-deepseek-v4.1-flash-2"
+    )
+
+
+def test_parse_model_list_accepts_full_id_and_builtin():
+    assert (
+        review_commits.parse_model_list(DROID_LISTING, "custom:deepseek-flash-0")
+        == "custom:deepseek-flash-0"
+    )
+    assert review_commits.parse_model_list(DROID_LISTING, "GLM") == "GLM-5.3-Flash"
+
+
+def test_parse_model_list_not_found_and_ambiguous_fail_fast():
+    with pytest.raises(RuntimeError, match="找不到 displayName"):
+        review_commits.parse_model_list(DROID_LISTING, "no-such-model")
+    ambiguous = "a-model (same-name)\nb-model (same-name)"
+    with pytest.raises(RuntimeError, match="多重匹配"):
+        review_commits.parse_model_list(ambiguous, "same-name")
+
+
+def test_parse_model_list_strips_ansi_and_requires_entries():
+    assert review_commits.parse_model_list("\x1b[31mcustom:m-0 (disp)\x1b[0m", "disp") == "custom:m-0"
+    with pytest.raises(RuntimeError, match="无法从 droid 输出解析模型清单"):
+        review_commits.parse_model_list("no entries here", "x")
+
+
+def test_resolve_model_probes_droid_list_tools():
+    calls: list[list[str]] = []
+
+    def fake_cmd(args, cwd=None):
+        calls.append(list(args))
+        return review_commits.GitResult(28, "", DROID_LISTING)
+
+    assert (
+        review_commits.resolve_model("oc-deepseek-v4.1-flash", fake_cmd)
+        == "custom:oc-deepseek-v4.1-flash-2"
+    )
+    assert calls == [["droid", "exec", "-m", review_commits.MODEL_PROBE_ID, "--list-tools"]]
+
+
+def test_resolve_model_fail_fast_on_unparseable_output():
+    def fake_cmd(args, cwd=None):
+        return review_commits.GitResult(1, "", "connection refused")
+
+    with pytest.raises(RuntimeError):
+        review_commits.resolve_model("oc-deepseek-v4.1-flash", fake_cmd)
+
+
+# ---------------------------------------------------------------------------
+# LMR2：worker 子命令（fake droid 注入，零网络零真实模型）
+# ---------------------------------------------------------------------------
+
+STREAM_LINES = [
+    json.dumps({"type": "system", "model": "custom:oc-deepseek-v4.1-flash-2"}),
+    json.dumps({"type": "tool_call", "tool": "Execute", "command": "git show --stat HEAD"}),
+    json.dumps({
+        "type": "completion",
+        "finalText": "审查完成",
+        "usage": {"input_tokens": 100, "output_tokens": 10},
+    }),
+]
+
+
+class FakeDroid:
+    """记录命令并按脚本回放 stream-json 行与退出码（不调真实 droid）。"""
+
+    def __init__(self, lines=(), exit_code=0, timed_out=False, duration_s=1.0):
+        self.lines = list(lines)
+        self.exit_code = exit_code
+        self.timed_out = timed_out
+        self.duration_s = duration_s
+        self.cmds: list[list[str]] = []
+
+    def __call__(self, cmd, on_line, stderr_file, timeout):
+        self.cmds.append(list(cmd))
+        for line in self.lines:
+            on_line(line)
+        return review_commits.DroidOutcome(self.exit_code, self.timed_out, self.duration_s)
+
+
+def _worker_manifest(tmp_path: Path) -> Path:
+    run_dir = tmp_path / "run"
+    snap = tmp_path / "snap" / "OF1"
+    snap.mkdir(parents=True)
+    plan_unit = {
+        "unit_id": "OF1",
+        "task_id": "OF1",
+        "commits": [{"sha": "a" * 40, "type": "feat", "subject": "feat: [OF1] feature one"}],
+        "snapshot_sha": "a" * 40,
+        "spec_path": "docs/specs/OF_SPEC.md",
+        "spec_frozen": False,
+        "model": "oc-deepseek-v4.1-flash",
+        "task_line": "| OF1 | 分批进度 | 进度回调接线 | 已完成 |",
+    }
+    manifest = {
+        "run_id": "20260101-000000-test",
+        "model": "oc-deepseek-v4.1-flash",
+        "model_id": "custom:oc-deepseek-v4.1-flash-2",
+        "effort": "high",
+        "only_tools": "Read,Grep,Glob,LS,Execute",
+        "plan": {"units": [plan_unit]},
+        "units": [{"unit_id": "OF1", "task_id": "OF1", "status": "待运行", "snapshot_dir": str(snap)}],
+    }
+    run_dir.mkdir()
+    (run_dir / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
+    return run_dir
+
+
+def _worker_args(run_dir: Path, unit: str = "OF1", phase: str = "pass1", timeout: int = 1200):
+    return argparse.Namespace(run_dir=str(run_dir), unit=unit, phase=phase, timeout=timeout)
+
+
+def test_worker_pass1_prompt_started_raw_exit(tmp_path: Path):
+    run_dir = _worker_manifest(tmp_path)
+    fake = FakeDroid(lines=STREAM_LINES)
+    assert review_commits.cmd_worker(_worker_args(run_dir), droid=fake) == 0
+    unit_dir = run_dir / "units" / "OF1"
+    prompt = (unit_dir / "prompt.md").read_text(encoding="utf-8")
+    assert "代码审查任务：OF1" in prompt
+    assert "a" * 40 in prompt
+    assert "只审下列 sha" in prompt
+    assert "| OF1 | 分批进度 | 进度回调接线 | 已完成 |" in prompt  # 任务行原文
+    assert "docs/specs/OF_SPEC.md" in prompt
+    assert (unit_dir / "started").is_file()
+    assert (unit_dir / "raw.jsonl").read_text(encoding="utf-8").splitlines() == STREAM_LINES
+    exit_data = json.loads((unit_dir / "exit.json").read_text(encoding="utf-8"))
+    assert exit_data["exit_code"] == 0 and exit_data["timed_out"] is False
+    assert exit_data["phase"] == "pass1"
+    assert exit_data["usage"] == {"input_tokens": 100, "output_tokens": 10}
+
+
+def test_worker_droid_command_assembly(tmp_path: Path):
+    run_dir = _worker_manifest(tmp_path)
+    fake = FakeDroid()
+    review_commits.cmd_worker(_worker_args(run_dir), droid=fake)
+    cmd = fake.cmds[0]
+    assert cmd[:2] == ["droid", "exec"]
+    assert cmd[2:4] == ["-m", "custom:oc-deepseek-v4.1-flash-2"]
+    assert cmd[4:6] == ["-r", "high"]
+    assert cmd[6:8] == ["--cwd", str(tmp_path / "snap" / "OF1")]
+    assert "--no-cloud-sync" in cmd and "--auto" not in cmd
+    assert cmd[cmd.index("--only-tools") + 1] == "Read,Grep,Glob,LS,Execute"
+    assert cmd[cmd.index("-o") + 1] == "stream-json"
+    assert cmd[cmd.index("-f") + 1] == str(run_dir / "units" / "OF1" / "prompt.md")
+
+
+def test_worker_droid_failure_and_timeout_exit_json(tmp_path: Path):
+    run_dir = _worker_manifest(tmp_path)
+    assert review_commits.cmd_worker(_worker_args(run_dir), droid=FakeDroid(exit_code=1)) == 1
+    data = json.loads((run_dir / "units" / "OF1" / "exit.json").read_text(encoding="utf-8"))
+    assert data["exit_code"] == 1 and data["timed_out"] is False and data["phase"] == "pass1"
+    assert review_commits.cmd_worker(_worker_args(run_dir), droid=FakeDroid(timed_out=True)) == 1
+    data = json.loads((run_dir / "units" / "OF1" / "exit.json").read_text(encoding="utf-8"))
+    assert data["timed_out"] is True
+
+
+def test_worker_validate_requires_existing_prompt(tmp_path: Path):
+    run_dir = _worker_manifest(tmp_path)
+    fake = FakeDroid()
+    assert review_commits.cmd_worker(_worker_args(run_dir, phase="validate"), droid=fake) == 1
+    assert fake.cmds == []  # fail-fast，未启动 droid
+    assert not (run_dir / "units" / "OF1" / "started").exists()
+    unit_dir = run_dir / "units" / "OF1"
+    (unit_dir / "validate-prompt.md").write_text("验证 P0/P1 候选", encoding="utf-8")
+    fake2 = FakeDroid(lines=STREAM_LINES)
+    assert review_commits.cmd_worker(_worker_args(run_dir, phase="validate"), droid=fake2) == 0
+    assert (unit_dir / "validate-raw.jsonl").is_file()
+    data = json.loads((unit_dir / "exit.json").read_text(encoding="utf-8"))
+    assert data["phase"] == "validate"
+
+
+def test_worker_missing_model_id_fails_fast(tmp_path: Path):
+    run_dir = _worker_manifest(tmp_path)
+    manifest = json.loads((run_dir / "manifest.json").read_text(encoding="utf-8"))
+    del manifest["model_id"]
+    (run_dir / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    assert review_commits.cmd_worker(_worker_args(run_dir), droid=FakeDroid()) == 1
+    assert not (run_dir / "units" / "OF1" / "exit.json").exists()
+
+
+def test_worker_unknown_unit_fails_fast(tmp_path: Path):
+    run_dir = _worker_manifest(tmp_path)
+    assert review_commits.cmd_worker(_worker_args(run_dir, unit="NOPE"), droid=FakeDroid()) == 1
+
+
+def test_spawn_droid_streams_lines_stderr_and_exit_code(tmp_path: Path):
+    script = "import sys\nprint('line-1')\nprint('line-2')\nprint('oops', file=sys.stderr)\n"
+    got: list[str] = []
+    outcome = review_commits.spawn_droid(
+        [sys.executable, "-c", script], got.append, tmp_path / "stderr.log", 30.0
+    )
+    assert got == ["line-1", "line-2"]
+    assert outcome.exit_code == 0 and outcome.timed_out is False
+    assert (tmp_path / "stderr.log").read_text(encoding="utf-8").strip() == "oops"
+
+
+def test_spawn_droid_kills_on_timeout(tmp_path: Path):
+    script = "import time\nprint('start', flush=True)\ntime.sleep(30)\n"
+    got: list[str] = []
+    outcome = review_commits.spawn_droid(
+        [sys.executable, "-c", script], got.append, tmp_path / "stderr.log", 0.5
+    )
+    assert outcome.timed_out is True
+    assert got == ["start"]
+
+
+def test_extract_usage_takes_last_completion_and_tolerates_garbage(tmp_path: Path):
+    raw = tmp_path / "raw.jsonl"
+    raw.write_text(
+        "\n".join([
+            "not json",
+            json.dumps({"type": "completion", "usage": {"input_tokens": 1}}),
+            json.dumps({"completion": {"finalText": "x", "usage": {"input_tokens": 2, "output_tokens": 3}}}),
+        ]),
+        encoding="utf-8",
+    )
+    assert review_commits.extract_usage(raw) == {"input_tokens": 2, "output_tokens": 3}
+    empty = tmp_path / "empty.jsonl"
+    empty.write_text("", encoding="utf-8")
+    assert review_commits.extract_usage(empty) is None
+
+
+# ---------------------------------------------------------------------------
+# LMR2：编排器 run 子命令（真实 git fixture + fake command / worker / 事件注入）
+# ---------------------------------------------------------------------------
+
+class FakeProc:
+    def __init__(self, returncode=None):
+        self.returncode = returncode
+
+    def poll(self):
+        return self.returncode
+
+    def wait(self, timeout=None):
+        if self.returncode is None:
+            self.returncode = 0
+        return self.returncode
+
+    def terminate(self):
+        if self.returncode is None:
+            self.returncode = 0
+
+
+class FakeCommand:
+    """rex / droid 命令的假执行器：按前缀脚本化返回（不调真实 rex / droid）。"""
+
+    def __init__(self, session_id="sess-42", rex_run_code=0, worker_sim=None):
+        self.session_id = session_id
+        self.rex_run_code = rex_run_code
+        self.worker_sim = worker_sim  # rex run 成功时模拟 worker 侧产物（写 started / exit.json）
+        self.calls: list[list[str]] = []
+
+    def __call__(self, args, cwd=None):
+        args = list(args)
+        self.calls.append(args)
+        if args[:2] == ["rex", "new"]:
+            return review_commits.GitResult(0, json.dumps({"session_id": self.session_id}), "")
+        if args[:2] == ["rex", "run"]:
+            if self.rex_run_code == 0 and self.worker_sim is not None:
+                self.worker_sim(args[args.index("--") + 1:], cwd)
+            err = "" if self.rex_run_code == 0 else "rex: cannot run"
+            return review_commits.GitResult(self.rex_run_code, "{}", err)
+        if args[:2] == ["droid", "exec"] and "--list-tools" in args:
+            return review_commits.GitResult(28, "", DROID_LISTING)
+        return review_commits.GitResult(0, "1.0.0\n", "")  # --version 探测等
+
+
+class FakeEvents:
+    def __init__(self):
+        self.cmds: list[list[str]] = []
+
+    def __call__(self, cmd, events_file):
+        self.cmds.append(list(cmd))
+        return FakeProc(0)
+
+
+class FakeWorker:
+    """模拟 worker 子进程：按 unit 脚本化地写 started / raw.jsonl / exit.json。"""
+
+    def __init__(self, behavior=None):
+        self.behavior = behavior or {}
+        self.launched: list[str] = []
+        self.procs: dict[str, FakeProc] = {}
+        self.run_dir: Path | None = None
+
+    def __call__(self, cmd, cwd):
+        args = list(cmd)
+        self.run_dir = Path(args[args.index("--run-dir") + 1])
+        unit = args[args.index("--unit") + 1]
+        self.launched.append(unit)
+        unit_dir = self.run_dir / "units" / unit
+        unit_dir.mkdir(parents=True, exist_ok=True)  # 真实 worker 同样自行建目录
+        mode = self.behavior.get(unit, "ok")
+        if mode == "park":
+            proc = FakeProc(None)
+            self.procs[unit] = proc
+            return proc
+        if mode == "exit_only":
+            self._write_exit(unit_dir, 0, False)
+            proc = FakeProc(None)  # 进程仍在跑：只有 exit.json 可判完成
+            self.procs[unit] = proc
+            return proc
+        (unit_dir / "started").write_text("t", encoding="utf-8")
+        (unit_dir / "raw.jsonl").write_text("", encoding="utf-8")
+        proc = FakeProc(0)
+        if mode == "fail":
+            self._write_exit(unit_dir, 1, False)
+            proc = FakeProc(1)
+        elif mode == "timeout":
+            self._write_exit(unit_dir, -9, True)
+            proc = FakeProc(-9)
+        elif mode == "hang":
+            proc = FakeProc(None)  # 有 started、无 exit.json：触发编排器看门狗
+        else:
+            self._write_exit(unit_dir, 0, False)
+        self.procs[unit] = proc
+        return proc
+
+    def release_all(self) -> None:
+        """测试钩子：让所有 park 中的单位完成（写 started + exit.json）。"""
+        assert self.run_dir is not None
+        for unit in self.launched:
+            unit_dir = self.run_dir / "units" / unit
+            unit_dir.mkdir(parents=True, exist_ok=True)
+            if not (unit_dir / "exit.json").exists():
+                (unit_dir / "started").write_text("t", encoding="utf-8")
+                self._write_exit(unit_dir, 0, False)
+            proc = self.procs.get(unit)
+            if proc is not None and proc.returncode is None:
+                proc.returncode = 0
+
+    @staticmethod
+    def _write_exit(unit_dir: Path, exit_code: int, timed_out: bool) -> None:
+        (unit_dir / "exit.json").write_text(
+            json.dumps({"exit_code": exit_code, "timed_out": timed_out, "duration_s": 1.0, "phase": "pass1"}),
+            encoding="utf-8",
+        )
+
+
+def _plan_for(repo: Path) -> dict:
+    # 与 LMR1 CLI 同源（build_plan + subprocess_git），进程内调用比逐用例起 CLI 子进程快
+    return review_commits.build_plan(
+        review_commits.subprocess_git, repo, _full_range(repo),
+        "oc-deepseek-v4.1-flash", force=False, logs_dir=repo / "logs" / "reviews",
+    )
+
+
+def _unit_ids(plan: dict) -> list[str]:
+    return [u["unit_id"] for u in plan["units"]]
+
+
+def _newest_run_dir(repo: Path) -> Path:
+    runs = sorted((repo / "logs" / "reviews").iterdir(), key=lambda p: p.name)
+    assert runs
+    return runs[-1]
+
+
+def _worktree_count(repo: Path) -> int:
+    out = subprocess.run(
+        ["git", "worktree", "list", "--porcelain"], cwd=repo, capture_output=True, text=True, check=True
+    ).stdout
+    return out.count("worktree ")
+
+
+def _run_args(repo: Path, **over):
+    base = dict(
+        range=_full_range(repo), runner="subprocess", timeout=1200, max_units=8, yes_many=True,
+        model="oc-deepseek-v4.1-flash", keep_worktrees=False, retry_failed=None,
+        no_fetch=True, repo=str(repo),
+    )
+    base.update(over)
+    return argparse.Namespace(**base)
+
+
+def _invoke_run(args, command=None, spawn_worker=None, start_events=None,
+                sleep_func=time.sleep, time_func=time.monotonic, **kw):
+    return review_commits.cmd_run(
+        args,
+        command=command or FakeCommand(),
+        spawn_worker=spawn_worker or FakeWorker(),
+        start_events=start_events or FakeEvents(),
+        poll_interval=0.0,
+        time_func=time_func,
+        sleep_func=sleep_func,
+        **kw,
+    )
+
+
+def _statuses(run_dir: Path) -> dict:
+    manifest = json.loads((run_dir / "manifest.json").read_text(encoding="utf-8"))
+    return {u["unit_id"]: u["status"] for u in manifest["units"]}, manifest
+
+
+def test_run_subprocess_happy_path(repo: Path):
+    plan = _plan_for(repo)
+    ids = _unit_ids(plan)
+    assert len(ids) == 12  # fixture：OF1–OF4、OF6、WR1–WR4、MRI1、MRI5、SD4
+    worker = FakeWorker()
+    assert _invoke_run(_run_args(repo), spawn_worker=worker) == 0
+    run_dir = _newest_run_dir(repo)
+    statuses, manifest = _statuses(run_dir)
+    assert set(statuses.values()) == {"pass1完成"}
+    assert len(worker.launched) == 12 and set(worker.launched) == set(ids)
+    assert manifest["model_id"] == "custom:oc-deepseek-v4.1-flash-2"
+    assert manifest["runner"] == "subprocess"
+    assert manifest["prompt_template_sha256"] == review_commits.prompt_template_sha256()
+    assert manifest["interrupted"] is False and manifest["finished_at"]
+    for unit in manifest["units"]:
+        assert unit["snapshot_dir"] and unit["commit_shas"]
+        unit_dir = run_dir / "units" / unit["unit_id"]
+        assert (unit_dir / "exit.json").is_file() and (unit_dir / "started").is_file()
+    assert _worktree_count(repo) == 1  # 快照统一清理，只剩主工作树
+
+
+def test_run_respects_slot_cap(repo: Path):
+    plan = _plan_for(repo)
+    ids = _unit_ids(plan)
+    worker = FakeWorker(behavior={uid: "park" for uid in ids})
+    observations: list[int] = []
+
+    def sleeper(_s):
+        observations.append(len(worker.launched))
+        worker.release_all()
+
+    assert _invoke_run(_run_args(repo), spawn_worker=worker, sleep_func=sleeper) == 0
+    assert observations[0] == review_commits.MAX_SLOTS  # 第一波只启动 4 个（D6）
+    assert observations[-1] == 12
+    assert sorted(worker.launched) == sorted(ids)
+    run_dir = _newest_run_dir(repo)
+    statuses, _ = _statuses(run_dir)
+    assert set(statuses.values()) == {"pass1完成"}
+
+
+def test_run_rex_session_events_and_per_unit_tabs(repo: Path):
+    worker = FakeWorker()  # 经 worker_sim 模拟 worker 侧产物
+    cmd = FakeCommand(session_id="sess-42", worker_sim=worker)
+    events = FakeEvents()
+    assert _invoke_run(
+        _run_args(repo, runner="rex"), command=cmd, spawn_worker=worker, start_events=events
+    ) == 0
+    rex_new = [c for c in cmd.calls if c[:2] == ["rex", "new"]]
+    assert len(rex_new) == 1
+    assert rex_new[0][2].startswith("lmr-") and "--json" in rex_new[0]
+    rex_runs = [c for c in cmd.calls if c[:2] == ["rex", "run"]]
+    assert len(rex_runs) == 12  # 每单位一个新 tab（D6：不复用 pane）
+    for c in rex_runs:
+        assert "-s" in c and "sess-42" in c
+        assert "--focus=false" in c and "--json" in c
+        sep = c.index("--")
+        assert c[sep + 1] == sys.executable and c[sep + 3] == "worker"
+        assert "--unit" in c[sep:] and "--run-dir" in c[sep:]
+    assert len(worker.launched) == 12
+    assert len(events.cmds) == 1
+    assert events.cmds[0][:2] == ["rex", "events"] and "sess-42" in events.cmds[0]
+    statuses, _ = _statuses(_newest_run_dir(repo))
+    assert set(statuses.values()) == {"pass1完成"}
+
+
+def test_run_rex_run_nonzero_marks_startup_failure(repo: Path):
+    cmd = FakeCommand(rex_run_code=3)
+    assert _invoke_run(_run_args(repo, runner="rex"), command=cmd) == 0
+    statuses, _ = _statuses(_newest_run_dir(repo))
+    assert set(statuses.values()) == {"启动失败"}
+
+
+def test_run_rex_new_failure_fails_fast_and_cleans(repo: Path):
+    class NoRex(FakeCommand):
+        def __call__(self, args, cwd=None):
+            if args[:2] == ["rex", "new"]:
+                return review_commits.GitResult(1, "", "rex: no server")
+            return super().__call__(args, cwd)
+
+    assert _invoke_run(_run_args(repo, runner="rex"), command=NoRex()) == 1
+    assert _worktree_count(repo) == 1  # 快照已清理
+
+
+def test_run_startup_window_without_started_marks_failure(repo: Path):
+    plan = _plan_for(repo)
+    ids = _unit_ids(plan)
+    worker = FakeWorker(behavior={uid: "park" for uid in ids})
+    clock = {"t": 0.0}
+    observations: list[int] = []
+
+    def time_func():
+        return clock["t"]
+
+    def sleeper(_s):
+        observations.append(len(worker.launched))
+        clock["t"] += 2.0
+
+    assert _invoke_run(
+        _run_args(repo), spawn_worker=worker, time_func=time_func, sleep_func=sleeper,
+        startup_window=5.0,
+    ) == 0
+    statuses, _ = _statuses(_newest_run_dir(repo))
+    assert set(statuses.values()) == {"启动失败"}
+    assert observations[0] == review_commits.MAX_SLOTS  # 每一波仍受槽位上限约束
+    assert len(worker.launched) == 12  # 失败释放槽位后，余下单位继续启动并同样超窗失败
+
+
+def test_run_completion_judged_only_by_exit_json(repo: Path):
+    plan = _plan_for(repo)
+    ids = _unit_ids(plan)
+    worker = FakeWorker(behavior={uid: "exit_only" for uid in ids})
+    assert _invoke_run(_run_args(repo), spawn_worker=worker) == 0
+    statuses, _ = _statuses(_newest_run_dir(repo))
+    assert set(statuses.values()) == {"pass1完成"}  # 无 started 标记，仍以 exit.json 判完成
+
+
+def test_run_failure_and_timeout_statuses(repo: Path):
+    plan = _plan_for(repo)
+    ids = _unit_ids(plan)
+    worker = FakeWorker(behavior={ids[0]: "fail", ids[1]: "timeout"})
+    assert _invoke_run(_run_args(repo), spawn_worker=worker) == 0
+    statuses, _ = _statuses(_newest_run_dir(repo))
+    assert statuses[ids[0]] == "失败"
+    assert statuses[ids[1]] == "超时"
+    assert all(s == "pass1完成" for uid, s in statuses.items() if uid not in (ids[0], ids[1]))
+
+
+def test_run_watchdog_marks_timeout_when_worker_hangs(repo: Path):
+    plan = _plan_for(repo)
+    ids = _unit_ids(plan)
+    worker = FakeWorker(behavior={uid: "hang" for uid in ids})
+    clock = {"t": 0.0}
+
+    def time_func():
+        return clock["t"]
+
+    def sleeper(_s):
+        clock["t"] += 700.0
+
+    assert _invoke_run(
+        _run_args(repo), spawn_worker=worker, time_func=time_func, sleep_func=sleeper,
+    ) == 0
+    statuses, _ = _statuses(_newest_run_dir(repo))
+    assert set(statuses.values()) == {"超时"}
+    assert _worktree_count(repo) == 1
+
+
+def test_run_interrupt_cleans_snapshots_and_marks_manifest(repo: Path):
+    plan = _plan_for(repo)
+    ids = _unit_ids(plan)
+    worker = FakeWorker(behavior={uid: "park" for uid in ids})
+    cmd = FakeCommand(worker_sim=worker)
+    events = FakeEvents()
+
+    def sleeper(_s):
+        raise KeyboardInterrupt
+
+    assert _invoke_run(
+        _run_args(repo, runner="rex"), command=cmd, start_events=events,
+        spawn_worker=worker, sleep_func=sleeper,
+    ) == 130
+    statuses, manifest = _statuses(_newest_run_dir(repo))
+    assert manifest["interrupted"] is True
+    assert set(manifest["interrupted_units"]) == set(ids[:review_commits.MAX_SLOTS])
+    rex_kill = [c for c in cmd.calls if c[:2] == ["rex", "kill"]]
+    assert rex_kill and rex_kill[0][2:4] == ["-s", "sess-42"]
+    assert _worktree_count(repo) == 1
+
+
+def test_run_keep_worktrees_skips_cleanup(repo: Path):
+    try:
+        assert _invoke_run(_run_args(repo, keep_worktrees=True)) == 0
+        assert _worktree_count(repo) == 1 + 12  # 主工作树 + 12 个快照
+    finally:
+        out = subprocess.run(
+            ["git", "worktree", "list", "--porcelain"], cwd=repo, capture_output=True, text=True, check=True
+        ).stdout
+        for block in out.split("\n\n"):
+            for line in block.splitlines():
+                if line.startswith("worktree ") and Path(line[len("worktree "):]) != repo:
+                    subprocess.run(
+                        ["git", "worktree", "remove", "--force", line[len("worktree "):]],
+                        cwd=repo, capture_output=True, check=False,
+                    )
+        subprocess.run(["git", "worktree", "prune"], cwd=repo, capture_output=True, check=False)
+    assert _worktree_count(repo) == 1
+
+
+def test_run_retry_failed_reruns_only_failed_units(repo: Path):
+    plan = _plan_for(repo)
+    ids = _unit_ids(plan)
+    first = FakeWorker(behavior={ids[0]: "fail", ids[1]: "timeout"})
+    assert _invoke_run(_run_args(repo), spawn_worker=first) == 0
+    run_dir = _newest_run_dir(repo)
+    manifest = json.loads((run_dir / "manifest.json").read_text(encoding="utf-8"))
+    run_id = manifest["run_id"]
+    statuses, _ = _statuses(run_dir)
+    assert statuses[ids[0]] == "失败" and statuses[ids[1]] == "超时"
+
+    second = FakeWorker()
+    cmd = FakeCommand()
+    assert _invoke_run(
+        _run_args(repo, retry_failed=run_id), command=cmd, spawn_worker=second
+    ) == 0
+    assert second.launched == [ids[0], ids[1]]  # 只重跑失败类单位
+    assert not any(c[:2] == ["droid", "exec"] for c in cmd.calls)  # 复用 manifest 的 model_id，不再解析
+    statuses2, manifest2 = _statuses(run_dir)
+    assert manifest2["run_id"] == run_id  # 结果并入同一 run 目录
+    assert statuses2[ids[0]] == "pass1完成" and statuses2[ids[1]] == "pass1完成"
+    assert all(statuses2[uid] == "pass1完成" for uid in ids[2:])
+
+
+def test_run_max_units_gate_blocks_launch(repo: Path):
+    worker = FakeWorker()
+    assert _invoke_run(_run_args(repo, max_units=2, yes_many=False), spawn_worker=worker) == 1
+    assert worker.launched == []
+
+
+def test_run_model_resolution_fail_fast(repo: Path):
+    class BadDroid(FakeCommand):
+        def __call__(self, args, cwd=None):
+            if args[:2] == ["droid", "exec"]:
+                return review_commits.GitResult(1, "", "nothing useful")
+            return super().__call__(args, cwd)
+
+    worker = FakeWorker()
+    assert _invoke_run(_run_args(repo), command=BadDroid(), spawn_worker=worker) == 1
+    assert worker.launched == []
