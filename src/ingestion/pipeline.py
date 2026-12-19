@@ -138,6 +138,8 @@ class IngestionResult:
         chunks: 产出并写入的 chunk 数。
         images: 成功登记到 ImageStorage 的图片数（缺文件的图片跳过不计）。
         written: 向量库返回的写入记录数（``UpsertSummary.written``）。
+        ocr_fallback: 本次 load 阶段 OCR 兜底发生降级（OF3，OCR_FOLLOWUPS_SPEC
+            §3.4）；跳过路径恒为 ``False``。
         trace_id: 本次摄取的 trace 标识（跳过路径也有 trace）。
         elapsed_ms: 总耗时（毫秒，保留 3 位小数）。
         error: 预留字段（成功/跳过恒为 None；失败信息在异常上）。
@@ -150,6 +152,7 @@ class IngestionResult:
     chunks: int = 0
     images: int = 0
     written: int = 0
+    ocr_fallback: bool = False
     trace_id: str = ""
     elapsed_ms: float = 0.0
     error: str | None = None
@@ -163,6 +166,7 @@ class IngestionResult:
             "chunks": self.chunks,
             "images": self.images,
             "written": self.written,
+            "ocr_fallback": self.ocr_fallback,
             "trace_id": self.trace_id,
             "elapsed_ms": self.elapsed_ms,
             "error": self.error,
@@ -326,6 +330,8 @@ class IngestionPipeline:
                     )
             self._logger.info("loaded %s: %d chars, %d images", source, len(document.text), image_count)
             self._emit_progress(on_progress, STAGE_LOAD, 1, 1)
+            # OF3：fallback 降级随结果透出（skip/失败路径不走此处）。
+            ocr_fallback_used = bool(ocr_details.get("fallback_used")) if ocr_details is not None else False
 
             # ---- 阶段 3：split（+ collection 元数据标记） ----
             with self._stage(STAGE_SPLIT, source):
@@ -436,6 +442,7 @@ class IngestionPipeline:
                 chunks=len(chunks),
                 images=images_persisted,
                 written=written,
+                ocr_fallback=ocr_fallback_used,
                 trace_id=trace.trace_id,
                 elapsed_ms=elapsed_ms,
             )

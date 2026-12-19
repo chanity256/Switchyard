@@ -136,6 +136,8 @@ class FileOutcome:
     chunks: int = 0
     images: int = 0
     written: int = 0
+    #: OF3：本次摄取发生 OCR fallback 降级（仅 success 可能 True）。
+    ocr_fallback: bool = False
     trace_id: str = ""
     elapsed_ms: float = 0.0
     error: str | None = None
@@ -148,6 +150,7 @@ class FileOutcome:
             chunks=result.chunks,
             images=result.images,
             written=result.written,
+            ocr_fallback=bool(getattr(result, "ocr_fallback", False)),
             trace_id=result.trace_id,
             elapsed_ms=result.elapsed_ms,
         )
@@ -163,6 +166,7 @@ class FileOutcome:
             "chunks": self.chunks,
             "images": self.images,
             "written": self.written,
+            "ocr_fallback": self.ocr_fallback,
             "trace_id": self.trace_id,
             "elapsed_ms": self.elapsed_ms,
             "error": self.error,
@@ -181,6 +185,8 @@ class IngestSummary:
     chunks: int = 0
     images: int = 0
     written: int = 0
+    #: OF3：发生 OCR fallback 降级入座的文件数（汇总单列，可见性）。
+    degraded: int = 0
     #: 被目录扫描 source_filters 过滤掉的文件数（IR7.4；不出现在逐文件行中）。
     filtered: int = 0
 
@@ -198,6 +204,7 @@ class IngestSummary:
             "chunks": self.chunks,
             "images": self.images,
             "written": self.written,
+            "degraded": self.degraded,
             "filtered": self.filtered,
             "outcomes": [o.to_dict() for o in self.outcomes],
         }
@@ -222,6 +229,7 @@ def aggregate(
         chunks=sum(o.chunks for o in ok),
         images=sum(o.images for o in ok),
         written=sum(o.written for o in ok),
+        degraded=sum(1 for o in ok if o.ocr_fallback),
         filtered=filtered,
     )
 
@@ -534,10 +542,13 @@ def run_ingest(
                     f"(unchanged; use --force to re-ingest)"
                 )
             else:
+                # OF3：降级文件在逐文件成功行追加 ocr=fallback 标记。
+                ocr_mark = " ocr=fallback" if outcome.ocr_fallback else ""
                 emit(
                     f"{prefix} success {file_path}  chunks={outcome.chunks} "
                     f"images={outcome.images} written={outcome.written} "
                     f"trace={outcome.trace_id} ({outcome.elapsed_ms:.1f}ms)"
+                    f"{ocr_mark}"
                 )
         outcomes.append(outcome)
 
@@ -561,6 +572,15 @@ def render_summary(summary: IngestSummary) -> str:
         for outcome in summary.outcomes:
             if outcome.status == "failed":
                 lines.append(f"    - {outcome.path}: {outcome.error}")
+    # OF3：仅在发生降级时追加（degraded == 0 时输出与基线逐字相同）。
+    if summary.degraded:
+        lines.append(
+            f"  degraded: {summary.degraded} "
+            "(ocr fallback; start the ocr sidecar, then run --retry-degraded)"
+        )
+        for outcome in summary.outcomes:
+            if outcome.ocr_fallback:
+                lines.append(f"    - {outcome.path}")
     lines.append(bar)
     return "\n".join(lines)
 
