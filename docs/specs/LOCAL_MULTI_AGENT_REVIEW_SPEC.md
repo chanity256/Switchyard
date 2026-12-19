@@ -1,0 +1,279 @@
+<!-- 规格定位：本地多 Agent 并行代码 review 的编排规格（LMR 系列）。CI 侧 droid-action 自动 review 为 shallow 深度 + BYOK 便宜模型（.github/workflows/droid-review.yml），本规格补齐本地逐任务并行 review：确定性归因引擎按任务 ID 聚合待审 commit → 每个审查单位在独立 git worktree 快照中由 droid exec 无头实例审查（Rex 终端编排、可视监控）→ P0/P1 候选二次验证 → 报告落 logs/reviews/ 供人裁决，裁决结论按 PF 先例写回活跃规格（冻结系列落派生台账）。只新增 scripts/ 编排脚本、离线单测与文档，不改 src/ 业务行为、不改 CI workflow、不改 /review skill 本体。 -->
+
+# 本地多 Agent 并行 Review 规格 (LOCAL_MULTI_AGENT_REVIEW_SPEC)
+
+> **版本**：0.2 — 立项后首轮自审修订（2026-12-19；v0.1 → v0.2 变更见第 10 章）
+>
+> **起源与决策依据**：会话内拍板，**跳过提案**（2026-12-19 会话：用户核对 CI review 与本地 `/review` 的流水线深度差异后，决定以本地逐任务并行 review 补 CI shallow 之短；决策依据见第 1、2 章，原文见 git 历史外的会话记录）。v0.2 的四项裁决（审查单位按任务聚合、仅 P0/P1 二次验证、冻结系列裁决落点、A+B+C 全量修订）同日经用户拍板。review 纪律锚点：根目录 [REVIEW.md](../../REVIEW.md)（三遍扫、P0–P3、最多 5 条 P3）与 [AI_NATIVE_SDLC_SPEC.md](AI_NATIVE_SDLC_SPEC.md) SD2（review 为建议性、P0/P1 必须修复或写明不修理由后才能合并）；本规格只引用其条目名，不复述 checklist 措辞（`tests/unit/test_review_guidelines.py` 锁定 REVIEW.md 与 `.factory/skills/review-guidelines/SKILL.md` 逐字一致，转述有漂移风险）。
+>
+> **基线**：立项时分支 `feat/of-ocr-followups` @ `c3312a8`（OF 系列已收口冻结 34 号，尚未合入 `fork/main`）；实现分支 `feat/lmr-spec` 待 OF 合入后自更新的 `fork/main` 开出。CI review 现状 `review_depth: shallow` + BYOK `custom:deepseek-v4.1-flash-0`；本机 droid CLI 已确认 `exec` 支持 `-m` / `-f` / `-o json|stream-json` / `--cwd` / `--only-tools` / `--no-cloud-sync` / `-r`，默认只读；Rex CLI 1.0.1 已确认 `new/run/events/capture/block call` 与 `program_status_changed` 事件（实测仅观察到 `working` 状态，终态以进程退出为准，见 §3.3）。
+>
+> **日期**：2026-12-19
+>
+> **关联**：[../frozen/34_OCR_FOLLOWUPS_SPEC_frozen.md](../frozen/34_OCR_FOLLOWUPS_SPEC_frozen.md)（LMR4 试运行首实例的审查对象：OF1–OF4、OF6 共 5 个审查单位 / 6 个 commit）；[../frozen/33_PAGEINDEX_FOLLOWUPS_SPEC_frozen.md](../frozen/33_PAGEINDEX_FOLLOWUPS_SPEC_frozen.md)（裁决写回的先例：PF 审查发现记 12.1/12.2、派生 PF3.x/PF4.x 修复任务）；[../frozen/22_MULTI_SIDECAR_MANAGEMENT_SPEC_frozen.md](../frozen/22_MULTI_SIDECAR_MANAGEMENT_SPEC_frozen.md)（注册表驱动编排的脚本风格先例）；[../../.agents/plans/README.md](../../.agents/plans/README.md)（per-task plan 格式）
+
+## 目录
+
+- 1 项目概述（结论速览、背景与动机、前置决策）
+- 2 核心目标与范围（In Scope / Out of Scope）
+- 3 技术选型与模块设计（三层架构、归因引擎、编排层、执行层与模型策略、报告与裁决流、运行目录与重跑、失败处理、安全边界）
+- 4 测试方案
+- 5 任务排期与进度
+- 6 验收清单
+- 7 实现合入后的回写清单
+- 8 隐私注记
+- 9 LMR4 试运行记录与裁决（试运行后填写）
+- 10 变更记录
+
+（模板必备章节映射：§1=概述与决策依据，§2=In/Out of Scope，§3=选型与架构，§4=测试方案，§5=任务表，§6=验收清单；§7/§8 为推荐章节；§9/§10 为本规格追加章节。章节编号只追加不重排。）
+
+## 1 项目概述
+
+### 1.1 结论速览
+
+- **做什么**：一条本地并行 review 管线。归因引擎从指定 commit 范围（默认 `fork/main..HEAD`，可 `--range` 覆盖）中，按 commit 标签把代码类 commit 聚合到「任务表状态为已完成」的任务下，形成**审查单位**（一个任务 = 一个单位，可含多个 commit）；每个单位在独立的 detached git worktree 快照中启动一个 `droid exec` 无头实例（逐实例指定模型，默认 OpenCode BYOK 的 DeepSeek flash），Rex 为每个运行中的单位开一个终端 tab 作可视监控；P0/P1 候选再经一次验证实例复核；结果聚合成单一人读 `report.md`。
+- **给谁用**：分支作者（人读报告做裁决）与后续任何遵循「commit 带 `[任务ID]` 标签 + 规格任务表」约定的系列。归因引擎与系列无关，OF 只是首个验收实例。
+- **不做什么**：不改 CI（droid-review.yml 维持 shallow）、不改 `src/` 业务代码、报告原文不进 docs/、归因不使用大模型判断、不自动修复代码。
+
+### 1.2 背景与动机
+
+CI 的 droid-action 自动 review 已实测具备两遍流水线（`action.yml` 的 `review_candidates_path` / `review_validated_path` 即 pass 1/2）与 `review_depth: deep` 预设，但本仓库 `droid-review.yml` 为控费主动选用 `review_depth: shallow` + BYOK `custom:deepseek-v4.1-flash-0`。本地 `/review` 的完整流水线（并行分组 reviewer + additions auditor + 仓库规范 reviewer + 验证）只在交互会话可用，且审的是整段分支 diff。两者评审规范同源（同一份 `review-guidelines` checklist），差距在执行深度、审查粒度与模型。
+
+本规格把「逐任务、带验证的并行 review」沉淀为可重复执行的本地管线，裁决产物回流规格排期，与仓库既有的 spec 驱动开发节奏同构（PF 先例：审查发现记 12.1/12.2、派生 PF3.1–PF4.2 修复任务进任务表）。**深度定位**（v0.2 修正）：每个审查单位是「单 agent 三遍扫 + P0/P1 二次验证」，不等同于交互 `/review` 的多 reviewer 并行深度；并行发生在审查单位之间，不在单位内部。
+
+### 1.3 前置决策
+
+| # | 决策 | 结论 | 状态 |
+|---|------|------|------|
+| D1 | 报告存放位置 | `logs/reviews/<run_id>/`（`.gitignore` 第 96 行已忽略 `logs/`；run_id 规则见 §3.6）；报告原文不入 docs/（docs/ 受 MOC 登记与坏链守卫治理，运行期报告入库会污染索引）；可持久记录 = 裁决结论写回规格或派生台账（§3.5） | 用户已拍板（2026-12-19） |
+| D2 | review 模型 | 默认 displayName `oc-deepseek-v4.1-flash`（OpenCode BYOK），运行时解析为 `custom:<displayName>-<index>`，解析不到即 fail-fast（不硬编码 index，`customModels` 顺序变化不致误指）；逐实例可经 `--model` 换任何内置 / custom 模型。**LMR0 必须先做单实例鉴权冒烟**：CI 侧对 OpenCode Go 注入了 `x-opencode-session` 头，本机条目走 `/anthropic` 路径且无该头；冒烟失败时由用户在「给本机条目补头」与「默认改用 `custom:deepseek-flash-0` 直连」之间裁决并回填本行 | 用户已拍板（2026-12-19）；鉴权冒烟待 LMR0 |
+| D3 | 执行形态 | `droid exec` 无头模式，prompt 经 `-f <文件>` 传入（不走 argv，避免反引号、`|`、引号被二次解析）；输出经 `-o stream-json` 落文件；不走 TUI `/review`（审整段分支 diff 无法圈定任务、`/model` 写全局 settings 有并行互踩风险） | 会话讨论采纳，LMR0 终裁 |
+| D4 | 审查单位与圈定规则 | **按任务 ID 聚合**（v0.2 用户拍板）：范围内 commit 经标签归入任务 → 任务在注册表中状态为已完成 → 单位内只收代码类 commit（类型 ∈ {feat, fix, refactor, perf, test}），至少含一个代码类 commit 的任务才成为审查单位；docs/chore/ci/style 类 commit 不进单位，在 dry-run 中列「已排除」。范围默认 `fork/main..HEAD`（运行前 `git fetch fork`），`--range <a>..<b>` 覆盖；`origin` 实测指向 jerry-ai-dev 另一仓库，不可用作基线 | v0.2 用户拍板（审查单位）；类型集与范围参数 LMR0 终裁 |
+| D5 | 归因是否用大模型 | 否。归因为纯规则解析（可复现、可审计、零 token）；无标签或标签不可解析的代码类 commit 列「未归属」，系列级标签（如 `[PI]`）列「待指派」，均提示人工裁决，绝不静默纳入或跳过；LLM 不拥有归因决定权 | 会话讨论采纳，LMR0 终裁 |
+| D6 | 并发上限 | 同时运行 ≤ 4 个实例（pass 1 与验证实例共用槽位；10 CPU / 24 GB 本机余量）。实例结束即释放槽位，下一个单位**新开 tab**（运行程序的 tab 随程序退出关闭，不存在「复用 pane」） | 会话讨论采纳，LMR0 终裁 |
+| D7 | review 纪律引用方式 | 只引用 REVIEW.md 条目名与 SD2 纪律，不复述 checklist；报告语言用中文（severity 标签、路径、代码除外） | 会话讨论采纳，LMR0 终裁 |
+| D8 | 审查快照 | 每个单位在 `git worktree add --detach <临时目录> <单位最后一个 commit>` 建的快照中运行（`--cwd` 指向它），prompt 列出单位内各 commit 的 sha，要求以 `git show <sha>` 为 diff 来源；快照位于仓库外临时目录，运行结束 `git worktree remove` + `git worktree prune`。不在主工作树运行（主工作树是 HEAD 加未提交改动，审早期 commit 会读到后续代码） | v0.2 采纳，LMR0 终裁 |
+| D9 | 二次验证 | **仅 P0/P1 候选**进入验证（v0.2 用户拍板）：pass 1 有 P0/P1 候选的单位，再起一个验证实例（同一快照、同一模型），逐条输出 `confirmed / rejected / downgraded(P<n>)` 与理由；rejected 进报告附录，downgraded 按新级别入正文；P2/P3 不验证，报告中标「未验证」 | v0.2 用户拍板 |
+| D10 | 冻结系列的裁决落点 | 审查对象属已冻结系列时，冻结规格不回写；裁决记录与需修复项写入派生台账 `docs/backlog/<topic>-followups_backlog.md`（docs-governance 的派生台账流转）。LMR4（OF 实例）特例：裁决作为 LMR 验收留档写入本规格第 9 章，需修复项另开 backlog 提案（v0.2 用户拍板） | v0.2 用户拍板 |
+| D11 | 结构化输出 | 模型在最终回复末尾输出一个 ```` ```lmr-findings ```` 围栏的 JSON 块（schema 见 §3.4）；空数组即 LGTM。取代 v0.1 的 `|` 分隔行格式（描述与代码片段常含 `|`，不可解析） | v0.2 采纳，LMR0 以真实输出终裁 |
+| D12 | 运行后端 | 编排层经可注入 runner 抽象：`rex`（默认，可视监控）与 `subprocess`（无 Rex 的机器、离线单测、CI 不可用 Rex 时的退路），两者运行同一个 worker 子命令，产物格式一致 | v0.2 采纳 |
+
+## 2 核心目标与范围
+
+### 2.1 In Scope
+
+| 模块 | 名称 | 优先级 | 一句话目标 |
+|------|------|--------|-----------|
+| `scripts/review_commits.py` | 归因引擎 | P0 | 从 commit 范围与规格任务表（specs/ + frozen/）确定性产出审查单位清单（纯函数，dry-run 供人确认） |
+| `scripts/review_commits.py` | 编排器（rex / subprocess runner） | P0 | 建快照、按槽位并发启动 worker、记录事件流、以产物文件判定完成、超时与失败处理、清理快照 |
+| `scripts/review_commits.py` | worker 子命令 | P0 | 在 pane 内运行单个单位：调 `droid exec`、实时打印进度、原始输出落盘、超时终止、写退出状态 |
+| `scripts/review_commits.py` | 验证遍 | P1 | 对 P0/P1 候选起验证实例并合并结论（D9） |
+| `scripts/review_commits.py` | 报告聚合器 | P0 | 解析结构化输出、去重、稳定 ID、生成单一人读 report.md |
+| 流程约定 | 裁决写回 | P1 | 人读报告 → 裁决 → 写回活跃规格或派生台账（D10） |
+
+实现约束：脚本只用 Python 标准库（不新增依赖、不进 `pyproject.toml` 依赖组）；离线单测 `tests/unit/test_review_commits.py` 在主 venv 的 `pytest tests` 中运行（零网络、不调真实 rex / droid）。
+
+### 2.2 Out of Scope
+
+- **CI 不动**：`droid-review.yml` 维持 shallow + BYOK；其深度升级（`review_depth: deep`）另行裁决，不在本规格。
+- **不改 `/review` skill 本体与 `REVIEW.md`/`review-guidelines` checklist**（锁定测试约束，见 §4）。
+- **不改 `src/` 业务代码与配置默认值**；不改用户全局 `~/.factory/settings.json`（D2 鉴权补头若需要，由用户自行裁决与操作）。
+- **报告原文不入库**：不新增 `docs/reviews/` 目录（D1）；`logs/` 下产物随 `.gitignore` 天然排除。
+- **归因不做 LLM 语义判断**（D5）；不处理跨仓库 / 非 conventional commit 的历史归因。
+- **不自动修复**：review 实例只读，派生修复任务按正常开发流程另做。
+- **不做单位内多 reviewer 并行**（交互 `/review` 的分组 reviewer 形态）；如需更深，另行立项。
+- **AGENTS.md 的 fork/origin remote 描述过时问题**（实测 `origin` ≠ 上游）另行 docs 小 PR 修正，与本规格解耦。
+
+## 3 技术选型与模块设计
+
+### 3.1 三层架构
+
+```mermaid
+flowchart LR
+    A["归因引擎（纯规则）<br/>git log 范围 + specs/frozen 任务表"] -->|dry-run 审查单位清单| H{"人工确认"}
+    H -->|批准| W["每单位建 detached worktree 快照"]
+    W --> B["编排器（≤4 槽位）<br/>rex run 新 tab / subprocess"]
+    B --> C["worker：droid exec -f prompt<br/>-o stream-json，只读"]
+    C -->|raw.jsonl + exit.json| D["findings.json"]
+    D -->|有 P0/P1| V["验证实例<br/>confirmed / rejected / downgraded"]
+    D --> E["聚合器<br/>去重 + 稳定 ID + report.md"]
+    V --> E
+    E --> F["人读裁决<br/>fix-now / fix-later / won't-fix"]
+    F --> G["写回活跃规格<br/>或派生台账（冻结系列）"]
+```
+
+选型理由（对比被否方案）：CI droid-action（不可圈定任务、shallow 锁定在 workflow）、TUI `/review`（审整段分支 diff、并行互踩全局 settings，见 D3）被否；纯 subprocess 无终端可视面作为 D12 的退路保留而非默认。Rex + worker + `droid exec` 组合满足「pane 内可视」「逐实例模型」「只读安全」「产物可机读」四个约束；完成判定以产物文件为准，不依赖终端屏幕内容。
+
+### 3.2 归因引擎（series 无关）
+
+锚点是仓库三大既有约定：① commit subject 带 `[<任务ID>]` 标签；② 规格任务表（任务 ID + 状态）位于 `docs/specs/*.md`（进行中）或 `docs/frozen/*_frozen.md`（已冻结）；③ 分支名 `feat/<series>-<task>`。
+
+算法（全部纯函数，git 调用经注入）：
+
+1. **定范围**：默认先 `git fetch fork`（`--no-fetch` 跳过），范围 `fork/main..HEAD`；`--range <a>..<b>` 覆盖。基线 ref 不存在即 fail-fast；解析后的 base/head sha 写入 manifest。
+2. **建任务注册表**：解析 `docs/specs/*.md` 与 `docs/frozen/*_frozen.md` 中的任务表 → `{任务ID: (状态, 规格路径, 是否冻结)}`。frozen/ 只用于归因，写回规则见 §3.5。
+   - **任务表识别**：表头同时含「编号」（或「任务」/「ID」）与「状态」列的 Markdown 表格。
+   - **单元格切分**：按 `|` 切分时跳过反引号行内代码内的 `|` 与转义 `\|`，避免错列。
+   - **同一任务 ID 出现在多个文件**：标「注册冲突」，该任务不自动成单位，列入 dry-run 待人工裁决。
+3. **解析标签**：取 subject 中 conventional 前缀之后的第一个 `[...]` 块，按 `/` 与 `,` 拆分元素，逐元素归类：
+   - 任务 ID：`^[A-Z]{1,4}\d+(\.\d+)*[a-z]?$`（如 `OF2`、`SD4.2`、`PI0.4a`）。
+   - 范围：`^([A-Z]+)(\d+)-\1?(\d+)$` 展开为同级连续编号（`[WR1-WR4]` → WR1–WR4；`[SPE1-SPE2]` → SPE1、SPE2）。
+   - 系列级：`^[A-Z]{2,4}$`（如 `[PI]`、`[PF]`）→「待指派」，不自动归入任何任务。
+   - 其他（如小写 `[eval]`）→ 非任务标签，commit 列「未归属」。
+   - 子编号回退：注册表无 `SD4.2` 而有 `SD4` 时归入 `SD4`，dry-run 标注「父任务匹配」。
+4. **状态归一化**：去掉首尾空白、前导 `✅` / `[x]` / `[ ]`，截取第一个全角或半角括号前的文本。完成集合 = {`已完成`, `已交付`} 加勾选的 `[x]`；其他值视为未完成；无法识别的值（非完成集合也非常见未完成词）在 dry-run 中告警。例：`已完成（2026-12-19，Fix-Rounds: 1）` → 已完成。
+5. **类型过滤与聚合**（D4）：类型经 subject 前缀 `<type>(` 或 `<type>:` 解析。代码类 {feat, fix, refactor, perf, test} 归入对应任务；其他类型列「已排除」。一个 commit 带多个任务标签时归入每个对应单位，dry-run 标「共享 commit」，聚合器按指纹去重（§3.5）。
+6. **单位成形**：任务状态已完成且含 ≥1 个代码类 commit → 一个审查单位，快照 = 单位内拓扑序最后一个 commit。单位内 commit 可不连续（中间夹其他任务的 commit），prompt 明确只审所列 sha，快照中其他代码仅作上下文。
+7. **增量**：读取既往 `logs/reviews/*/manifest.json`，对 (任务ID, 有序 commit sha 集合, 模型) 已有成功结果的单位默认标「已审过（run_id）」并跳过；`--force` 重审。
+
+输出：审查计划 `[{unit_id, task_id, commits:[{sha, type, subject}], snapshot_sha, spec_path, spec_frozen, model}]` + dry-run 文本清单，分区列出：审查单位（含归因依据与 diff 行数）、已审过、未归属、待指派、注册冲突、已排除、状态告警；末尾给出实例数估计（单位数 × 1，加有 P0/P1 时的验证实例上限）。人工确认后才进入编排（D5 的兜底：任何归因错误在花 token 前被拦下）。`--max-units`（默认 8）超出时要求显式 `--yes-many`。
+
+### 3.3 编排层（rex / subprocess runner）
+
+worker 子命令是唯一的执行单元，两种 runner 都只负责「在某处启动 worker」：
+
+```bash
+# 1. 建或复用 session（session 名带 run_id，避免与其他运行撞名）
+rex new "lmr-<run_id>" -c "$REPO" --json                 # 记 .session_id
+# 2. 先启动事件记录（必须早于第一个 tab），只作可视与留档，不作完成判定
+rex events -s "$sess" --json >> logs/reviews/<run_id>/events.jsonl &
+# 3. 每个空闲槽位新开一个 tab，运行 worker
+rex run -s "$sess" -c "$REPO" --label "<任务ID>" --focus=false --json \
+  -- python scripts/review_commits.py worker --run-dir logs/reviews/<run_id> --unit <unit_id>
+```
+
+- **worker 职责**：调用 `droid exec`（参数见 §3.4），把 `-o stream-json` 的事件流原样写入 `units/<unit_id>/raw.jsonl`，同时向终端打印可读进度（这是 pane 的可视内容）；stderr 写 `stderr.log`；超时（`--timeout`，默认 20 分钟）终止子进程；最后写 `exit.json`（`exit_code` / `timed_out` / `duration_s` / 用量信息若输出中提供）。
+- **完成判定**：编排器轮询 `exit.json` 的出现（间隔数秒），以它为唯一真相。`program_status_changed` 实测只见 `working` 状态，无文档化终态，不作判定依据。
+- **pane 生命周期**：worker 退出后 tab 随之关闭；数据已在文件中，无需 `rex capture`。不用 `--keep-open`（死 pane 不可输入）。排障时 `--hold` 让 worker 结束前等待回车，保留 tab 供人查看；`rex capture -b <block> --trim --unwrap` 仅作人工排障手段。
+- **启动失败**：`rex run` 返回非零或 30 秒内未出现 `units/<unit_id>/started` 标记 → 该单位记「启动失败」，释放槽位。
+- **subprocess runner**：同一 worker 命令以子进程并发运行（无可视面），用于无 Rex 环境与离线单测。
+- `--env` 不传任何密钥（Rex 明示其值随终端保存）；`rex send` 仅保留给人工插话场景，不在主链路。
+
+### 3.4 执行层与模型策略
+
+- **只读与最小权限**：`droid exec` 不带 `--auto`（只读）；`--only-tools` 白名单限制为读取、检索与只读 shell 类工具（具体工具名与「只读模式下能否执行 `git show`」于 LMR0 实测后锁定）；默认加 `--no-cloud-sync`（会话不同步至 Factory 云，见 §8），可经 `--cloud-sync` 显式开启。
+- **命令形态**：`droid exec -m <解析后的模型 id> -r <effort> --cwd <快照目录> --no-cloud-sync --only-tools <白名单> -o stream-json -f <prompt 文件>`。`-r` 默认 `high`（DeepSeek 默认值），可配置；所有实际参数写入 manifest。
+- **模型解析**（D2）：`--model` 接受 displayName 或完整 id；displayName 从 `droid exec --help` 的可用模型列表解析，**不读取** `~/.factory/settings.json`（该文件含明文 apiKey）；找不到或多重匹配即 fail-fast。
+- **pass 1 prompt 模板**（落盘为 `units/<unit_id>/prompt.md`，模板 sha256 写 manifest）：
+  - 审查对象：任务 `<任务ID>`（规格 `<spec_path>` 中该任务行原文），commit 列表 `<sha> <subject>`，以 `git show <sha>` 为 diff 来源；快照中其他代码仅作上下文，不对未列出的 commit 提发现。
+  - 方法：按 REVIEW.md 三遍扫（bugs → security → 与 docs/frozen 规格的一致性），P0–P3，最多 5 条 P3。
+  - 边界：不读 `.env*`、`~` 下任何文件、`data/`、`logs/`；不修改文件；不在输出中复述任何密钥或令牌。
+  - 输出：最终回复末尾一个 ```` ```lmr-findings ```` 围栏 JSON 数组，元素字段 `severity`（`P0`–`P3`）、`title`、`file`、`line`（整数或 null）、`commit`、`description`、`rule_source`（REVIEW.md 条目名或规格条款）、`suggested_fix`；描述类字段用中文；无发现输出 `[]`。
+- **验证 prompt**（D9）：输入为该单位 pass 1 的 P0/P1 候选 JSON 与同一 commit 列表；要求逐条复现论证，输出 ```` ```lmr-validation ```` 围栏 JSON：`{candidate_index, verdict: confirmed|rejected|downgraded, new_severity, reason}`。
+- **会话存储**：droid 会话按 uuid 落 `~/.factory/sessions/`，多实例并发不互踩（已实测确认）。**并行实例不得依赖 TUI `/model`**（写全局 settings 互踩）。
+
+### 3.5 报告与裁决流
+
+三层（D1）：
+
+1. **机器层**：每单位 `findings.json`（解析自 `raw.jsonl` 最后一个 `lmr-findings` 块）与 `validation.json`；每条发现附 `fingerprint` = sha1(任务ID + 规范化文件路径 + 规范化标题) 前 8 位。
+2. **人读层**：聚合器生成**单一** `report.md`：
+   - **运行信息**：run_id、范围与 base/head sha、模型 id、`-r`、droid 与 rex 版本、prompt 模板 sha256。
+   - **总览表**：每单位一行，含 commit 数、P0–P3 计数、状态（`LGTM` / `需修复` / `失败` / `超时` / `解析失败` / `启动失败`）、原始输出路径。失败类单位不得静默缺失。
+   - **发现正文**：全局按 P0→P3 排序；每条带稳定 ID `R-<任务ID>-NN`、`rule_source`、验证状态（已确认 / 已降级 / 未验证）、空白「裁决」列。
+   - **去重**：同指纹或同文件且行号相距 ≤3 且同级别的发现合并，保留最高级别并列出所有来源单位。
+   - **P3 上限**：按单位截断至 5 条（REVIEW.md 口径），超出条数在该单位行注明。
+   - **稳定 ID 跨运行保持**：同指纹在既往运行中已分配的 ID 沿用，新指纹在该任务下顺延编号。
+   - **附录**：验证 rejected 的候选及理由、未归属 / 待指派 commit 清单。
+   - 语言中文（D7）；写盘前对 findings 与 report 做密钥模式脱敏扫描（如 `sk-` 前缀、`apiKey`、`Bearer`），命中即替换并在报告头告警。
+3. **裁决层**：人读后在报告「裁决」列逐条标记 `fix-now / fix-later / won't-fix(理由)`，再按单位的 `spec_frozen` 写回：
+   - **活跃规格**（`docs/specs/`）：新增或追加「Code Review 发现与裁决」节 + 任务表派生修复任务（子编号 `[<任务ID>.x]`，PF 先例）；won't-fix 理由记在该节，这是 SD2「P0/P1 不修必须写明理由」的落地位置。写回目标是每个单位自己的 `spec_path`，不按当前分支推断（一个分支可跨系列）。
+   - **冻结规格**（`docs/frozen/`）：不回写（D10）；裁决与需修复项写入派生台账 `docs/backlog/<topic>-followups_backlog.md`，按 docs-governance 同步 MOC 与 backlog/README。LMR4 特例见第 9 章。
+
+闭环：派生修复任务完成后，其 commit 带 `[<任务ID>.x]` 标签，按 §3.2 进入下一轮审查范围。
+
+### 3.6 运行目录与 manifest
+
+- **run_id**：`<YYYYMMDD-HHMMSS>-<分支名 slug>`；同日多次运行不互相覆盖。
+- **目录布局**：`logs/reviews/<run_id>/` 下含 `manifest.json`、`events.jsonl`、`report.md`、`units/<unit_id>/{prompt.md, raw.jsonl, stderr.log, exit.json, findings.json, validate-prompt.md, validate-raw.jsonl, validation.json}`。
+- **manifest 字段**：run_id、range、base/head sha、审查计划、模型 id 与 displayName、`-r`、实际 droid 参数、droid 与 rex 版本、prompt 模板 sha256、各单位状态、开始与结束时间。
+- **快照目录**：位于 `$TMPDIR/lmr/<run_id>/<unit_id>`（仓库外），运行结束（含失败与 Ctrl-C）统一 `git worktree remove --force` + `git worktree prune`；`--keep-worktrees` 仅供排障。
+
+### 3.7 失败处理
+
+| 情况 | 判定 | 处理 |
+|------|------|------|
+| 非零退出 | `exit.json.exit_code != 0` | 单位记「失败」，保留原始输出 |
+| 超时 | worker 计时超 `--timeout` | 终止子进程，记「超时」 |
+| 无结构化块或 JSON 非法 | 解析 `raw.jsonl` 失败 | 记「解析失败」，原文路径入总览表 |
+| 启动失败 | §3.3 | 记「启动失败」 |
+| 验证实例失败 | 同上 | 相关 P0/P1 保留原级别，标「验证失败」 |
+| 用户中断（Ctrl-C） | 信号 | 终止全部 worker、清理快照、manifest 记为中断 |
+
+不自动重试；`--retry-failed <run_id>` 只重跑该运行中失败类单位，结果并入同一 run 目录。
+
+### 3.8 安全边界
+
+- **工具面**：只读 + `--only-tools` 白名单（§3.4），prompt 明示禁读路径；脱敏扫描作最后防线（§3.5）。
+- **快照隔离**：快照只含已提交内容，不含主工作树的未提交改动与未跟踪的 `.env-*` 文件（`.env-*` 未入库）。
+- **成本**：dry-run 显示实例数估计与各单位 diff 行数；`--max-units` 门控（§3.2）；单次运行的实际用量若 `-o` 输出提供则记入 manifest。
+
+## 4 测试方案
+
+- **离线确定性**：归因引擎为纯函数，单测构造临时 git fixture（`git init` + 受控 commit 序列 + 临时 specs/ 与 frozen/ 规格文件），覆盖：
+  - 标签解析：单任务、子编号 `SD4.2`、字母后缀 `PI0.4a`、范围 `WR1-WR4`、斜杠多标签 `MRI1/MRI5`、系列级 `[PI]`、小写 `[eval]`、无标签；
+  - 状态归一化：带括号后缀与 `Fix-Rounds`、`✅`、`[x]`/`[ ]`、未知值告警；
+  - 任务表解析：行内代码含 `|`、转义 `\|`、非任务表不误识别、同 ID 跨文件注册冲突；
+  - 聚合：同任务多 commit 不连续、test 类型 commit 归入、docs 类型排除、共享 commit、子编号回退父任务；
+  - 范围：`--range` 覆盖、基线缺失 fail-fast、增量跳过与 `--force`。
+  零网络、零真实模型。
+- **编排器与 worker 注入 fake**：rex / droid / git 命令经可注入 runner 抽象；单测以 fake runner 与 fake droid（写预置 `raw.jsonl` 与退出码）验证：命令拼装（含 `-f`、`--cwd`、`--no-cloud-sync`、`--only-tools`）、槽位上限与新开 tab、以 `exit.json` 判定完成、超时终止、启动失败、Ctrl-C 清理、快照 add/remove 调用成对。
+- **聚合器与验证合并**：固定 JSON 输入 → 断言结构化块提取（取最后一个、非法 JSON 记解析失败）、去重规则、P0→P3 排序、跨运行稳定 ID 沿用、P3 截断提示、验证 confirmed/rejected/downgraded 合并、附录完整、失败类单位出现在总览表、脱敏替换。
+- **真实运行门控**：LMR0 鉴权冒烟与 LMR4 端到端为人工触发的真实模型运行（花 token），不进 `pytest tests`（对齐 evals 先例）；验收以人工留档为准。
+- **既有测试语义（不得破坏）**：`test_review_guidelines.py`（checklist 逐字锁定）、`test_docs_links.py`（坏链与 MOC 登记）、`test_skill_mirrors.py`；本规格不改上述测试与其锁定的文件。
+
+## 5 任务排期与进度
+
+| 编号 | 任务 | 验收标准 | 状态 |
+|------|------|----------|------|
+| LMR0 | 前置裁决、能力实测与基线留档 | ① D3–D12 终裁落表；② droid 能力实测留档：默认模型单实例鉴权冒烟（D2，失败则按 D2 裁决回填）、`-f` + `-o stream-json` + `--cwd` + `--no-cloud-sync` + `--only-tools` 组合可用、只读模式下 `git show` 可执行性、stream-json 中最终消息与用量字段位置；③ rex 实测：tab 随程序退出关闭、`events` 状态值清单；④ 手工按 §3.2 规则推演 OF 分支，预期 5 个审查单位 / 6 个 commit（OF1 `82c0215`、OF2 `404ad09`、OF3 `8caa525`、OF4 `aaab5b9`、OF6 `43a0dc7` + `5460a4a`），OF5 与其余 docs commit 列「已排除」 | 待开始 |
+| LMR1 | 归因引擎实现 + 离线单测 | 先写 `.agents/plans/LMR1.md`；§4 归因用例全绿；`--dry-run` 分区输出含归因依据与实例数估计；基线缺失 fail-fast | 待开始 |
+| LMR2 | 编排器 + worker（rex / subprocess runner） | 先写 `.agents/plans/LMR2.md`；fake runner 单测全绿；真实 rex 起 1 个单位 → worker 运行 → `exit.json` 判完成 → 快照清理，人工冒烟通过 | 待开始 |
+| LMR3 | 验证遍 + 报告聚合器 | 先写 `.agents/plans/LMR3.md`；§4 聚合与验证合并单测全绿；report.md 含运行信息 / 总览表（含失败类状态）/ 稳定 ID / rule_source / 验证状态 / 附录 | 待开始 |
+| LMR4 | OF 实例端到端试运行（花 token，人工触发） | dry-run 与 LMR0 推演一致并经人确认 → ≤4 并发实跑 5 个单位（含 P0/P1 验证）→ report.md 产出 → 裁决逐条写入第 9 章，需修复项另开 backlog 提案（D10）；不写回已冻结的 34 号 | 待开始 |
+| LMR5 | 回写与收口准备 | §7 回写清单逐项核对；全量禁网 pytest 全绿；`check_redlines.py` 0 违规；`git worktree list` 无残留 | 待开始 |
+
+依赖顺序：LMR0 → LMR1 → LMR2 → LMR3 → LMR4 → LMR5（LMR2/LMR3 可在 LMR1 后并行）。LMR4 的范围参数：OF 尚未合入时 `--range fork/main..fork/feat/of-ocr-followups`；已合入时 `--range <OF 合并 commit>^1..<OF 合并 commit>^2`。
+
+## 6 验收清单
+
+- [ ] `--dry-run` 对 LMR4 范围输出的审查单位清单与 LMR0 手工推演一致（含已排除、未归属、待指派分区）
+- [ ] 归因引擎、编排器与 worker（fake）、验证合并与聚合器离线单测全绿，零网络零真实模型
+- [ ] LMR4 端到端：并发实跑完成，每个单位在独立快照中运行，产出单一 report.md，格式符合 §3.5
+- [ ] 失败、超时、解析失败的单位在总览表中可见，不静默缺失
+- [ ] 裁决记录写入第 9 章，P0/P1 发现均已修复或写明不修理由（SD2 纪律）；需修复项已有 backlog 提案
+- [ ] 报告与中间产物全部位于 `logs/reviews/`；`git worktree list` 无残留；实现分支 `git status` 干净（不误入库）
+- [ ] 全量禁网 pytest 全绿、红线检查 0 违规、文档守卫全绿
+
+## 7 实现合入后的回写清单
+
+- `docs/MOC.md`：specs/ 分区索引与文档谱系表（**立项时已同步，v0.2 已更新描述**；任务状态回填走分区索引说明，不进 AGENTS.md）。
+- 根目录 `README.md`「开发文档」导航表：specs 行（**立项时已同步，v0.2 已更新描述**）。
+- `docs/reference/USAGE_GUIDE.md`：LMR1–LMR3 合入后补「本地并行 review」用法小节（dry-run、`--range`、`--retry-failed`、`--hold` 排障）。
+- LMR4 产生的 backlog 提案：按 docs-governance 登记 MOC 与 backlog/README「当前候选」。
+- 冻结时：按 docs-governance 分配冻结编号（当时 frozen/ 最大编号 +1，当前最大 34）、补冻结记录头、`AGENTS.md`「开发文档参考」新增必读条目（仅冻结时，活跃期不加）。
+- `scripts/ingest.py` 双登记 drift guard 不涉及（无摄取扩展名变更）。
+
+## 8 隐私注记
+
+- **外发边界**：审查 prompt 与 agent 读取的代码经 droid CLI 外发至模型端点（默认 OpenCode BYOK 的 DeepSeek）。droid 默认会把会话同步到 Factory 云，本管线默认加 `--no-cloud-sync` 关闭；用户显式 `--cloud-sync` 时外发面增加 Factory。
+- **敏感文件**：快照只含已提交内容（`.env-*` 未入库）；prompt 禁读 `.env*`、`~`、`data/`、`logs/`；`--only-tools` 白名单限制工具面；模型解析不读取含明文 apiKey 的 `~/.factory/settings.json`；输出写盘前做密钥模式脱敏（§3.5）。
+- **本地落盘**：报告、原始输出与事件流仅落 `logs/reviews/`（gitignored），不出本机；Rex 终端滚动缓冲中的可视内容同样只在本机；`--env` 不传密钥。
+- **默认关闭策略**：整条管线为显式人工触发（dry-run 确认门 + `--max-units` 门控），无任何自动定时或 CI 内默认执行。
+
+## 9 LMR4 试运行记录与裁决
+
+（LMR4 执行后填写：运行 run_id、范围与 base/head sha、模型与参数、各单位状态与用时、发现清单摘要（稳定 ID、级别、验证状态）、逐条裁决 `fix-now / fix-later / won't-fix(理由)`、需修复项对应的 backlog 提案链接。报告原文不复制到本章，只记裁决结论与必要摘要。）
+
+## 10 变更记录
+
+- **v0.2（2026-12-19）**：立项后首轮自审修订。
+  - 归因：注册表纳入 `docs/frozen/`；补标签语法（子编号、字母后缀、范围、斜杠多标签、系列级、非任务标签）与状态归一化规则；任务表切分规避行内代码中的 `|`；新增注册冲突处理。
+  - 审查单位改为按任务 ID 聚合（D4，用户拍板），类型集扩至 feat/fix/refactor/perf/test；范围参数化（`--range`、运行前 `git fetch fork`），给出 OF 合入前后的 LMR4 范围写法。
+  - 执行：每单位在 detached worktree 快照中运行（D8）；prompt 经 `-f` 传入，输出经 `-o stream-json` 落文件，以 `exit.json` 判定完成，`rex capture` 降为排障手段；「复用 pane」改为新开 tab（D6）；新增 worker 子命令与 subprocess 退路（D12）。
+  - 新增 P0/P1 二次验证（D9，用户拍板），报告附录据此有来源；深度定位修正为「单 agent 三遍扫 + P0/P1 验证」。
+  - 结构化输出改为 `lmr-findings` JSON 围栏块（D11）；补运行目录、manifest、增量跳过、跨运行稳定 ID、去重与 P3 截断口径（§3.5、§3.6）；补失败处理表（§3.7）。
+  - 模型按 displayName 运行时解析，LMR0 加鉴权冒烟（D2）；补 `--no-cloud-sync`、`--only-tools`、禁读路径与脱敏（§3.8、§8）。
+  - 冻结系列裁决落派生台账，LMR4 裁决写入第 9 章（D10，用户拍板）；写回目标按单位的 `spec_path`。
+  - 治理：LMR1–LMR3 先写 `.agents/plans/` plan；明确标准库实现、单测进主 pytest；回写清单补 USAGE_GUIDE 与 backlog 登记。
+- **v0.1（2026-12-19）**：立项版。
