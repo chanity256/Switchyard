@@ -230,7 +230,7 @@ rex run -s "$sess" -c "$REPO" --label "<任务ID>" --focus=false --json \
 | LMR0 | 前置裁决、能力实测与基线留档 | ① D3–D12 终裁落表；② droid 能力实测留档：默认模型单实例鉴权冒烟（D2，失败则按 D2 裁决回填）、`-f` + `-o stream-json` + `--cwd` + `--no-cloud-sync` + `--only-tools` 组合可用、只读模式下 `git show` 可执行性、stream-json 中最终消息与用量字段位置；③ rex 实测：tab 随程序退出关闭、`events` 状态值清单；④ 手工按 §3.2 规则推演 OF 分支，预期 5 个审查单位 / 6 个 commit（OF1 `82c0215`、OF2 `404ad09`、OF3 `8caa525`、OF4 `aaab5b9`、OF6 `43a0dc7` + `5460a4a`），OF5 与其余 docs commit 列「已排除」 | 已完成（2026-12-19，实测记录见 §5.1） |
 | LMR1 | 归因引擎实现 + 离线单测 | 先写 `.agents/plans/LMR1.md`；§4 归因用例全绿；`--dry-run` 分区输出含归因依据与实例数估计；基线缺失 fail-fast | 已完成（2026-12-19，`scripts/review_commits.py plan` + 27 例单测全绿，全量禁网回归 4117 passed / 0 failed，实现细化见 plan Deviations 与 §3.2 括注） |
 | LMR2 | 编排器 + worker（rex / subprocess runner） | 先写 `.agents/plans/LMR2.md`；fake runner 单测全绿；真实 rex 起 1 个单位 → worker 运行 → `exit.json` 判完成 → 快照清理，人工冒烟通过 | 代码完成（2026-12-19，worker/run/模型解析交付；`test_review_commits.py` 56 例全绿，全量禁网回归 4143 passed / 44 skipped / 1 xfailed，红线检查 0 违规；真实 rex/droid 冒烟为门控项未执行，待人工触发，步骤见 `.agents/plans/LMR2.md` Verification 同源交接记录） |
-| LMR3 | 验证遍 + 报告聚合器 | 先写 `.agents/plans/LMR3.md`；§4 聚合与验证合并单测全绿；report.md 含运行信息 / 总览表（含失败类状态）/ 稳定 ID / rule_source / 验证状态 / 附录 | 待开始 |
+| LMR3 | 验证遍 + 报告聚合器 | 先写 `.agents/plans/LMR3.md`；§4 聚合与验证合并单测全绿；report.md 含运行信息 / 总览表（含失败类状态）/ 稳定 ID / rule_source / 验证状态 / 附录 | 已完成（2026-12-19，`report` 子命令 + 17 例新增单测全绿，全量禁网回归 4131 passed / 0 failed，实现细化见 plan Deviations） |
 | LMR4 | OF 实例端到端试运行（花 token，人工触发） | dry-run 与 LMR0 推演一致并经人确认 → ≤4 并发实跑 5 个单位（含 P0/P1 验证）→ report.md 产出 → 裁决逐条写入第 9 章，需修复项另开 backlog 提案（D10）；不写回已冻结的 34 号 | 待开始 |
 | LMR5 | 回写与收口准备 | §7 回写清单逐项核对；全量禁网 pytest 全绿；`check_redlines.py` 0 违规；`git worktree list` 无残留 | 待开始 |
 
