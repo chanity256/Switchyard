@@ -1,10 +1,10 @@
-<!-- 开发中规格：OCR 系列（21 号，已冻结）遗留候选池三项的收口规格，由 ocr-followups 台账拆分移交（候选池 #1 / #2 / #4，含与 #4 同源的已知局限 #4）。基线：OCR 冻结于 2026-11-29，frozen/ 现有最大编号 33。本规格只动 OCR 摄取链路的可观测性与成本：load 阶段 OCR 分批进度、ImageCaptioner 对 OCR 回填页的去重、fallback 降级文件在汇总中单列与显式补跑；不改 OCR 识别能力、sidecar HTTP 契约、检索链路与 `ingestion.ocr.enabled` 默认值。台账留在 backlog/，保留已知局限 #1–#3 与已移交的候选 #3 指针。 -->
+<!-- 开发中规格：OCR 系列（21 号，已冻结）遗留候选池三项的收口规格，由 ocr-followups 台账拆分移交（候选池 #1 / #2 / #4，含与 #4 同源的已知局限 #4）。基线：OCR 冻结于 2026-11-29，frozen/ 现有最大编号 33。本规格只动 OCR 摄取链路的可观测性与成本：load 阶段 OCR 分批进度、ImageCaptioner 对 OCR 回填页的去重、fallback 降级文件在汇总中单列与显式补跑；不改 OCR 识别能力、sidecar HTTP 契约、检索链路与 `ingestion.ocr.enabled` 默认值。台账已于 2026-12-19 归档 frozen/（保留已知局限 #1–#3 与已移交的候选 #3 指针）。 -->
 
 # OCR 规格遗留候选收口规格 (OCR_FOLLOWUPS_SPEC)
 
-> 版本：0.1 — 立项版（2026-12-19）：自 [ocr-followups_backlog.md](../backlog/ocr-followups_backlog.md) 拆分移交候选池 #1（OCR + ImageCaptioner 重复消费）、#2（`ingest.py` 降级文件单列 + 补跑）、#4（OCR 分批进度上报，含同源的已知局限 #4）；前置决策 D1–D7 待用户裁决（§1.4）
+> 版本：0.1 — 立项版（2026-12-19）：自 [ocr-followups_backlog_frozen.md](../frozen/ocr-followups_backlog_frozen.md)（时为 backlog 台账 ocr-followups_backlog.md，2026-12-19 归档）拆分移交候选池 #1（OCR + ImageCaptioner 重复消费）、#2（`ingest.py` 降级文件单列 + 补跑）、#4（OCR 分批进度上报，含同源的已知局限 #4）；前置决策 D1–D7 已裁决（§1.4）
 >
-> 起源与决策依据：[21_PDF_SCAN_OCR_FALLBACK_SPEC_frozen.md](../frozen/21_PDF_SCAN_OCR_FALLBACK_SPEC_frozen.md) §2.2 Out of Scope 与 §9 风险 R5 / R9 / R10，冻结时归位到 [ocr-followups_backlog.md](../backlog/ocr-followups_backlog.md)；流转方式为**拆分移交**（台账留在 backlog/，已移交条目只留指针）。台账三问的答案并入 §1.3
+> 起源与决策依据：[21_PDF_SCAN_OCR_FALLBACK_SPEC_frozen.md](../frozen/21_PDF_SCAN_OCR_FALLBACK_SPEC_frozen.md) §2.2 Out of Scope 与 §9 风险 R5 / R9 / R10，冻结时归位到 [ocr-followups_backlog_frozen.md](../frozen/ocr-followups_backlog_frozen.md)（时为 backlog 台账）；流转方式为**拆分移交**（台账已于 2026-12-19 归档 frozen/，已移交条目只留指针）。台账三问的答案并入 §1.3
 >
 > 基线：OCR 系列已收口冻结（21 号）；`ingestion.ocr.enabled` 与 `ingestion.image_captioner.enabled` 默认均为 `false`；OCR sidecar 默认模型 `PP-OCRv5_mobile_det/rec` @ 200 DPI；OCR5 门控实测印刷扫描件 88/88 页、约 8.6 s/页
 >
@@ -220,9 +220,9 @@ scripts/ingest.py
 
 ## 7. 实现合入后的回写清单
 
-- **立项时（随本次拆分移交完成）**：`docs/backlog/ocr-followups_backlog.md` 文件头记录移交，候选 #1 / #2 / #4 与已知局限 #4 只留指针；`docs/backlog/README.md`「当前候选」更新台账一句话说明；`docs/MOC.md` specs/ 分区登记本规格、谱系表 OCR 行「后续」列补链接并新增 OF 行；根目录 `README.md` 开发文档导航表 specs/ 行登记本规格。
+- **立项时（随本次拆分移交完成）**：`docs/backlog/ocr-followups_backlog.md` 文件头记录移交，候选 #1 / #2 / #4 与已知局限 #4 只留指针（该台账已于 2026-12-19 经用户裁决归档为 [ocr-followups_backlog_frozen.md](../frozen/ocr-followups_backlog_frozen.md)，候选 #3 指针保留）；`docs/backlog/README.md`「当前候选」更新台账一句话说明（归档后该条目移出）；`docs/MOC.md` specs/ 分区登记本规格、谱系表 OCR 行「后续」列补链接并新增 OF 行；根目录 `README.md` 开发文档导航表 specs/ 行登记本规格。
 - **交付时**：`docs/reference/USAGE_GUIDE.md` 第 14 章（14.2 运行行为补进度与去重说明，「降级可查询」一条改为汇总单列 + `--retry-degraded`）；`config/settings.yaml` `ingestion.image_captioner` 注释；`scripts/ingest.py` 模块文档字符串的模式说明。
-- **冻结时**：本规格移入 frozen/ 并分配编号；ocr-followups 台账移交指针改指冻结文件；AGENTS.md 只在本规格对某模块构成「编码前必读」契约时追加一行，不回填进度。
+- **冻结时**：本规格移入 frozen/ 并分配编号；ocr-followups 台账（frozen/）的移交指针改指本规格冻结文件；AGENTS.md 只在本规格对某模块构成「编码前必读」契约时追加一行，不回填进度。
 
 ## 8. 隐私注记
 

@@ -6,7 +6,7 @@
 >
 > - 冻结时间：2026-11-29
 > - 完成概要：OCR0–OCR5 全部收口（OCR0 实测立项门 + D4 终裁；OCR1 sidecar HTTP 服务 + `no-paddleocr-import` 红线；OCR2 主 venv 抽象 / HTTP 客户端 / `IngestionOcrConfig`；OCR3 `PdfLoader` 逐页兜底 + 管线装配；OCR4 离线集成测试 + `USAGE_GUIDE` 第 14 章 / README / settings.yaml 回写；OCR5 门控真实冒烟 3/3 passed + 契约 fixture 真实样本替换）。任务表 6/6、验收清单 7/7 全勾；CER 人工对照收口：印刷正文 4 页 2.47%（交付 v5 mobile 配置）达标，题辞手迹页记已知局限。CI 等价禁网 3441 passed / 33 skipped / 1 xfailed，`check_redlines.py` 0 违规。
-> - 遗留：见 [backlog/ocr-followups_backlog.md](../backlog/ocr-followups_backlog.md)（手迹/手写识别评估、ImageCaptioner 去重、进度回调、ingest 汇总与自动补跑）
+> - 遗留：见 [ocr-followups_backlog_frozen.md](ocr-followups_backlog_frozen.md)（原 backlog 台账，2026-12-19 归档；手迹/手写识别评估、ImageCaptioner 去重、进度回调、ingest 汇总与自动补跑）
 
 > 版本：0.7 — v0.1 由 `backlog/pdf-scan-ocr-fallback_backlog.md` 单文件晋升为可执行规格；v0.2 按规格评审修订（事实勘误、批级部分成功与 fallback 降级标记、D3 判定补全、OCR0 量化门槛等，逐条见 §10）；v0.3 OCR0 实测收口与 D4 终裁（arm64 可用、质量初查达标；单页耗时 / RSS 未达提议门槛，用户终裁放宽门槛放行，sidecar 默认模型定 `PP-OCRv5_mobile_det/rec` @ 200 DPI）；v0.4 OCR1 实现合入（表单手工解析与红线存量豁免两点偏差，§10）；v0.5 OCR4 实现合入（离线集成测试与文档回写，§5.1/§10）；v0.6 OCR5 收口（e2e 门控冒烟 3/3 passed + 契约 fixture 真实样本替换，§5.1）；v0.7 CER 人工对照收口（印刷正文 2.47% 达标，题辞手迹页记已知局限，§5.1）；`OCR0` 为前置实测立项门，已于 2026-11-27 经用户终裁放行，`OCR1` 开工
 >
