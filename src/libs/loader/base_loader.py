@@ -9,10 +9,14 @@ Loader 负责把原始文件解析为统一的 ``Document`` 对象（``text`` + 
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from typing import Callable
 
 from core.types import Document
 
 __all__ = ["BaseLoader"]
+
+# 页级进度回调：(已处理页数, 本次总页数)（OCR_FOLLOWUPS_SPEC §3.2，D1）。
+LoadProgressCallback = Callable[[int, int], None]
 
 
 class BaseLoader(ABC):
@@ -32,3 +36,15 @@ class BaseLoader(ABC):
             FileNotFoundError: 文件不存在。
         """
         raise NotImplementedError
+
+    def load_with_progress(
+        self, path: str, *, on_progress: LoadProgressCallback | None = None
+    ) -> Document:
+        """带页级进度回调的加载（OCR_FOLLOWUPS_SPEC §3.2，D1）。
+
+        默认实现忽略回调直接调用 ``load``；只有支持分阶段进度的实现
+        （如 ``PdfLoader`` 的 OCR 逐批回填）覆写本方法。管线经
+        ``getattr`` 探测调用，测试注入的简化 fake 未实现本方法时退回
+        ``load``，不受影响。
+        """
+        return self.load(path)

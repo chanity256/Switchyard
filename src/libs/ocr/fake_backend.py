@@ -12,7 +12,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Any, Callable, Sequence
 
 from libs.ocr.base_ocr import (
     BaseOcrBackend,
@@ -37,6 +37,7 @@ class FakeOcrBackend(BaseOcrBackend):
         confidence: float = 0.99,
         error: OcrError | None = None,
         error_pages: Sequence[int] | None = None,
+        ready: bool = True,
     ) -> None:
         """Args:
             config: ``IngestionOcrConfig``（工厂统一传入；本后端忽略，
@@ -46,15 +47,20 @@ class FakeOcrBackend(BaseOcrBackend):
             error: 配置的异常；非 None 时对 ``error_pages`` 内的页（缺省
                 为全部请求页）注入该异常，模拟批级失败或全局不可用。
             error_pages: 注入异常的页索引集合；None 表示全部页。
+            ready: ``probe_ready()`` 返回值（OF4，测试未就绪分支用）。
         """
         self._texts = dict(texts or {})
         self._confidence = confidence
         self._error = error
         self._error_pages = set(error_pages) if error_pages is not None else None
+        self._ready = ready
 
     @property
     def backend_name(self) -> str:
         return "fake"
+
+    def probe_ready(self) -> bool:
+        return self._ready
 
     def ocr_pdf_pages(
         self,
@@ -64,9 +70,11 @@ class FakeOcrBackend(BaseOcrBackend):
         dpi: int,
         lang: str,
         stop_on_error: bool = False,
+        on_progress: Callable[[int, int], None] | None = None,
     ) -> OcrBatchResult:
         result = OcrBatchResult(engine="fake")
         indices = [int(i) for i in page_indices]
+        total = len(indices)
         if self._error is None:
             result.pages = [
                 OcrPageResult(
@@ -76,9 +84,16 @@ class FakeOcrBackend(BaseOcrBackend):
                 )
                 for i in indices
             ]
+            if on_progress is not None:
+                for done in range(1, total + 1):
+                    try:
+                        on_progress(done, total)
+                    except Exception:  # noqa: BLE001 - 进度回调失败不影响识别结果
+                        pass
             return result
 
         error = self._error
+        done = 0
         for i in indices:
             if self._error_pages is None or i in self._error_pages:
                 result.errors.append(error)
@@ -91,4 +106,11 @@ class FakeOcrBackend(BaseOcrBackend):
                         confidence=self._confidence,
                     )
                 )
+            # 按页回调（成功/失败页都计入），末次 done == total。
+            done += 1
+            if on_progress is not None:
+                try:
+                    on_progress(done, total)
+                except Exception:  # noqa: BLE001 - 进度回调失败不影响识别结果
+                    pass
         return result

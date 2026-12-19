@@ -623,6 +623,103 @@ def test_on_progress_event_sequence(tmp_path):
     assert events[-1] == ("upsert", 3, 3)
 
 
+# ---------------------------------------------------------------------------
+# OF1：load 阶段分批进度（OCR_FOLLOWUPS_SPEC §3.2 / D1 / D2）
+# ---------------------------------------------------------------------------
+
+
+class _ProgressLoader(FakeLoader):
+    """覆写 ``load_with_progress`` 模拟 OCR 分批上报页级进度。
+
+    ``emit=False`` 时方法存在但不发任何页级事件（等价于 OCR 未触发，
+    如 PdfLoader 零页命中路径）。
+    """
+
+    def __init__(self, images_root: Path, *, emit: bool = True) -> None:
+        super().__init__(images_root)
+        self._emit = emit
+
+    def load_with_progress(self, path, *, on_progress=None):
+        if on_progress is not None and self._emit:
+            on_progress(1, 2)
+            on_progress(2, 2)
+        return self.load(path)
+
+
+class _NoProgressLoader(FakeLoader):
+    """未实现 ``load_with_progress`` 的旧式 loader（getattr 探测退回 load）。"""
+
+    load_with_progress = None  # type: ignore[assignment]
+
+
+def test_ocr_load_progress_events_before_load_done(tmp_path):
+    """OCR 触发时：若干 ``load k/n`` 页级事件后照旧补发 ``load 1/1``（D2）。"""
+    loader = _ProgressLoader(tmp_path)
+    store = FakeVectorStore()
+    pipeline, _ = _build_pipeline(tmp_path, loader, store)
+    source = _write_source(tmp_path)
+    events: list[tuple[str, int, int]] = []
+
+    result = pipeline.run(str(source), on_progress=lambda s, c, t: events.append((s, c, t)))
+
+    assert result.status == "success"
+    assert events[0:3] == [("load", 1, 2), ("load", 2, 2), ("load", 1, 1)]
+    assert events[3] == ("split", 1, 1)
+
+
+def test_ocr_off_progress_sequence_unchanged(tmp_path):
+    """load_with_progress 存在但 OCR 未触发（零页级回调）：事件序列与基线逐条相同。"""
+    loader = _ProgressLoader(tmp_path, emit=False)
+    store = FakeVectorStore()
+    pipeline, _ = _build_pipeline(tmp_path, loader, store)
+    source = _write_source(tmp_path)
+    events: list[tuple[str, int, int]] = []
+
+    result = pipeline.run(str(source), on_progress=lambda s, c, t: events.append((s, c, t)))
+
+    assert result.status == "success"
+    assert events[0] == ("load", 1, 1)
+    assert events[1] == ("split", 1, 1)
+
+
+def test_loader_without_load_with_progress_falls_back(tmp_path):
+    """测试注入的简化 fake 未实现 ``load_with_progress`` 时退回 ``load``（D1）。"""
+    loader = _NoProgressLoader(tmp_path)
+    store = FakeVectorStore()
+    pipeline, _ = _build_pipeline(tmp_path, loader, store)
+    source = _write_source(tmp_path)
+    events: list[tuple[str, int, int]] = []
+
+    result = pipeline.run(str(source), on_progress=lambda s, c, t: events.append((s, c, t)))
+
+    assert result.status == "success"
+    assert loader.load_calls == [str(source)]
+    assert events[0] == ("load", 1, 1)
+
+
+def test_load_progress_callback_exception_isolated(tmp_path):
+    """load 页级回调抛异常不阻断摄取（经 _emit_progress 异常隔离）。"""
+
+    class _BoomProgressLoader(FakeLoader):
+        def load_with_progress(self, path, *, on_progress=None):
+            if on_progress is not None:
+                on_progress(1, 1)  # 管线包装后抛 RuntimeError
+            return self.load(path)
+
+    loader = _BoomProgressLoader(tmp_path)
+    store = FakeVectorStore()
+    pipeline, _ = _build_pipeline(tmp_path, loader, store)
+    source = _write_source(tmp_path)
+
+    def raising_cb(stage, current, total):
+        raise RuntimeError("progress cb exploded")
+
+    result = pipeline.run(str(source), on_progress=raising_cb)
+
+    assert result.status == "success"
+    assert result.chunks > 0
+
+
 def test_result_to_dict_roundtrip(tmp_path):
     loader = FakeLoader(tmp_path)
     store = FakeVectorStore()

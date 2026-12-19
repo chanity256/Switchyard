@@ -27,6 +27,15 @@
 ``transform`` 调用内按图片字节内容哈希复用已生成描述，相同内容的图片只调
 一次 Vision；每个 image_id 仍各自写入 metadata 与正文注入（位置语义不变）。
 跨文档不复用（上下文差异，规格 §2.2）。
+
+**OCR 回填页跳过**（OF2，OCR_FOLLOWUPS_SPEC §3.3，D3/D4）：``ingestion
+.image_captioner.skip_ocr_pages``（默认 true）且启用时，位于 OCR 已回填页
+（chunk ``metadata["ocr_pages"]``，1-based）上的图片不再调用 Vision——OCR
+已为该页补全文字，整页扫描图无需再描述（省 token 且避免内容重复）。被跳过
+的图片不计失败、不置 ``has_unprocessed_images``，``[IMAGE: id]`` 占位符与
+ImageStorage 登记保持不变；trace transform 子字典记 ``images_skipped_ocr``。
+``ocr_pages`` 缺失（OCR 未开 / 未触发 / 全部降级）时行为与基线完全相同；
+OCR 降级页不在 ``ocr_pages`` 中，其图片照常交给 Vision 作为文字缺失补充。
 """
 
 from __future__ import annotations
@@ -71,6 +80,7 @@ class ImageCaptioner(BaseTransform):
         self._enabled = settings.ingestion.image_captioner.enabled
         self._inject_into_text = settings.ingestion.image_captioner.inject_into_text
         self._max_caption_chars = settings.ingestion.image_captioner.max_caption_chars
+        self._skip_ocr_pages = settings.ingestion.image_captioner.skip_ocr_pages
         self._logger = get_logger("switchyard.ingestion.image_captioner")
         self._vision_llm: BaseVisionLLM | None = vision_llm
         self._llm_unavailable_reason: str | None = None
@@ -112,6 +122,7 @@ class ImageCaptioner(BaseTransform):
         captioned = 0
         degraded = 0
         deduped = 0
+        skipped_ocr = 0
         # MRI3：同一次 transform 内按图片字节内容哈希复用描述，同内容只调
         # 一次 Vision（跨文档不复用——上下文差异，规格 §2.2）。
         caption_cache: dict[str, str] = {}
@@ -121,7 +132,7 @@ class ImageCaptioner(BaseTransform):
                 out.append(chunk)
                 continue
             try:
-                new_chunk, ok_count, fail_count, dedup_count = self._caption_one(
+                new_chunk, ok_count, fail_count, dedup_count, skip_count = self._caption_one(
                     chunk, caption_cache
                 )
             except Exception as exc:
@@ -143,6 +154,7 @@ class ImageCaptioner(BaseTransform):
             captioned += ok_count
             degraded += fail_count
             deduped += dedup_count
+            skipped_ocr += skip_count
             out.append(new_chunk)
         if trace is not None:
             trace.record_stage(
@@ -154,6 +166,7 @@ class ImageCaptioner(BaseTransform):
                     "images_captioned": captioned,
                     "images_degraded": degraded,
                     "images_deduped": deduped,
+                    "images_skipped_ocr": skipped_ocr,
                     "enabled": self._enabled,
                 },
             )
@@ -165,12 +178,14 @@ class ImageCaptioner(BaseTransform):
 
     def _caption_one(
         self, chunk: Chunk, caption_cache: dict[str, str] | None = None
-    ) -> tuple[Chunk, int, int, int]:
-        """为单个含图 chunk 生成 caption，返回 (新 chunk, 成功数, 失败数, 去重数)。
+    ) -> tuple[Chunk, int, int, int, int]:
+        """为单个含图 chunk 生成 caption，返回 (新 chunk, 成功数, 失败数, 去重数, OCR 跳过数)。
 
         ``caption_cache``（内容哈希 → 描述）跨 chunk 复用：同一次 transform
         内相同字节内容的图片只调一次 Vision（MRI3）；每个 image_id 仍写入
-        各自 chunk 的 metadata 与占位符注入（位置语义不变）。
+        各自 chunk 的 metadata 与占位符注入（位置语义不变）。OF2：位于
+        ``metadata["ocr_pages"]`` 所列页上的图片在调用 Vision 前跳过（不计
+        失败、不置 ``has_unprocessed_images``）。
         """
         metadata = dict(chunk.metadata)
         image_refs = metadata.get("image_refs") or []
@@ -179,22 +194,32 @@ class ImageCaptioner(BaseTransform):
             for img in (metadata.get("images") or [])
             if isinstance(img, dict) and img.get("id")
         }
+        # OF2（D3）：OCR 已回填页（1-based）上的图片全部跳过 Vision。
+        ocr_pages = set()
+        if self._skip_ocr_pages:
+            raw_ocr_pages = metadata.get("ocr_pages") or []
+            ocr_pages = {p for p in raw_ocr_pages if isinstance(p, int)}
         context = self._image_context(chunk.text)
         captions: dict[str, str] = {}
         failures = 0
         deduped = 0
+        skipped_ocr = 0
         if not self._enabled or self._vision_llm is None:
             # 降级模式：保留引用，只打标记。
             metadata["has_unprocessed_images"] = True
             if self._enabled and self._llm_unavailable_reason:
                 metadata["image_caption_fallback"] = self._llm_unavailable_reason
-            return _copy(chunk, metadata), 0, len(image_refs), 0
+            return _copy(chunk, metadata), 0, len(image_refs), 0, 0
         for image_id in image_refs:
             ref = images_by_id.get(image_id)
             path = str(ref.get("path")) if ref else None
             if not path:
                 self._logger.warning("image %s has no path record, skip", image_id)
                 failures += 1
+                continue
+            if ocr_pages and isinstance(ref.get("page"), int) and ref["page"] + 1 in ocr_pages:
+                # OCR 已为该页补全文字：整页图不再重复描述（OF2，D3）。
+                skipped_ocr += 1
                 continue
             if not Path(path).exists():
                 self._logger.warning("image %s file missing: %s", image_id, path)
@@ -228,7 +253,7 @@ class ImageCaptioner(BaseTransform):
         text = chunk.text
         if captions and self._inject_into_text:
             text = self._inject_captions(chunk.text, captions)
-        return _copy(chunk, metadata, text=text), len(captions), failures, deduped
+        return _copy(chunk, metadata, text=text), len(captions), failures, deduped, skipped_ocr
 
     def _content_sha(self, path: str) -> str | None:
         """图片字节内容哈希（读取失败返回 None，调用方照常走 Vision）。"""

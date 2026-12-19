@@ -11,7 +11,7 @@
 
 - **版本**：v0.3（2026-11-30）
 - **修订记录**：v0.1（2026-11-30）立项；v0.2（2026-11-30）按规格评审修订（见 §9）；v0.3（2026-11-30）按代码评审（`36da72fa`）增补 `MS3.1` P1/P2 修复任务（见 §9）
-- **起源**：会话需求（2026-11-30，用户指出「托管只覆盖 sirchmunk，OCR / PageIndex 需手动另开终端，忘起即降级、退出后可能残留」；非文件来源）；[ocr-followups_backlog.md](../backlog/ocr-followups_backlog.md) 候选池 #3（`--manage-sidecar` 托管 OCR sidecar）；[19_PAGEINDEX_TREE_RETRIEVAL_SPEC_frozen.md](../frozen/19_PAGEINDEX_TREE_RETRIEVAL_SPEC_frozen.md) §2.2 Out of Scope「托管 PageIndex sidecar，托管编排列为后续」；[21_PDF_SCAN_OCR_FALLBACK_SPEC_frozen.md](../frozen/21_PDF_SCAN_OCR_FALLBACK_SPEC_frozen.md) §2.2 同口径；[team-multiuser-readiness_backlog.md](../backlog/team-multiuser-readiness_backlog.md) T1「sidecar 托管对齐」（同一事项，2026-11-30 移交本规格）
+- **起源**：会话需求（2026-11-30，用户指出「托管只覆盖 sirchmunk，OCR / PageIndex 需手动另开终端，忘起即降级、退出后可能残留」；非文件来源）；[ocr-followups_backlog_frozen.md](ocr-followups_backlog_frozen.md)（原 backlog 台账，2026-12-19 归档）候选池 #3（`--manage-sidecar` 托管 OCR sidecar）；[19_PAGEINDEX_TREE_RETRIEVAL_SPEC_frozen.md](../frozen/19_PAGEINDEX_TREE_RETRIEVAL_SPEC_frozen.md) §2.2 Out of Scope「托管 PageIndex sidecar，托管编排列为后续」；[21_PDF_SCAN_OCR_FALLBACK_SPEC_frozen.md](../frozen/21_PDF_SCAN_OCR_FALLBACK_SPEC_frozen.md) §2.2 同口径；[team-multiuser-readiness_backlog.md](../backlog/team-multiuser-readiness_backlog.md) T1「sidecar 托管对齐」（同一事项，2026-11-30 移交本规格）
 - **扩展对象**：[09_WEBUI_SIDECAR_SPEC_frozen.md](../frozen/09_WEBUI_SIDECAR_SPEC_frozen.md) WS0（`scripts/sidecar_manager.py` + `start_api.py --manage-sidecar`）
 - **流转方式**：拆分移交（ocr-followups 台账 #3 与 team-multiuser 提案 T1「sidecar 托管对齐」移交本规格，两份文档留在 backlog/ 并记录去向）+ 跳过提案（PageIndex 部分由用户直接提出）
 - **基线**：`fork/main` @ `2108c5a`；`--manage-sidecar` 只托管 Sirchmunk；`tests/unit/test_sidecar_manager.py` 6 例、`tests/unit/test_start_api_sidecar.py` 5 例
@@ -300,7 +300,7 @@ SIDECAR_SCRIPT = _ROOT / SIRCHMUNK.script  # 保留模块级绝对路径常量�
 
 ### 5.1 进度备注
 
-- v0.1（2026-11-30）：立项。现状核查结论见 §0 / §1.2。立项时已同步 [ocr-followups_backlog.md](../backlog/ocr-followups_backlog.md) #3 与 [backlog/README.md](../backlog/README.md) 的移交指针。
+- v0.1（2026-11-30）：立项。现状核查结论见 §0 / §1.2。立项时已同步 [ocr-followups_backlog_frozen.md](ocr-followups_backlog_frozen.md)（时为 backlog 台账）#3 与 [backlog/README.md](../backlog/README.md) 的移交指针。
 - v0.2（2026-11-30）：按规格评审修订，补 D7–D9，详见 §9。
 - v0.2 补记（2026-11-30）：[team-multiuser-readiness_backlog.md](../backlog/team-multiuser-readiness_backlog.md)（PR #52 合入）T1「sidecar 托管对齐」与本规格为同一事项，按拆分移交承接，起源已补；规格内容不变。
 - MS0（2026-11-30）：用户确认 D1–D9 全部按建议值（§1.3 终裁列已回填），未修订 §2 / §3 / §4。
@@ -340,7 +340,7 @@ SIDECAR_SCRIPT = _ROOT / SIRCHMUNK.script  # 保留模块级绝对路径常量�
 - `docs/reference/USAGE_GUIDE.md`：第 2.1 节目录说明（`sidecar_manager.py` 一行）、第 5 节 Web UI 路径（含 `--sidecars` 与 R7 端口一致性）、10.1 注意项、12.1（PageIndex 启动步骤补「或用 `--manage-sidecar`」）、14.1（OCR 同上 + R1 预热提示与 `--force` 补跑）、14.3 隐私边界（「仅显式开启并手动启动 sidecar 时生效」改为「仅显式开启，并手动启动或经 `--manage-sidecar` 托管启动 sidecar 时生效」）。
 - `README.md`：启动说明中「`--manage-sidecar` 由启动器自动托管」改为覆盖三个 sidecar；「开发文档」导航表本规格状态。
 - `config/settings.yaml`：`agentic_search` / `tree_search` / `ingestion.ocr` 三处「true 需先启动 sidecar」注释补「或 `start_api.py --manage-sidecar` 托管」。
-- `docs/backlog/ocr-followups_backlog.md` #3 与 `docs/backlog/README.md`：移交指针**立项时已同步**；冻结时改指冻结文件。
+- `docs/backlog/ocr-followups_backlog.md` #3 与 `docs/backlog/README.md`：移交指针**立项时已同步**；台账已于 2026-12-19 归档 [ocr-followups_backlog_frozen.md](ocr-followups_backlog_frozen.md)。
 - `docs/MOC.md`：specs/ 分区与文档谱系行的状态更新；冻结时按编号纪律移入 frozen/。
 - AGENTS.md 只在冻结时新增「必读」条目（docs-governance §3 第 5 条），开发期间不改。
 

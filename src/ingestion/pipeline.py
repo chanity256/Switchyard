@@ -138,6 +138,8 @@ class IngestionResult:
         chunks: 产出并写入的 chunk 数。
         images: 成功登记到 ImageStorage 的图片数（缺文件的图片跳过不计）。
         written: 向量库返回的写入记录数（``UpsertSummary.written``）。
+        ocr_fallback: 本次 load 阶段 OCR 兜底发生降级（OF3，OCR_FOLLOWUPS_SPEC
+            §3.4）；跳过路径恒为 ``False``。
         trace_id: 本次摄取的 trace 标识（跳过路径也有 trace）。
         elapsed_ms: 总耗时（毫秒，保留 3 位小数）。
         error: 预留字段（成功/跳过恒为 None；失败信息在异常上）。
@@ -150,6 +152,7 @@ class IngestionResult:
     chunks: int = 0
     images: int = 0
     written: int = 0
+    ocr_fallback: bool = False
     trace_id: str = ""
     elapsed_ms: float = 0.0
     error: str | None = None
@@ -163,6 +166,7 @@ class IngestionResult:
             "chunks": self.chunks,
             "images": self.images,
             "written": self.written,
+            "ocr_fallback": self.ocr_fallback,
             "trace_id": self.trace_id,
             "elapsed_ms": self.elapsed_ms,
             "error": self.error,
@@ -302,7 +306,7 @@ class IngestionPipeline:
             # ---- 阶段 2：load ----
             with self._stage(STAGE_LOAD, source):
                 loader = self._resolve_loader(source)
-                document = loader.load(source)
+                document = self._run_loader_load(loader, source, on_progress)
                 image_count = len(document.image_refs)
                 ocr_details = self._ocr_trace_details(loader)
                 remote_details = self._remote_image_trace_details(loader)
@@ -326,6 +330,8 @@ class IngestionPipeline:
                     )
             self._logger.info("loaded %s: %d chars, %d images", source, len(document.text), image_count)
             self._emit_progress(on_progress, STAGE_LOAD, 1, 1)
+            # OF3：fallback 降级随结果透出（skip/失败路径不走此处）。
+            ocr_fallback_used = bool(ocr_details.get("fallback_used")) if ocr_details is not None else False
 
             # ---- 阶段 3：split（+ collection 元数据标记） ----
             with self._stage(STAGE_SPLIT, source):
@@ -436,6 +442,7 @@ class IngestionPipeline:
                 chunks=len(chunks),
                 images=images_persisted,
                 written=written,
+                ocr_fallback=ocr_fallback_used,
                 trace_id=trace.trace_id,
                 elapsed_ms=elapsed_ms,
             )
@@ -895,6 +902,38 @@ class IngestionPipeline:
         if stats.get("failed_pages"):
             return f"{base}+ocr_fallback"
         return f"{base}+ocr"
+
+    def _run_loader_load(
+        self,
+        loader: BaseLoader,
+        source: str,
+        on_progress: ProgressCallback | None,
+    ) -> Any:
+        """执行 load 阶段（OF1 / D1）。
+
+        loader 实现 ``load_with_progress``（``BaseLoader`` 默认实现或
+        ``PdfLoader`` 覆写）时调用之，页级回调经 ``_emit_progress`` 转
+        成 ``load k/n`` 阶段事件（复用既有异常隔离）；OCR 未触发时后端
+        不回调，事件序列与基线逐条相同。测试注入的简化 fake 未实现该
+        方法时退回 ``load``。
+        """
+        load_with_progress = getattr(loader, "load_with_progress", None)
+        if load_with_progress is None:
+            return loader.load(source)
+        if on_progress is None:
+            return load_with_progress(source)
+        page_cb = self._make_load_progress_cb(on_progress)
+        return load_with_progress(source, on_progress=page_cb)
+
+    def _make_load_progress_cb(
+        self, on_progress: ProgressCallback
+    ) -> Callable[[int, int], None]:
+        """把页级 ``(done, total)`` 回调包装成 ``load`` 阶段事件发射器。"""
+
+        def _on_ocr_page_progress(done: int, total: int) -> None:
+            self._emit_progress(on_progress, STAGE_LOAD, done, total)
+
+        return _on_ocr_page_progress
 
     @staticmethod
     def _emit_progress(

@@ -58,6 +58,10 @@ class IngestionSummary:
 
     ``str(summary)`` 与旧页面文案保持一致：
     ``"N files, chunks=X, images=Y, failed=Z"``。
+
+    OF3（OCR_FOLLOWUPS_SPEC §3.4，D6）：``degraded`` / ``degraded_files``
+    单列 OCR fallback 降级文件，经 API 任务结果 JSON 原样透出；前端展示
+    留作后续（本规格不改前端）。
     """
 
     files: int = 0
@@ -65,6 +69,8 @@ class IngestionSummary:
     images: int = 0
     failed: int = 0
     errors: list[tuple[str, str]] = field(default_factory=list)
+    degraded: int = 0
+    degraded_files: list[str] = field(default_factory=list)
 
     def __str__(self) -> str:
         return f"{self.files} files, chunks={self.chunks}, images={self.images}, failed={self.failed}"
@@ -182,6 +188,7 @@ class IngestionService:
         pipeline = self._get_pipeline()
         chunks = images = 0
         errors: list[tuple[str, str]] = []
+        degraded_files: list[str] = []
         for path in paths:
             try:
                 result = pipeline.run(
@@ -189,6 +196,8 @@ class IngestionService:
                 )
                 chunks += result.chunks
                 images += result.images
+                if bool(getattr(result, "ocr_fallback", False)):
+                    degraded_files.append(str(path))
             except Exception as exc:
                 errors.append((str(path), f"{type(exc).__name__}: {exc}"))
         return IngestionSummary(
@@ -197,6 +206,8 @@ class IngestionService:
             images=images,
             failed=len(errors),
             errors=errors,
+            degraded=len(degraded_files),
+            degraded_files=degraded_files,
         )
 
     def save_and_ingest(

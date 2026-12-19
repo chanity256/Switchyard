@@ -422,3 +422,102 @@ def test_fake_backend_texts_and_error_injection(tmp_path: Path):
     result = global_fail.ocr_pdf_pages(pdf, [0, 1], dpi=200, lang="ch")
     assert result.pages == []
     assert result.failed_pages == [0, 1]
+
+
+# ---------------------------------------------------------------------------
+# OF1（OCR_FOLLOWUPS_SPEC §3.2）：分批进度回调
+# ---------------------------------------------------------------------------
+
+
+def test_progress_callback_once_per_batch_and_final_done_equals_total(tmp_path: Path):
+    pdf = _make_pdf(tmp_path, 5)
+    sidecar = FakeSidecar(lambda seq, req: httpx.Response(
+        200,
+        json={
+            "engine": "paddleocr",
+            "pages": [
+                {"slice_index": i, "text": f"batch{seq}-p{i}", "confidence": 0.9, "line_count": 1, "elapsed_ms": 1.0}
+                for i in range(len(PdfReader(io.BytesIO(_parse_multipart(req)[1])).pages))
+            ],
+        },
+    ))
+    reports: list[tuple[int, int]] = []
+    result = _backend(sidecar, _config(max_pages_per_request=2)).ocr_pdf_pages(
+        pdf, [0, 1, 2, 3, 4], dpi=200, lang="ch", on_progress=lambda d, t: reports.append((d, t))
+    )
+    # 每批结束上报一次：3 批 → 3 次回调，末次 done == total。
+    assert reports == [(2, 5), (4, 5), (5, 5)]
+    assert reports[-1][0] == reports[-1][1] == 5
+    assert [p.page_index for p in result.pages] == [0, 1, 2, 3, 4]
+
+
+def test_progress_callback_covers_stopped_remaining_pages(tmp_path: Path):
+    pdf = _make_pdf(tmp_path, 6)
+    sidecar = FakeSidecar(_respond_status(401))
+    reports: list[tuple[int, int]] = []
+    result = _backend(sidecar, _config(max_pages_per_request=2)).ocr_pdf_pages(
+        pdf, [0, 1, 2, 3, 4, 5], dpi=200, lang="ch", on_progress=lambda d, t: reports.append((d, t))
+    )
+    # 首批 401 全局不可用后停止：剩余两批的页直接计失败，但进度仍逐批
+    # 上报直至 done == total（§3.2：停止后计为失败的剩余页也计入）。
+    assert reports == [(2, 6), (4, 6), (6, 6)]
+    assert result.failed_pages == [0, 1, 2, 3, 4, 5]
+
+
+def test_progress_callback_exception_swallowed(tmp_path: Path):
+    pdf = _make_pdf(tmp_path, 2)
+
+    def raising_cb(done: int, total: int) -> None:
+        raise RuntimeError("progress cb boom")
+
+    sidecar = FakeSidecar(lambda seq, req: httpx.Response(200, json={
+        "engine": "paddleocr",
+        "pages": [
+            {"slice_index": 0, "text": "ok", "confidence": 0.9, "line_count": 1, "elapsed_ms": 1.0},
+            {"slice_index": 1, "text": "ok2", "confidence": 0.9, "line_count": 1, "elapsed_ms": 1.0},
+        ],
+    }))
+    # 回调抛异常被吞掉，识别结果不受影响。
+    result = _backend(sidecar).ocr_pdf_pages(
+        pdf, [0, 1], dpi=200, lang="ch", on_progress=raising_cb
+    )
+    assert [p.page_index for p in result.pages] == [0, 1]
+    assert result.failed_pages == []
+
+
+def test_progress_callback_omitted_keeps_old_signature(tmp_path: Path):
+    """按旧签名实现 ``ocr_pdf_pages`` 的自定义后端不受新参数影响（R5）。"""
+    from libs.ocr.base_ocr import BaseOcrBackend, OcrBatchResult, OcrPageResult
+
+    pdf = _make_pdf(tmp_path, 1)
+
+    class LegacyBackend(BaseOcrBackend):
+        def ocr_pdf_pages(self, pdf_path, page_indices, *, dpi, lang, stop_on_error=False):
+            return OcrBatchResult(pages=[
+                OcrPageResult(page_index=i, text="legacy") for i in page_indices
+            ])
+
+    # 不传 on_progress：正常调用。
+    result = LegacyBackend().ocr_pdf_pages(pdf, [0], dpi=200, lang="ch")
+    assert [p.text for p in result.pages] == ["legacy"]
+
+    # FakeOcrBackend 不传回调同样正常（调用方只在回调非空时传关键字）。
+    fake_result = FakeOcrBackend(texts={0: "x"}).ocr_pdf_pages(pdf, [0], dpi=200, lang="ch")
+    assert fake_result.pages[0].text == "x"
+
+
+def test_fake_backend_progress_per_page(tmp_path: Path):
+    pdf = _make_pdf(tmp_path, 3)
+    reports: list[tuple[int, int]] = []
+    FakeOcrBackend(texts={1: "ocr text"}).ocr_pdf_pages(
+        pdf, [0, 1, 2], dpi=200, lang="ch", on_progress=lambda d, t: reports.append((d, t))
+    )
+    # fake 按页回调一次（成功路径），末次 done == total。
+    assert reports == [(1, 3), (2, 3), (3, 3)]
+
+    # 失败页同样计入。
+    reports_fail: list[tuple[int, int]] = []
+    FakeOcrBackend(error=OcrUnavailableError("down")).ocr_pdf_pages(
+        pdf, [0, 1], dpi=200, lang="ch", on_progress=lambda d, t: reports_fail.append((d, t))
+    )
+    assert reports_fail == [(1, 2), (2, 2)]
