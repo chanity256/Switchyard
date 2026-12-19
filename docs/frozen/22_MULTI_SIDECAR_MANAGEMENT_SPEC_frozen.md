@@ -65,7 +65,7 @@
 共同点（来自三个 `start_sidecar.sh` 与 `server.py`）：
 
 - 三个脚本都以 `exec` 结尾，`bash` 进程被 Python 服务进程替换，所以对 `Popen` 句柄发 `SIGTERM` 就能直接终止服务进程（WS0 的回收方式对三者都成立）。
-- 三个探活端点都要求 Bearer 鉴权。OCR 与 PageIndex 无 token 时返回 `401`；Sirchmunk 的上游 auth middleware 会把 `401` 包装成 `500`（见 [PAGEINDEX_FOLLOWUPS_SPEC.md](../specs/PAGEINDEX_FOLLOWUPS_SPEC.md) §2.1）。WS0 的 `sidecar_healthy` 捕获全部 `HTTPError`、把任何 HTTP 响应视为进程存活，所以对三者都适用，探活不需要带 token。
+- 三个探活端点都要求 Bearer 鉴权。OCR 与 PageIndex 无 token 时返回 `401`；Sirchmunk 的上游 auth middleware 会把 `401` 包装成 `500`（见 [PAGEINDEX_FOLLOWUPS_SPEC.md](../frozen/33_PAGEINDEX_FOLLOWUPS_SPEC_frozen.md) §2.1）。WS0 的 `sidecar_healthy` 捕获全部 `HTTPError`、把任何 HTTP 响应视为进程存活，所以对三者都适用，探活不需要带 token。
 - 缺 venv 时脚本 `exit 1`，缺 env 文件时 `exit 1`；OCR 缺 `OCR_API_TOKEN` 时 `exit 2`，PageIndex 缺 `PAGEINDEX_API_TOKEN` 时 `server.py` 退出。WS0 的「脚本提前退出 → 警告并降级为仅启动主服务」逻辑可直接复用。
 - Sirchmunk 脚本的默认 venv / env 路径是相对路径，依赖 `cwd = 仓库根`；WS0 已用 `cwd=str(root)` 拉起。OCR / PageIndex 脚本自行 `cd "$REPO_ROOT"`，不依赖调用方 CWD。
 - 三个脚本的监听地址都来自各自的 `.env-*`（或同名环境变量），**不读** `settings.yaml`。主项目的 `base_url` 与 `.env-*` 的 `*_HOST` / `*_PORT` 必须人工保持一致（§7 R7）。

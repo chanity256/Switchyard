@@ -6,7 +6,7 @@
 >
 > 移交记录：T1「sidecar 托管对齐」于 2026-11-30 拆分移交 [22_MULTI_SIDECAR_MANAGEMENT_SPEC_frozen.md](../frozen/22_MULTI_SIDECAR_MANAGEMENT_SPEC_frozen.md)（MS 系列，已冻结），§3 该行只保留移交指针。
 >
-> 关联：[18_AGENTIC_COLLECTION_ISOLATION_SPEC_frozen](../frozen/18_AGENTIC_COLLECTION_ISOLATION_SPEC_frozen.md) §2.2 / §9（collection 定界**不是安全边界**的明示出处）、[14_AGENTIC_UPLOAD_ROOTS_SPEC_frozen](../frozen/14_AGENTIC_UPLOAD_ROOTS_SPEC_frozen.md)（PathGuard 契约）、[19_PAGEINDEX_TREE_RETRIEVAL_SPEC_frozen](../frozen/19_PAGEINDEX_TREE_RETRIEVAL_SPEC_frozen.md)（sidecar 架构先例）、[PAGEINDEX_FOLLOWUPS_SPEC](../specs/PAGEINDEX_FOLLOWUPS_SPEC.md)（401→500 错误语义缺陷）、[MCP_PROTOCOL_LAYER_ANALYSIS](../analysis/MCP_PROTOCOL_LAYER_ANALYSIS.md)（协议层切换触发条件）。
+> 关联：[18_AGENTIC_COLLECTION_ISOLATION_SPEC_frozen](../frozen/18_AGENTIC_COLLECTION_ISOLATION_SPEC_frozen.md) §2.2 / §9（collection 定界**不是安全边界**的明示出处）、[14_AGENTIC_UPLOAD_ROOTS_SPEC_frozen](../frozen/14_AGENTIC_UPLOAD_ROOTS_SPEC_frozen.md)（PathGuard 契约）、[19_PAGEINDEX_TREE_RETRIEVAL_SPEC_frozen](../frozen/19_PAGEINDEX_TREE_RETRIEVAL_SPEC_frozen.md)（sidecar 架构先例）、[PAGEINDEX_FOLLOWUPS_SPEC](../frozen/33_PAGEINDEX_FOLLOWUPS_SPEC_frozen.md)（401→500 错误语义缺陷）、[MCP_PROTOCOL_LAYER_ANALYSIS](../analysis/MCP_PROTOCOL_LAYER_ANALYSIS.md)（协议层切换触发条件）。
 
 ---
 
@@ -65,7 +65,7 @@
 | collection ACL | collection 属主/成员授权（组共享库 + 个人私有库）；**须同步收口 AC §8/§9 遗留**（sidecar 越界读取、答案文本过滤），否则 ACL 是纸面边界 | §1.2 |
 | LLM 用量与限流 | per-user token 用量账本 + 全局限流/排队；Dashboard 成本面板 | §1.4 |
 | 指标与审计 | `/metrics` 端点；结构化操作审计（谁上传/删除/查询了什么） | §1.4 |
-| 配置分层 | dev/prod profile；sirchmunk 401→500 错误语义修复（[PAGEINDEX_FOLLOWUPS_SPEC](../specs/PAGEINDEX_FOLLOWUPS_SPEC.md) 上游 issue 草稿） | §1.4 |
+| 配置分层 | dev/prod profile；sirchmunk 401→500 错误语义修复（[PAGEINDEX_FOLLOWUPS_SPEC](../frozen/33_PAGEINDEX_FOLLOWUPS_SPEC_frozen.md) 上游 issue 草稿） | §1.4 |
 
 ### T3 — 规模化（按触发条件后置）
 

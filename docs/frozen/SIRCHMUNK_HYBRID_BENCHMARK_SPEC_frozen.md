@@ -58,7 +58,7 @@
 | 6 | 「当前生产配置」 | 工作区 `config/settings.yaml` 有未提交改动：`chunk_refiner` / `metadata_enricher` 的 `use_llm`、`image_captioner`、`ingestion.ocr`、`mode_router`、`tree_search` 均被打开，仓库默认均为关闭。`use_llm` 会改写 chunk 文本，直接影响 Hybrid 召回与建库成本 | 基线口径列为 D2，与 LB 规格同口径；每次运行落配置快照 |
 | 7 | 未提存储隔离 | 摄取默认写生产 `data/db/`（Chroma、BM25、摄取历史、图片库）；collection 定界读摄取历史 `data/db/ingestion_history.db`（`file_integrity.py:41`）。直接摄取评测语料会污染用户数据，且与用户已有文档混在一起 | 隔离存储为 SB2 硬性验收（§3.3） |
 | 8 | 语料快照放 `cache/benchmarks/` 即可被两侧检索 | `agentic_search.allowed_roots` 只有 `./data/documents` 与 `./data/uploads`，PathGuard 会拒绝 `cache/` 下路径；`cache/` 与 `data/` 均被 `.gitignore` 忽略，sidecar 的 rg / rga 是否遍历忽略目录下的文件需实测 | 进程内覆盖白名单 + SB0 金丝雀探针（§3.3） |
-| 9 | 未提 DEEP 处理 PDF 的已知缺陷 | [PAGEINDEX_FOLLOWUPS_SPEC.md](../specs/PAGEINDEX_FOLLOWUPS_SPEC.md) 2.2：`b314e11` 上 DEEP 检索 PDF 时 source snippet 恒空 | 预注册为已知缺陷：PDF 题 L1 单列，`evidences` 与 `evidences ∪ source_files` 两个口径分开报告（§3.5） |
+| 9 | 未提 DEEP 处理 PDF 的已知缺陷 | [PAGEINDEX_FOLLOWUPS_SPEC.md](../frozen/33_PAGEINDEX_FOLLOWUPS_SPEC_frozen.md) 2.2：`b314e11` 上 DEEP 检索 PDF 时 source snippet 恒空 | 预注册为已知缺陷：PDF 题 L1 单列，`evidences` 与 `evidences ∪ source_files` 两个口径分开报告（§3.5） |
 | 10 | `EvalRunner` 与 `scripts/evaluate.py:377` 绕过 Reranker | `eval_runner.py:135` 属实；`evaluate.py:377` 是 `hybrid+agentic` 分支，`hybrid` 分支经 `build_runner` 走 `EvalRunner`；另 `EvaluationService`（`evaluation_service.py:73`）同样裸构造 `HybridSearch` | 表述更正；三处都不改，评测脚本自行经 `QueryService` 装配 |
 | 11 | `RagasEvaluator` 恒抛 `ValueError` 被「静默隔离」 | `RagasEvaluator` 缺 `answer` 时确实抛 `ValueError`；`CompositeEvaluator` 把异常写成 error 字符串返回（LB 规格 §1.3 #12 已核实），并非完全静默 | 表述更正；本规格不用 RAGAS 作主指标 |
 | 12 | 「34 个离线单测文件（502 用例）+ 3 个集成测试文件（64 用例）」 | 未给出文件集合口径，无法复现 | 删去计数，改为列举相关测试文件（§4） |

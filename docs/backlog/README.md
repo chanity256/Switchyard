@@ -23,6 +23,7 @@
 
 | 文档 | 一句话说明 |
 |------|-----------|
+| [pageindex-sidecar-followups_backlog.md](pageindex-sidecar-followups_backlog.md) | PageIndex sidecar 遗留台账（33 号 PF 规格冻结遗留 2026-12-19）：已知限制 4 项（agentic_deep PDF 证据待上游 PR #189 合入同步、主链路无 PDF 页码 metadata、pageindex 上游不去重、Sirchmunk FAST 读长 PDF 上限）、上游 issue 草稿 3 份（2 份未提交、PR #189 合入跟踪）、可选优化 1 项（flash 结构 + 按需摘要混合建树）、运行注意（trash / 备份文件手动清理） |
 | [sirchmunk-extension-followups_backlog.md](sirchmunk-extension-followups_backlog.md) | Sirchmunk SX 规格遗留事项台账：明确不做（llm_fallback 等 5 项；evolver 随 KE 系列收口，负结果已记回本台账）、实验负结果存档（编译 GX 不通过；复用经 KE2 补充数据后维持关闭）、已知缺陷与候选池（流式线程泄漏等 7 项） |
 | [mode-router-followups_backlog.md](mode-router-followups_backlog.md) | 检索模式路由器（MR）规格遗留事项台账：#1 同一问题集合 auto 与人工三选一对比记表（延后）；#2 接入 Jev（已决议不接入，2026-11-19，仅留档）；#3 接入本地微调模型（待端点） |
 | [ocr-followups_backlog.md](ocr-followups_backlog.md) | 扫描件 PDF OCR 兜底（OCR）规格遗留事项台账（冻结 2026-11-29）：已知局限 4 项（书法体/手写识别超范围（CER 终裁 35.59% 记局限）、多栏阅读顺序交替、sidecar 关停 SIGSEGV、load 进度停留）、候选池 4 项（Captioner 去重、ingest 汇总单列与自动补跑、--manage-sidecar 托管（已移交 [22 MS 冻结规格](../frozen/22_MULTI_SIDECAR_MANAGEMENT_SPEC_frozen.md)）、分批进度回调） |

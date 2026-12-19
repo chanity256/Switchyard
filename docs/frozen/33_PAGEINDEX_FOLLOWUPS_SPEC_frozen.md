@@ -2,6 +2,12 @@
 
 # PageIndex PI 规格遗留事项收口规格 (PAGEINDEX_FOLLOWUPS)
 
+> **📌 冻结记录**
+>
+> - 冻结时间：2026-12-19（git 记录为准）
+> - 完成概要：PF0–PF8 与审查修复 PF3.1–PF3.4 / PF4.1–PF4.2 / PF3.5 全部交付——sidecar 存储回收（`storage_gc.py` 纯模块 + 重建自动回收被取代的派生 PDF 与上游 doc、共享引用保护按文件名比对）、存量孤儿维护端点（`GET /maintenance/orphans` / `POST .../purge` + `pageindex_sync.py --purge-orphans`，D3 选项 a / D4 trash 备份）、`API_VERSION` 单一所有者（`api_contract.py`）、`_positive_int` 收敛、PI2 plan 勘误；门控 PF7（1.7 MB MD 摄取复测，1164 chunks 无回滚，§3 #2 关闭）与 PF8（真实 sidecar 全项验收：D1 回收 / D5 边界 / purge trash 可恢复 / 版本同源，docs=records=28）实测通过；全量禁网 pytest 4042 passed / 38 skipped / 1 xfailed、红线 0 违规、文档守卫 36 passed；验收清单 9/9。
+> - 遗留：见 [backlog/pageindex-sidecar-followups_backlog.md](../backlog/pageindex-sidecar-followups_backlog.md)（已知限制 / 上游 issue 草稿 / 可选优化 / 运行注意）
+
 > 版本：1.0 — 收口冻结版（2026-12-19）：PF0–PF8 与审查修复 PF3.1–PF3.4 / PF4.1–PF4.2 / PF3.5 全部交付，门控 PF7 / PF8 真实执行通过，按 §14 完成回写后冻结为 33 号规格；未收口的记录类条目转入派生台账 [pageindex-sidecar-followups_backlog.md](../backlog/pageindex-sidecar-followups_backlog.md)
 >
 > 0.1 — 立项版（2026-12-18）：由 PI 遗留台账晋升为可执行规格；台账第 1–7 章原文保留，追加第 8–15 章（规格概述、范围、设计、测试方案、任务表、验收清单、回写清单、隐私注记）
