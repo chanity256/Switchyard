@@ -403,10 +403,23 @@ def test_real_captioner_skips_ocr_backfilled_pages(tmp_path):
     assert result.status == "success"
 
     records = store.get_by_metadata({"collection": "ocr_caption"})
-    images = [img for r in records for img in (r["metadata"].get("images") or [])]
-    ocr_pages = set(
-        p for r in records for p in (r["metadata"].get("ocr_pages") or [])
-    )
+    # Chroma 把 dict 列表 metadata 序列化为 JSON 字符串（chroma_store._chroma_safe_value），
+    # 反查读到的是字符串形态，需先整体解析再取 dict 形态的 ImageRef。
+    images: list[dict] = []
+    ocr_pages: set[int] = set()
+    for r in records:
+        md = r.get("metadata") or {}
+        raw_images = md.get("images")
+        if isinstance(raw_images, str):
+            try:
+                raw_images = json.loads(raw_images)
+            except (ValueError, TypeError):
+                raw_images = []
+        if isinstance(raw_images, list):
+            images.extend(img for img in raw_images if isinstance(img, dict))
+        ocr_pages.update(
+            p for p in (md.get("ocr_pages") or []) if isinstance(p, int)
+        )
     if not images:
         pytest.skip("10 页子集无可提取整页图像，Captioner 路径无可观测调用")
     on_ocr_pages = [img for img in images if isinstance(img.get("page"), int) and img["page"] + 1 in ocr_pages]
