@@ -596,4 +596,4 @@ DEEP 补充发现：Q6 为**「答对引错」**——答案内容完整梳理�
 - HTTP API：`src/sirchmunk/api/search.py`（`/api/v1/search`，Bearer 见 `api/main.py:97`）
 - MCP 实际注册（仅 1 工具）：`src/sirchmunk_mcp/server.py:51-65`
 - 本项目适配对接点：[src/mcp_server/server.py](../../src/mcp_server/server.py)、[src/mcp_server/tools/query_knowledge_hub.py](../../src/mcp_server/tools/query_knowledge_hub.py)、[src/core/query_engine/hybrid_search.py](../../src/core/query_engine/hybrid_search.py)、[src/core/query_engine/fusion.py](../../src/core/query_engine/fusion.py)
-- 关联规格：[OBSIDIAN_RAG_SPEC_backlog.md](../backlog/OBSIDIAN_RAG_SPEC_backlog.md)（多格式结构化解析归其 M1/M2）、[FUTURE_OPTIMIZATION_ROADMAP.md](../reference/FUTURE_OPTIMIZATION_ROADMAP.md)（6.3 Agentic RAG 展望）
+- 关联规格：OBSIDIAN_RAG_SPEC_backlog.md（多格式结构化解析归其 M1/M2；提案已于 2026-12-18 删除，原文见 git 历史）、[FUTURE_OPTIMIZATION_ROADMAP.md](../reference/FUTURE_OPTIMIZATION_ROADMAP.md)（6.3 Agentic RAG 展望）
