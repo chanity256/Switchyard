@@ -106,6 +106,7 @@ __all__ = [
     "run_prune",
     "render_prune_summary",
     "select_failed_records",
+    "select_degraded_records",
     "main",
 ]
 
@@ -249,8 +250,9 @@ def aggregate(
 def build_parser() -> argparse.ArgumentParser:
     """构造 CLI 参数解析器。
 
-    ``--path`` 在语法层可选，由 :func:`parse_args` 校验：仅 ``--retry-failed``
-    可省略。``--sync`` / ``--prune`` / ``--retry-failed`` 三者互斥。
+    ``--path`` 在语法层可选，由 :func:`parse_args` 校验：``--retry-failed``
+    / ``--retry-degraded`` 时可省略。``--sync`` / ``--prune`` /
+    ``--retry-failed`` / ``--retry-degraded`` 四者互斥。
     """
     parser = argparse.ArgumentParser(
         prog="ingest",
@@ -260,7 +262,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--path",
         default=None,
-        help="目标文件或目录（目录时递归摄取受支持扩展名的文件；--retry-failed 时可省略）",
+        help="目标文件或目录（目录时递归摄取受支持扩展名的文件；--retry-failed / --retry-degraded 时可省略）",
     )
     parser.add_argument(
         "--collection",
@@ -594,7 +596,9 @@ def render_summary(summary: IngestSummary) -> str:
             "(ocr fallback; start the ocr sidecar, then run --retry-degraded)"
         )
         for outcome in summary.outcomes:
-            if outcome.ocr_fallback:
+            # R-OF3-03：与 aggregate 同口径——仅成功入库的降级文件列入明细，
+            # 直接构造的 failed + ocr_fallback 条目不渲染。
+            if outcome.status == "success" and outcome.ocr_fallback:
                 lines.append(f"    - {outcome.path}")
     lines.append(bar)
     return "\n".join(lines)
