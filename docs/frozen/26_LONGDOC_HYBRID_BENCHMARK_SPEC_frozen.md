@@ -62,7 +62,7 @@
 | 6 | Hybrid chunk 回溯直接用文本匹配 / 未说明来源 | `use_llm: true` 时 ChunkRefiner 会重写 chunk 文本，文本匹配失效；splitter 不填 `start_offset` / `end_offset`（`src/core/types.py:218-219` 字段恒为 `None`）；`PageLocator` 只在 PoC `poc_main_routes.py:185` | 改为按 `chunk_id` 序号离线重放 Loader + Splitter 回溯（§3.5） |
 | 7 | 未考虑证据条数上限 | 官方每题 2–14 条证据，LongDoc `max_nodes=5`、Hybrid 送入生成 `max_context_chunks=8`；8 家公司的 XCO 对 LongDoc 结构上不可能完整召回 | 召回按 min(K, gold 数) 归一并单列「上限受限题」（§3.4） |
 | 8 | 「去路由名盲审」 | `AnswerGenerator.build_context`（`src/core/chat/answer_generator.py:69-85`）给 longdoc 证据加 `· 章节 · L起–止` / `p.N` 位置头，Hybrid 只有来源名；回答中的引用格式会暴露路由 | 引用与位置标记归一化后再送 Judge（§3.6）；「同 prompt」改述为「同模板、上下文位置头不同」 |
-| 9 | 双边「100% 入库」 | 1.7 MB 原大文件因 Chroma `images` 空 list 校验至今进不了 Hybrid 库（spec 19 §10.8 #6，[ingestion-empty-content-guard_backlog.md](../backlog/ingestion-empty-content-guard_backlog.md)） | 列为 LB0 前置阻塞（D6） |
+| 9 | 双边「100% 入库」 | 1.7 MB 原大文件因 Chroma `images` 空 list 校验至今进不了 Hybrid 库（spec 19 §10.8 #6，[ingestion-empty-content-guard_backlog.md](../frozen/ingestion-empty-content-guard_backlog_frozen.md)） | 列为 LB0 前置阻塞（D6） |
 | 10 | Hybrid 入口用 `QueryService` | Chat 实际经 `HybridChatRetriever(QueryService)`（`src/observability/dashboard/services/chat_retrievers.py:59,232`）；Hybrid 在线成本不为 0（查询 embedding 走远程 `qwen3-embedding-8b`） | 两边都用 `*ChatRetriever`；在线成本含 embedding 调用（§3.4 ④） |
 | 11 | Suite C「扩展 `golden_test_set.json`」 | 该文件只有 5 条，按 `expected_chunk_ids` 标注，与某次摄取绑定 | Suite C 按新题集构建（§3.2） |
 | 12 | 小项 | 12 个 LongDoc 单测文件正好 220 例；RMU 中文 MRR 对 MiniLM 是 0.291→0.962、对不精排 RRF 是 0.763→0.962；`CompositeEvaluator` 会把 RAGAS 异常写成 error 字符串返回（`src/observability/evaluation/composite_evaluator.py:75-76`），并非完全静默 | §1.5 按核实口径表述 |
@@ -76,7 +76,7 @@
 | D3 | Suite A-Lite 抽样 | **终裁 a（2026-12-05）**：取文件名年份 2024 的 8 家公司横截面（8 份 10-K），纳入其可覆盖的全部 22 题（12 SET / 5 WHY / 5 XCO），零抽样偏差 | 已定 |
 | D4 | Judge 模型与采信门槛 | **终裁（2026-12-05）**：Judge 用 GLM 家族（OpenCode 订阅，模型 id `glm-5.3-flash`），与生成器 / sidecar 模型（`deepseek-v4.1-flash`）不同家族；人工抽检 ≥ 15% 样本，逐条 `key_points` 判定一致率 **≥ 0.85** 才采信，否则先修 rubric 再重判 | 已定 |
 | D5 | 重复轮次 | **终裁（2026-12-05）**：端到端每题每组 ×3 轮报均值与方差（对齐官方口径）；Hybrid 检索结果确定，首轮缓存、后两轮复用；LongDoc 检索每轮真实调用 | 已定 |
-| D6 | Suite B 语料阻塞 | **终裁 b（2026-12-05）**：Suite B 剔除 1.7 MB 原大文件 `data/documents/大模型应用学习路线拆解/大模型应用_算法学习路线+八股+面试实战4.md`（1,703,013 字节）及以其为目标的 17 题（PI0-Q01–Q12、Q21–Q25，12 `locate` + 5 `synthesize`，已按 `path` 字段核定），Suite B 缩为 8 题（PI0-Q13–Q20，均在 `应用开发项目与开源架构解析.md` 上），报告注明已知限制；摄取修复仍由 [ingestion-empty-content-guard_backlog.md](../backlog/ingestion-empty-content-guard_backlog.md) 独立推进，不阻塞本规格 | 已定 |
+| D6 | Suite B 语料阻塞 | **终裁 b（2026-12-05）**：Suite B 剔除 1.7 MB 原大文件 `data/documents/大模型应用学习路线拆解/大模型应用_算法学习路线+八股+面试实战4.md`（1,703,013 字节）及以其为目标的 17 题（PI0-Q01–Q12、Q21–Q25，12 `locate` + 5 `synthesize`，已按 `path` 字段核定），Suite B 缩为 8 题（PI0-Q13–Q20，均在 `应用开发项目与开源架构解析.md` 上），报告注明已知限制；摄取修复仍由 [ingestion-empty-content-guard_backlog.md](../frozen/ingestion-empty-content-guard_backlog_frozen.md) 独立推进，不阻塞本规格 | 已定 |
 | D7 | 预算确认门 | LB4 与 LB6 均「花真实 token，执行前须用户确认」（PI0.4b / PI0.6 先例），确认时附 §3.8 估算与 LB1 实测页数 | 已定 |
 | D8 | 实现入口 | 独立门控脚本，不改 `EvalRunner` / `evaluate.py` / `EvaluationService`（§1.2 第 2 问） | 已定 |
 | D9 | LB4 检索端点切换 | **终裁（2026-12-06）**：LB4 实测中途 OpenCode 端点持续短时 429 限流（用户核实额度充足，纯请求速率问题），经用户批准将**剩余格的检索**（sidecar 树检索，`cache/benchmarks/lb1/runtime/sidecar.env`，gitignored）切至 DeepSeek 官方 API（`api.deepseek.com/v1`，模型 `deepseek-flash`）；切点前已完成格（~415/600）不重跑；生成侧与 embedding 保持 OpenCode；LB 系列结束后 sidecar 配置恢复 OpenCode 默认；LB5 报告注明端点切分。本条为运行期偏差记录，不构成 LB6 全量重校准的触发（LB6 门控不变） | 已定 |

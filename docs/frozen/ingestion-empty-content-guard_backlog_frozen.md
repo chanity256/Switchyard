@@ -1,8 +1,10 @@
 # 摄取异常内容前置防护提案（ingestion-empty-content-guard）
 
+> **📌 存档记录（2026-12-20）**：经用户裁决自 backlog/ 转入 frozen/ 冻结存档（提案已解决关闭，不立项为规格）。残留的 BM25 `index.json.tmp` 回滚连锁噪声根因已于 2026-12-20 源码复查定位：`bm25_indexer.py` 的 tmp 文件名固定、无进程唯一后缀，并发摄取争用同一 tmp 名所致；修法为 tmp 名加唯一后缀的一行级修复，日志再现时并入相邻系列执行，不独立立项。
+>
 > 起源：[PAGEINDEX_FOLLOWUPS_SPEC](../frozen/33_PAGEINDEX_FOLLOWUPS_SPEC_frozen.md) 第 3 节「已知缺陷候选池」（#2 Chroma `images` 空 list 校验、#1 摄取链路空文本防护）+ `logs/app/` 最近一周运行日志异常（脱敏摘要见下，来源：SD4.2 每周 followups 扫描 2026-11-23）。
 >
-> **状态：已解决（2026-12-18 用户裁决标记，文档留在 backlog/ 备查，不再立项）**。原为草案（机器起草 2026-11-23）。主问题已在后续系列中顺带修复：Chroma 空 list metadata（`images` / `heading_outline`）由 SB2 `8736076`（2026-12-05）在 `_chroma_safe_value` 丢弃空列表解决；关联的空文本防护由 LB1 `916245c`（2026-12-05）解决。**残留一项未修**：§1 表第 3 行的回滚连锁噪声（`index.json.tmp -> index.json` 报 `FileNotFoundError`），根因未查实，见 §4 流转记录 2026-12-18 条。
+> **状态：已解决（2026-12-18 用户裁决标记，不再立项；2026-12-20 转入 frozen/ 存档）**。原为草案（机器起草 2026-11-23）。主问题已在后续系列中顺带修复：Chroma 空 list metadata（`images` / `heading_outline`）由 SB2 `8736076`（2026-12-05）在 `_chroma_safe_value` 丢弃空列表解决；关联的空文本防护由 LB1 `916245c`（2026-12-05）解决。**残留一项未修**：§1 表第 3 行的回滚连锁噪声（`index.json.tmp -> index.json` 报 `FileNotFoundError`），根因已查实（见顶部存档记录）。
 >
 > 关联：[04_INGESTION_ROBUSTNESS_SPEC_frozen](../frozen/04_INGESTION_ROBUSTNESS_SPEC_frozen.md)（摄取链路与 IR 冻结契约）、[19_PAGEINDEX_TREE_RETRIEVAL_SPEC_frozen](../frozen/19_PAGEINDEX_TREE_RETRIEVAL_SPEC_frozen.md) 10.3 ① / 10.8 #6（缺陷出处）。
 

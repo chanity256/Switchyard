@@ -1,8 +1,10 @@
 # Sirchmunk SX 规格遗留事项（followups）
 
+> **📌 存档记录（2026-12-20）**：经用户裁决自 backlog/ 转入 frozen/ 冻结存档。候选池 7 项经同日源码与基准复核**无当期立项项**：#2 / #3 / #4（复用相关）前提消失——复用经 KE2 判负且默认关闭；#6 已被 SB / SBF / RCB 大样本基准实质覆盖；#7 已收口；#1（流式线程泄漏）与 #5（DocQA 短路）降级留观——问题仍在上游，但收益面小；**#1 重启条件**：Dashboard DEEP 进入日常使用时，经 31 号规格 SPE7 已验证的上游 PR 通道（[modelscope/sirchmunk#189](https://github.com/modelscope/sirchmunk/pull/189)）提 PR。**勘误**：第 1 类 #6「任何上游源码改动」的绝对禁令已被 31 号规格（独立分支 + detached worktree + fork PR 流程）的实践取代，后续上游回馈一律走该流程。
+>
 > 起源：[SIRCHMUNK_EXTENSION_SPEC_frozen](../frozen/05_SIRCHMUNK_EXTENSION_SPEC_frozen.md)（SX0–SX5）任务全部收口冻结后，规格执行过程中沉淀的遗留事项汇总，分三类：**明确不做**、**实现但裁决保持关闭/不推荐**、**已知缺陷与 gap**。
 >
-> 性质：第 1 类是决议记录（非候选）；第 2 类是实验负结果的存档（重开需新证据）；第 3 类中可行动的项是**候选方向池**，推进任何一项按 [README 约定](README.md)另立提案。
+> 性质：第 1 类是决议记录（非候选）；第 2 类是实验负结果的存档（重开需新证据）；第 3 类中可行动的项是**候选方向池**，推进任何一项按 [README 约定](../backlog/README.md)另立提案。
 >
 > 拆分记录（2026-11-15）：第 1 类 #1 知识演化与第 2.2 节知识簇复用经 sirchmunk-evolution-reuse 提案单文件晋升（原 [SIRCHMUNK_KNOWLEDGE_EVOLUTION_SPEC.md](../frozen/13_SIRCHMUNK_KNOWLEDGE_EVOLUTION_SPEC_frozen.md)，KE 系列）；原「evolver 开启必须改上游源码」经复核不准确，勘误与实施边界见该规格第 1 章。**KE 收口（2026-11-15）**：KE0–KE3 全部交付，规格冻结为 [13_SIRCHMUNK_KNOWLEDGE_EVOLUTION_SPEC_frozen.md](../frozen/13_SIRCHMUNK_KNOWLEDGE_EVOLUTION_SPEC_frozen.md)；KE2 成对实验结论为**演化未带来改写复用收益**（reword 复用命中 6/12 vs 只开复用 6/12，提升门未达成；目标机制本身确认生效），KE4 上游 PR 门控未触发，复用与演化默认均保持关闭。
 >

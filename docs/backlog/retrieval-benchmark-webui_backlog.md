@@ -107,7 +107,7 @@ LB5 报告建议第 3 条明确「不改造 evaluate.py」。其**原文理由**
 - **不搬既有 fixtures 题集**：`tests/fixtures/` 下的 golden set 被 pytest 离线测试引用且经 GS29 冻结绑定，`default` 仅在注册表映射 `evaluation.golden_test_set` 配置路径；日后若迁移 fixtures → `data/eval_sets/`，另走提案（GS29 §8.10 已预留「default 集合题集」走向）。
 - **不新增题集注册的配置项**（待 §7 D13 确认）：集合发现走「目录即集合」扫描，新集拷入 `data/eval_sets/<集合名>/` 即生效，settings 不加清单映射。
 - **`data/eval_sets/` 题集不进 git**（待 §7 D18 确认）：`data/` 已 gitignored（F15），与 benchmark 题集「不进 git」纪律一致；题集的版本与评审由使用者自管。
-- **不支持 `auto` 模式评估、不把 `hybrid+agentic` 引入 UI**（待 §7 D3 确认）：`auto` 属 Mode Router 决策链路，`hybrid+agentic` 属第三路融合（见 [agentic-third-route-chat-webui_backlog.md](agentic-third-route-chat-webui_backlog.md)），均不在本提案。
+- **不支持 `auto` 模式评估、不把 `hybrid+agentic` 引入 UI**（待 §7 D3 确认）：`auto` 属 Mode Router 决策链路，`hybrid+agentic` 属第三路融合（见 agentic-third-route 提案（2026-12-20 已终止删除）），均不在本提案。
 
 ## 4. 技术要点
 

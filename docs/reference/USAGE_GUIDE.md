@@ -591,7 +591,7 @@ chat:
 
 ### 10.6 `agentic_progress_stream` 与 sidecar 线程泄漏警告
 
-sirchmunk sidecar 的**流式端点**每次请求新建 `KnowledgeStorage` 且不关闭，每次稳定泄漏约 10 个线程（9 个 DuckDB 工作线程 + 1 个 parquet 同步线程），空闲后不回收（SX5.3 实测，上游缺陷，按「不改上游」红线不修；见 [sirchmunk-extension-followups_backlog.md](../backlog/sirchmunk-extension-followups_backlog.md) #1）。因此：
+sirchmunk sidecar 的**流式端点**每次请求新建 `KnowledgeStorage` 且不关闭，每次稳定泄漏约 10 个线程（9 个 DuckDB 工作线程 + 1 个 parquet 同步线程），空闲后不回收（SX5.3 实测，上游缺陷，按「不改上游」红线不修；见 [sirchmunk-extension-followups_backlog.md](../frozen/sirchmunk-extension-followups_backlog_frozen.md) #1）。因此：
 
 - `chat.agentic_progress_stream` **默认 `false`**：Chat 的 agentic 模式走同步 `search()`，不受影响，代价是没有 `search_log` 进度帧。
 - 设为 `true` 才改走流式并把 sidecar 日志转 `search_log` 帧；**大量使用后需重启 sidecar**。

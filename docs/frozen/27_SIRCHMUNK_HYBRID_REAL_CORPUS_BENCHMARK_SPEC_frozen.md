@@ -7,7 +7,7 @@
 > - 冻结时间：2026-12-09
 > - 完成概要：RCB0–RCB5 全部交付（三层白名单合并快照 516 文件一致摄取 4,932 chunks、146 题冻结、运行器扩展与离线单测、三层实测 730 条去重记录——18 项预注册检验 Holm 后 2 项显著：repo 层 L1 有据性 Hybrid-Prod > FAST 16:0 / > DEEP 37:0，L2 全不显著、超时格单列；D12 120s 对照臂探索性附录完成率 95.7/100/97.9%）；RCB7 归档随冻结交付（报告 v0.3 追加 §14 真实语料章节 + USAGE_GUIDE §3 RCB 增补段 + 本规格冻结为 27 号）
 > - RCB6 裁决：人工抽检标注进行中（合并池 253 条：repo 129 / hotpotqa 85 / tenk 39；2026-12-09 用户裁决先行冻结）——逐层一致率与 L2 采信结论回填至 [SIRCHMUNK_VS_HYBRID_BENCHMARK_REPORT.md](../analysis/SIRCHMUNK_VS_HYBRID_BENCHMARK_REPORT.md) §14.5，本任务表与验收清单不再改动
-> - 遗留：无新台账（Sirchmunk 产品层局限——DEEP 对 PDF snippet 恒空、FAST 单文件读上限——已在既有 [PAGEINDEX_FOLLOWUPS_SPEC.md](../frozen/33_PAGEINDEX_FOLLOWUPS_SPEC_frozen.md) 与 [sirchmunk-hybrid-benchmark-followups_backlog.md](../backlog/sirchmunk-hybrid-benchmark-followups_backlog.md) 台账登记；本系列可回填项仅报告 §14.5）
+> - 遗留：无新台账（Sirchmunk 产品层局限——DEEP 对 PDF snippet 恒空、FAST 单文件读上限——已在既有 [PAGEINDEX_FOLLOWUPS_SPEC.md](../frozen/33_PAGEINDEX_FOLLOWUPS_SPEC_frozen.md) 与 [sirchmunk-hybrid-benchmark-followups_backlog.md](../frozen/sirchmunk-hybrid-benchmark-followups_backlog_frozen.md) 台账登记；本系列可回填项仅报告 §14.5）
 
 > 版本：1.0 — 冻结版（2026-12-09）：RCB0–RCB5 已完成、RCB7 归档随本冻结交付；**RCB6 人工抽检标注进行中**（合并池 253 条，用户 2026-12-09 裁决先行冻结）——逐层一致率与 L2 采信结论回填至报告 §14.5（报告为常驻分析文档，可更新），本任务表与验收清单此后不再改动。
 > 0.2 — 审计修订（2026-12-07）：外部审计 12 条意见逐条本机核实后采纳（§1.3 #9–#14）：锚点双抽取器核验与字母数字规范化、跨三次运行的统一汇总入口、摄取配置取已提交版本、judge 合法 `null` 记为 indeterminate、L1 检验只取可答题、按层人工抽检、按层摄取口径、slug 稳定、rga 冷缓存与 516 路径定界风险、成本与计数校正。
@@ -15,7 +15,7 @@
 >
 > 起源：[SIRCHMUNK_VS_HYBRID_BENCHMARK_REPORT.md](../analysis/SIRCHMUNK_VS_HYBRID_BENCHMARK_REPORT.md) §11 局限（「结论限于单语料快照与自建题集」）；立项复核发现 SB4 Suite A 的 60 道可答题中 44 道只考自建虚构样本（§1.3 #1）。方法学与契约依据 [SIRCHMUNK_HYBRID_BENCHMARK_SPEC_frozen.md](../frozen/SIRCHMUNK_HYBRID_BENCHMARK_SPEC_frozen.md)（§3.3 隔离、§3.5 指标、§3.6 统计、§3.7 运行协议）、[25_SIRCHMUNK_HYBRID_BENCHMARK_FOLLOWUP_SPEC_frozen.md](../frozen/25_SIRCHMUNK_HYBRID_BENCHMARK_FOLLOWUP_SPEC_frozen.md)（HotpotQA 抽样协议、`--sirchmunk-paths` / `--group-labels`、官方口径 EM/F1）、[26_LONGDOC_HYBRID_BENCHMARK_SPEC_frozen.md](../frozen/26_LONGDOC_HYBRID_BENCHMARK_SPEC_frozen.md)（10-K 语料来源与清单）。
 >
-> 基线：`fork/main` `4f27f14`；生产 Hybrid = Dense（`qwen3-embedding-8b`）+ BM25 → RRF → `BAAI/bge-reranker-v2-m3`（`top_m=10`，`max_length=1024`）；Sirchmunk sidecar 上游钉 `b314e11` + 本机 `confidence.py` 一行修复（[followups 台账](../backlog/sirchmunk-hybrid-benchmark-followups_backlog.md) #3），复用 / 演化关闭；全量禁网套件计数以 RCB0 实测为准（SBF3 收口时 3696 passed / 38 skipped / 1 xfailed）。
+> 基线：`fork/main` `4f27f14`；生产 Hybrid = Dense（`qwen3-embedding-8b`）+ BM25 → RRF → `BAAI/bge-reranker-v2-m3`（`top_m=10`，`max_length=1024`）；Sirchmunk sidecar 上游钉 `b314e11` + 本机 `confidence.py` 一行修复（[followups 台账](../frozen/sirchmunk-hybrid-benchmark-followups_backlog_frozen.md) #3），复用 / 演化关闭；全量禁网套件计数以 RCB0 实测为准（SBF3 收口时 3696 passed / 38 skipped / 1 xfailed）。
 >
 > 日期：2026-12-07
 >
