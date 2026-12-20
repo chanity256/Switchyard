@@ -568,6 +568,20 @@ def test_repo_settings_yaml_type_aware_stays_baseline():
             "ingestion:\n  image_captioner:\n    type_aware_prompts:\n      classify_max_tokens: true\n",
             "classify_max_tokens",
         ),
+        # R-CTP1-01 / R-CTP4-01：falsy 非映射值不得被当作缺失节静默走默认
+        ("ingestion:\n  image_captioner:\n    type_aware_prompts: false\n", "must be a mapping"),
+        ("ingestion:\n  image_captioner:\n    type_aware_prompts: []\n", "must be a mapping"),
+        ("ingestion:\n  image_captioner:\n    type_aware_prompts: 0\n", "must be a mapping"),
+        ("ingestion:\n  image_captioner:\n    type_aware_prompts: ''\n", "must be a mapping"),
+        # R-CTP1-02：classify_prompt_path 非字符串路径（§3.6 fail-fast）
+        (
+            "ingestion:\n  image_captioner:\n    type_aware_prompts:\n      classify_prompt_path: 3\n",
+            "classify_prompt_path",
+        ),
+        (
+            "ingestion:\n  image_captioner:\n    type_aware_prompts:\n      classify_prompt_path: ['a']\n",
+            "classify_prompt_path",
+        ),
     ],
 )
 def test_type_aware_prompts_invalid_values_fail_fast(tmp_path: Path, section: str, fragment: str):

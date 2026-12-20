@@ -828,8 +828,13 @@ def _build_observability(sec: dict[str, Any]) -> ObservabilityConfig:
 
 
 def _build_image_captioner_type_aware(raw: Any) -> TypeAwarePromptsConfig:
-    """CTP1：``image_captioner.type_aware_prompts`` 子节（缺失 = 基线）。"""
-    sec = raw or {}
+    """CTP1：``image_captioner.type_aware_prompts`` 子节（缺失 = 基线）。
+
+    R-CTP1-01 / R-CTP4-01：只在 ``raw is None``（整节缺失）时回落默认；
+    ``false`` / ``[]`` / ``0`` 等 falsy 非映射值与 ``3`` 一样按非法节
+    ``ConfigError``，不得被 ``raw or {}`` 吞成缺失节静默走默认。
+    """
+    sec = {} if raw is None else raw
     if not isinstance(sec, dict):
         raise ConfigError(
             "config section 'ingestion.image_captioner.type_aware_prompts' must be a mapping"
@@ -873,11 +878,19 @@ def _build_image_captioner_type_aware(raw: Any) -> TypeAwarePromptsConfig:
                     f"{key}' must be a non-empty string"
                 )
             prompts[str(key)] = value
+    # R-CTP1-02：§3.6 要求非字符串路径一律 ConfigError（配置期 fail-fast，
+    # 否则要等到运行期读 prompt 文件才失败）。
+    classify_prompt_path = _opt(
+        sec, "classify_prompt_path", "config/prompts/image_type_classify.txt"
+    )
+    if not isinstance(classify_prompt_path, str):
+        raise ConfigError(
+            "config field 'ingestion.image_captioner.type_aware_prompts.classify_prompt_path' "
+            f"must be a string, got {classify_prompt_path!r}"
+        )
     return TypeAwarePromptsConfig(
         enabled=bool(_opt(sec, "enabled", False)),
-        classify_prompt_path=_opt(
-            sec, "classify_prompt_path", "config/prompts/image_type_classify.txt"
-        ),
+        classify_prompt_path=classify_prompt_path,
         classify_max_tokens=raw_classify_max_tokens,
         prompts=prompts,
         extra=_extra(sec, tap_known),
