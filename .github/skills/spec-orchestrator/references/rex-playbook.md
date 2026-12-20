@@ -1,0 +1,63 @@
+# Rex Playbook — 编排本流程的命令速查
+
+ Rex 命令以已装版本 `--help` 为准;本文件只记本流程实际用到的命令与模式。
+
+## 基础命令
+
+```sh
+rex session rename '<label>'                    # 会话命名(2-4 个小写词,如 switchyard-orf-ctp-build)
+rex window new <NAME> -c <dir> --json           # 开一个 tab(每份规格一个)
+rex split -b <BLOCK> --split=below|right --ratio <N> --label <NAME> -c <dir> --json
+rex send -b <BLOCK> '<text>'                    # 向 pane 输入文本(不回车)
+rex send-key -b <BLOCK> enter                   # 回车
+rex capture -b <BLOCK> --trim                   # 读 pane 当前屏(人看;不作为数据源)
+rex block call -b <BLOCK> process               # 查进程状态与 last_exit
+rex wait <BLOCK> --for 30s --json               # 等待(仅适用于会退出的命令)
+rex zoom <BLOCK> --on|--off                     # 最大化/还原 pane
+rex events -s <SESSION> --json                  # 跟踪会话事件
+```
+
+- `--json` 输出里的 `.block_ids[0]` / `.window_id` 必须保存,后续命令全用 block id。
+- 新 pane 默认抢焦点;后台工作时加 `--focus=false`。
+- 多个 Rex 会话时用 `-s` 显式指定;不确定自己位置时 `rex whoami --json`。
+
+## 启动 worker 的固定模式
+
+先建 shell pane,再用 send 启动 droid(不要把 droid 直接作为 pane 程序——它退出后 pane 就废了):
+
+```sh
+blk=$(rex split -b "$parent" --split=below --ratio 50 --label ORF1 -c "$wt" --json | jq -er '.block_ids[0]')
+sleep 2
+rex send -b "$blk" 'droid "$(cat /tmp/spec-fleet/<run>/prompts/ORF1.txt)"'
+rex send-key -b "$blk" enter
+```
+
+- pane label 一律用任务编号(ORF1 / CTP2),与报告文件名对应。
+- 交互式 `droid "<prompt>"`:用户可旁观、插话、批准;完成判断靠报告文件,不靠 pane。
+
+## 布局惯例(一次多规格多波次)
+
+```
+会话
+├── tab ORF-followups        # 规格 1
+│   ├── pane ORF0(首任务)
+│   ├── pane ORF1 ∥ pane ORF5        # 波次 2(split below / right)
+│   ├── pane ORF2 ∥ ORF3 ∥ ORF4      # 波次 3
+│   └── pane ORF6                    # 门控收口
+└── tab CTP-type-prompts     # 规格 2(同构)
+```
+
+同波并行:在上一波 pane 上 split;面板位置用 `--ratio` 控制,别让单 pane 挤成几列宽。
+
+## 监控与审批
+
+- 判断 worker 完成只看报告文件与 `.done` 标记;`capture` 仅用于人看与诊断。
+- TUI 会截断长输出、尾部常是 hooks 噪声:grep 关键词(passed/failed/完成)时放大窗口,最终以日志文件为准。
+- 审批门长这样:` > bash /Users/... [enter] details | [esc] back`——`enter` 批准。parent 只代批测试/静态检查/只读命令,其他留给用户。
+- worker 停滞(连续两个轮询周期输出无变化):capture 全文诊断;必要时 `rex send` 追问(它会作为新消息进入 droid 会话)。
+
+## 清理
+
+- 停 pane 内前台进程:`rex send-key -b <BLOCK> ctrl+c`,之后 capture 确认。
+- sidecar 等真实服务见 [gated-tasks.md](gated-tasks.md) 的回收命令,不要只关 pane 了事。
+- 结束后 pane 默认保留给用户复查;用户要求清理时才关。
