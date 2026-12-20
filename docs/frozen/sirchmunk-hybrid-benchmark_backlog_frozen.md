@@ -6,7 +6,7 @@
 >
 > **状态：草案（会话调研整理，2026-12-04，待人工裁决）**。三问为初答；立项与否、测试套分期（Phase 1 核心集 vs HotpotQA 外部锚点）、Judge 模型选型与系列前缀（建议 SB，已占用前缀见 [MOC 文档谱系](../MOC.md#文档谱系)）由用户裁决；推进按 [README 约定](../backlog/README.md)（默认单文件晋升为规格）。
 >
-> 关联：[mode-router-followups_backlog.md](../backlog/mode-router-followups_backlog.md)（#1 延后的 `auto` vs 手动三档质量/延迟/成本对比记表）、agentic-third-route-chat-webui（AT）提案（2026-12-20 用户裁决终止，原文见 git 历史）（AT 系列负责第三路接入 Chat/MCP 与 `fallback` 阈值校准，本提案不重复接线，按需复用其标定阈值做第三路对照）、[LONGDOC_HYBRID_BENCHMARK_SPEC.md](26_LONGDOC_HYBRID_BENCHMARK_SPEC_frozen.md)（同日姊妹提案 LB，2026-12-04 已立项为规格：评测 LongDoc vs Hybrid，双方可在立项阶段统一双层指标口径与统计检验模块）、[sirchmunk-extension-followups_backlog.md](../frozen/sirchmunk-extension-followups_backlog_frozen.md)（SX5.3 线程泄漏与上游已知局限）、[SIRCHMUNK_CAPABILITY_GAP_ANALYSIS.md](../analysis/SIRCHMUNK_CAPABILITY_GAP_ANALYSIS.md)、[FUTURE_OPTIMIZATION_ROADMAP.md](../reference/FUTURE_OPTIMIZATION_ROADMAP.md)（第 10 章决策原则）。
+> 关联：[mode-router-followups_backlog.md](../backlog/mode-router-followups_backlog.md)（#1 延后的 `auto` vs 手动三档质量/延迟/成本对比记表）、agentic-third-route（AT）提案（**2026-12-20 用户裁决终止并删除**，原文见 git 历史；AT 系列原负责第三路接入 Chat/MCP 与 `fallback` 阈值校准，本提案不重复接线）、[LONGDOC_HYBRID_BENCHMARK_SPEC.md](26_LONGDOC_HYBRID_BENCHMARK_SPEC_frozen.md)（同日姊妹提案 LB，2026-12-04 已立项为规格：评测 LongDoc vs Hybrid，双方可在立项阶段统一双层指标口径与统计检验模块）、[sirchmunk-extension-followups_backlog_frozen.md](../frozen/sirchmunk-extension-followups_backlog_frozen.md)（SX5.3 线程泄漏与上游已知局限）、[SIRCHMUNK_CAPABILITY_GAP_ANALYSIS.md](../analysis/SIRCHMUNK_CAPABILITY_GAP_ANALYSIS.md)、[FUTURE_OPTIMIZATION_ROADMAP.md](../reference/FUTURE_OPTIMIZATION_ROADMAP.md)（第 10 章决策原则）。
 
 ---
 
@@ -71,7 +71,7 @@
 3. **如何通过测试、指标或用户流程确认它确实有效？**——
    - **测试**：评测运行器的全部核心逻辑（相对路径与证据锚点对齐、Doc Precision@K / Recall@K / MRR / NDCG@K / All-Supporting Recall / Evidence Coverage、Bootstrap 95% CI、配对 McNemar 检验、盲审去标识化、生命周期成本拟合）均配备零网络、fake 注入的离线确定性单测并纳入 `pytest tests`；`scripts/check_redlines.py` 保持 0 违规。
    - **指标**：产出一份覆盖四类维度（检索精确度/召回率/排序、端到端问答准确度与忠实度含 Closed-Book 净增益、动态新鲜度与生命周期盈亏平衡查询量 $Q^*$、冷热延迟 P50/P95/P99 与 token/规模/并发边界）并带显著性检验的实测报告。
-   - **用户流程**：所有被测链路均经生产真实接口（`QueryService`、`SirchmunkHttpBackend` HTTP Sidecar、`AnswerGenerator`），结论直接用于回填 `USAGE_GUIDE` 选档建议、验证 `Auto Mode Router` 定档合理性，并为 agentic-third-route-chat-webui（AT）提案（2026-12-20 用户裁决终止，原文见 git 历史） 的第三路收益评估提供基线。
+   - **用户流程**：所有被测链路均经生产真实接口（`QueryService`、`SirchmunkHttpBackend` HTTP Sidecar、`AnswerGenerator`），结论直接用于回填 `USAGE_GUIDE` 选档建议、验证 `Auto Mode Router` 定档合理性，并为第三路收益评估（AT 提案，已于 2026-12-20 终止删除）提供基线。
 
 ---
 
@@ -92,7 +92,7 @@
 
 - **不直接引入或运行 `modelscope/sirchmunk/benchmarks/` 主框架代码**（其进程内 `import sirchmunk` 违反 Switchyard sidecar 隔离红线，且内置 `hash` 向量 baseline 与 5 个 P0 单样本 stub 不具生产对比价值）。
 - **不将 HotpotQA / enwiki 原始数据或私有文档提交进 git**（所有外部/本地评测语料与逐题日志均落 gitignored `cache/benchmarks/`）。
-- **不在本提案修改 `src/` 检索算法、`config/settings.yaml` 默认值或把第三路接入 Chat/MCP**（避免「边测边调参」污染基线；第三路 Chat/MCP 接线与 `fallback` 阈值校准归属 agentic-third-route-chat-webui（AT）提案（2026-12-20 用户裁决终止，原文见 git 历史））。
+- **不在本提案修改 `src/` 检索算法、`config/settings.yaml` 默认值或把第三路接入 Chat/MCP**（避免「边测边调参」污染基线；第三路 Chat/MCP 接线与 `fallback` 阈值校准归属 AT 提案（agentic-third-route，已于 2026-12-20 终止删除，原文见 git 历史）。
 - **不将真实模型/真实 sidecar 评测加入默认离线 `pytest tests` CI**（CI 保持 100% 离线确定性，实测严格受环境变量门控）。
 - **不重跑已收口负结果的 Sirchmunk 知识编译（SX3.2）与知识演化（KE2）实验**（复用与演化在对比实验中保持默认关闭，聚焦冷态检索真实能力）。
 
@@ -109,7 +109,7 @@
 | **Suite C：动态语料新鲜度与生命周期 TCO** | 移植自官方 `dynamic` + `stale-index-arm` + `setup_cost` + `storage_overhead` | 阶段增量 `D0 → D1`（新增 10 篇 + 修改 5 篇）+ 20 道增量题 `ΔQ`；另测建库耗时/token/磁盘并拟合 $Q \in [1, 1000]$ 曲线 | 量化 Hybrid 过期索引召回跌落 vs Sirchmunk 零延迟感知变更，并算出总成本盈亏平衡查询量 $Q^*$。 |
 | **Suite D：性能、成本与可扩展性压测** | Switchyard 工程专属（官方未覆盖 HTTP sidecar / PDF `rga` / 并发边界） | 10 / 50 / 200 文件（纯文本组 vs PDF/DOCX 组）、冷/热态、并发 1/2/4 路、`DEEP` 超时梯度 `30/60/90s`、可选参数 Pareto 扫描 | 证明两者在延迟分位（P50/P95/P99）、Token 成本、文件规模斜率、并发排队与超时断连风险上的性能边界。 |
 
-> 与第三路校准的衔接：若 agentic-third-route-chat-webui（AT）提案（2026-12-20 用户裁决终止，原文见 git 历史）（AT）同步推进，可在 SB4/AT4 直接挂载 AT 标定的 `fallback` 阈值作为附加对照臂，量化「Hybrid 失败题的坏例挽救率（Rescue Rate）与误触发开销」，避免两份提案重复建设测试集。
+> 与第三路校准的衔接（2026-12-20 勘误：AT 提案已终止删除，本衔接条款作废，留作原决策记录）：若 AT 提案同步推进，可在 SB4/AT4 直接挂载 AT 标定的 `fallback` 阈值作为附加对照臂，量化「Hybrid 失败题的坏例挽救率（Rescue Rate）与误触发开销」，避免两份提案重复建设测试集。
 
 ### 4.2 控制变量实验组
 

@@ -55,7 +55,7 @@
 
 ### 2.2 Out of Scope（明确不做）
 
-- **#1 Playground Deep 实时进度日志**：`run_stream` 命中 SX5.3 sidecar 流式线程泄漏（上游缺陷），随 [sirchmunk-extension-followups_backlog.md](../frozen/sirchmunk-extension-followups_backlog_frozen.md) #1 处置。
+- **#1 Playground Deep 实时进度日志**：`run_stream` 命中 SX5.3 sidecar 流式线程泄漏（上游缺陷），随 [sirchmunk-extension-followups_backlog_frozen.md](../frozen/sirchmunk-extension-followups_backlog_frozen.md) #1 处置。
 - **#4 sidecar 托管编排迁移**：「`start_api.py --manage-sidecar`」与「文档声明手动启动」二选一未决，留在 backlog。
 - **#3 其余展示差异**（L4 的默认路径回显、按钮配色、空命中标题）：核验已裁定「结果等价，接受」；默认路径回显需改 API，审计已标为非本轮范围。
 - **默认 golden set 路径的预检**：见 3.3 理由。

@@ -17,7 +17,7 @@
 | 异常（message 前缀） | 阶段 | 代码来源 | 次数 | 日志 |
 |----------------------|------|----------|------|------|
 | `[openai] texts[17] must be non-empty string`（`EmbeddingRequestError`） | embed | [openai_embedding.py](../../src/libs/embedding/openai_embedding.py) 空文本校验（入口摄取管线 embed 阶段） | 2（同一 Markdown 文档两轮重试均失败，间隔约 11 分钟） | ingest-2026-11-27 |
-| `Expected metadata list value for key 'images' to be non-empty in upsert` | store | chromadb upsert 校验（另一文档；已有草案 [ingestion-empty-content-guard_backlog](ingestion-empty-content-guard_backlog_frozen.md) 登记） | 2 | ingest-2026-11-27 |
+| `Expected metadata list value for key 'images' to be non-empty in upsert` | store | chromadb upsert 校验（另一文档；已有草案 [ingestion-empty-content-guard_backlog_frozen](ingestion-empty-content-guard_backlog_frozen.md) 登记） | 2 | ingest-2026-11-27 |
 
 台账侧印证：[PAGEINDEX_FOLLOWUPS_SPEC](../frozen/33_PAGEINDEX_FOLLOWUPS_SPEC_frozen.md) §3 #1 登记的空文本防护候选此前（PI0.6 期间）出自 PDF 空页场景，2026-11-23 扫描时**日志无复现**而未起草；本周日志首次复现——且实例来自 **Markdown 文档**（MarkdownLoader 切分产出的第 17 个 chunk 为空字符串，流到 embed 阶段才被 openai_embedding 的空文本校验拒绝），说明「异常内容流到管线后段才崩」的缺陷族已从 PDF 扩展到 MD 摄取路径。**互证成立**。
 
@@ -35,7 +35,7 @@
 ## 3. 边界与不做
 
 - 不动 openai_embedding / ollama_embedding 的空文本校验本身（防御性校验保留，本侧前置处理）。
-- 同族 store 阶段空 list metadata 修复已由 [ingestion-empty-content-guard_backlog](ingestion-empty-content-guard_backlog_frozen.md) 登记（其 §2.2 明示空文本防护「可能需独立提案」，本草案即该独立提案），修复方案协调由人工 triage 裁决。
+- 同族 store 阶段空 list metadata 修复已由 [ingestion-empty-content-guard_backlog_frozen](ingestion-empty-content-guard_backlog_frozen.md) 登记（其 §2.2 明示空文本防护「可能需独立提案」，本草案即该独立提案），修复方案协调由人工 triage 裁决。
 - 上游 issue 不在本提案范围。
 
 ## 4. 流转记录

@@ -8,7 +8,7 @@
 
 > 状态：**已冻结**（KE0–KE3 于 2026-11-15 全部交付收口；KE4 上游 PR 门控未触发；复用与演化默认均保持关闭）｜上游基线：`b314e11`（KE0 已将 editable 实际检出钉回并验证）｜决策依据：由 `sirchmunk-evolution-reuse_backlog.md` 于 2026-11-15 经用户明确指令单文件晋升，原提案见 git 历史
 >
-> 起源：[sirchmunk-extension-followups_backlog.md](../frozen/sirchmunk-extension-followups_backlog_frozen.md) 第 1 类 #1「知识演化（evolver）」与第 2.2 节「知识簇复用」。2026-11-15 源码复核确认：evolver 不必改本机上游源码，在 sidecar venv 内用 SDK 启动器即可开启；[SX 规格](../frozen/05_SIRCHMUNK_EXTENSION_SPEC_frozen.md) 文件头已同步勘误。
+> 起源：[sirchmunk-extension-followups_backlog_frozen.md](../frozen/sirchmunk-extension-followups_backlog_frozen.md) 第 1 类 #1「知识演化（evolver）」与第 2.2 节「知识簇复用」。2026-11-15 源码复核确认：evolver 不必改本机上游源码，在 sidecar venv 内用 SDK 启动器即可开启；[SX 规格](../frozen/05_SIRCHMUNK_EXTENSION_SPEC_frozen.md) 文件头已同步勘误。
 >
 > 关联：[SIRCHMUNK_INTEGRATION_SPEC_frozen](../frozen/03_SIRCHMUNK_INTEGRATION_SPEC_frozen.md)（第 4 章副作用实证、3.1 sidecar 架构决策）、[SIRCHMUNK_CAPABILITY_GAP_ANALYSIS](../analysis/SIRCHMUNK_CAPABILITY_GAP_ANALYSIS.md)（历史判断以文件头勘误为准）、[USAGE_GUIDE](../reference/USAGE_GUIDE.md) 4.3（复用开启须知）。
 >

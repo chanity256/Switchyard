@@ -6,11 +6,11 @@
 >
 > - 冻结时间：2026-12-06
 > - 完成概要：SBF0–SBF5 全部交付（任务表 6/6）——前置决策（D2 双轨 / D3 distractor 池化 / D4 分层小样 / D6 judge 沿用）；Suite C 与 HotpotQA 离线设施（2 个编排脚本 + 36 个单测）；SBF2 Suite C 实测（陈旧窗口 Hybrid asr@5 0.000→0.950、collection 定界同样陈旧、$Q^*$≈49 次查询，B_H 199.8 s / U_H 38.0 s）；SBF4 HotpotQA 25 题小样（官方 EM 口径偏向短答案的协议发现，DEEP 0.640 vs Hybrid 0.000）；SBF5 归档（[报告](../analysis/SIRCHMUNK_VS_HYBRID_BENCHMARK_REPORT.md) §12/§13 + USAGE_GUIDE 增补）。
-> - 遗留：125 题扩量未触发（D5 留待后续，见本规格 §13 与台账 #2 结论行）；上游 `confidence.py` 修复回馈见 [sirchmunk-hybrid-benchmark-followups_backlog.md](../frozen/sirchmunk-hybrid-benchmark-followups_backlog_frozen.md) #3。
+> - 遗留：125 题扩量未触发（D5 留待后续，见本规格 §13 与台账 #2 结论行）；上游 `confidence.py` 修复回馈见 [sirchmunk-hybrid-benchmark-followups_backlog_frozen.md](../frozen/sirchmunk-hybrid-benchmark-followups_backlog_frozen.md) #3。
 
 > 版本：0.1 — 立项版（2026-12-06）：由 SB followups 台账的两个门控候选合并立项为一份可执行规格，并按立项复核更正台账中的 5 处事实（§1.3）。**1.0 — 收口冻结版（2026-12-06）**：SBF0–SBF5 交付（进度见 §5），SBF2 / SBF4 经 D5 与外部数据双批准实测完成，验收清单 5/5（§6）。
 >
-> 起源与决策依据：拆分移交自 [sirchmunk-hybrid-benchmark-followups_backlog.md](../frozen/sirchmunk-hybrid-benchmark-followups_backlog_frozen.md) #1（Suite C 新鲜度与 TCO，原 SB6）与 #2（Suite B HotpotQA 外部锚点，原 SB7）；台账 #3（上游 `confidence.py` 修复回馈）不属本规格，留在台账。方法学与契约依据 [SIRCHMUNK_HYBRID_BENCHMARK_SPEC_frozen.md](../frozen/SIRCHMUNK_HYBRID_BENCHMARK_SPEC_frozen.md)（§3.3 隔离、§3.5 指标、§3.6 统计、§3.7 运行协议、§3.8 预算门）；实测基线见 [SIRCHMUNK_VS_HYBRID_BENCHMARK_REPORT.md](../analysis/SIRCHMUNK_VS_HYBRID_BENCHMARK_REPORT.md)。两套件合并为一份规格是用户裁决（2026-12-06）：同一台账、同一运行器、同一隔离协议，分开立项只会重复 §3 的设施描述。
+> 起源与决策依据：拆分移交自 [sirchmunk-hybrid-benchmark-followups_backlog_frozen.md](../frozen/sirchmunk-hybrid-benchmark-followups_backlog_frozen.md) #1（Suite C 新鲜度与 TCO，原 SB6）与 #2（Suite B HotpotQA 外部锚点，原 SB7）；台账 #3（上游 `confidence.py` 修复回馈）不属本规格，留在台账。方法学与契约依据 [SIRCHMUNK_HYBRID_BENCHMARK_SPEC_frozen.md](../frozen/SIRCHMUNK_HYBRID_BENCHMARK_SPEC_frozen.md)（§3.3 隔离、§3.5 指标、§3.6 统计、§3.7 运行协议、§3.8 预算门）；实测基线见 [SIRCHMUNK_VS_HYBRID_BENCHMARK_REPORT.md](../analysis/SIRCHMUNK_VS_HYBRID_BENCHMARK_REPORT.md)。两套件合并为一份规格是用户裁决（2026-12-06）：同一台账、同一运行器、同一隔离协议，分开立项只会重复 §3 的设施描述。
 >
 > 基线：分支 `feat/sb-sirchmunk-hybrid-benchmark` `8168b0d`（SB 冻结）；生产 Hybrid 与 SB4 相同（Dense `qwen3-embedding-8b` + BM25 → RRF → `BAAI/bge-reranker-v2-m3`）；Sirchmunk sidecar 上游钉 `b314e11` + 本机一行修复（台账 #3），复用 / 演化关闭；全量离线套件 3659 passed / 38 skipped / 1 xfailed
 >
@@ -232,7 +232,7 @@ $$C_H(Q) = B_H + n_u \cdot U_H + Q \cdot q_H, \qquad C_S(Q) = Q \cdot q_S$$
 ## 7. 实现合入后的回写清单
 
 - [SIRCHMUNK_VS_HYBRID_BENCHMARK_REPORT.md](../analysis/SIRCHMUNK_VS_HYBRID_BENCHMARK_REPORT.md)：追加 Suite C / Suite B 章节，§11 局限相应更新，版本引言写明「按 SBF 系列更新」
-- [sirchmunk-hybrid-benchmark-followups_backlog.md](../frozen/sirchmunk-hybrid-benchmark-followups_backlog_frozen.md)：移交记录补结论链接
+- [sirchmunk-hybrid-benchmark-followups_backlog_frozen.md](../frozen/sirchmunk-hybrid-benchmark-followups_backlog_frozen.md)：移交记录补结论链接
 - `docs/reference/USAGE_GUIDE.md` §3：TCO 结论改变选档建议时更新
 - `docs/MOC.md`、根目录 `README.md`：分区条目与谱系表随冻结同步
 - [SIRCHMUNK_HYBRID_BENCHMARK_SPEC_frozen.md](../frozen/SIRCHMUNK_HYBRID_BENCHMARK_SPEC_frozen.md) 为冻结文档，不回填

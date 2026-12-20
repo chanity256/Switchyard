@@ -18,7 +18,7 @@
 | # | 草稿 | 状态 |
 |---|------|------|
 | 1 | **sirchmunk auth middleware 把 401 包装成 500**（`sirchmunk/api/main.py:107`，影响其他调用方排障；本项目已用 env 注入 token 规避） | 未提交上游（2026-12-18 核对 `b314e11` 仍在）；提交前先核对上游是否已自行修复 |
-| 2 | **sirchmunk DEEP 模式 PDF 证据链修复**（PR [modelscope/sirchmunk#189](https://github.com/modelscope/sirchmunk#189) 已提交，2026-12-13 SPE7） | 跟踪合入状态（详见 [sirchmunk-hybrid-benchmark-followups_backlog.md](../frozen/sirchmunk-hybrid-benchmark-followups_backlog_frozen.md) §4，本条不重复跟踪细节）；合入并同步生产检出后关闭 §1 #1 |
+| 2 | **sirchmunk DEEP 模式 PDF 证据链修复**（PR [modelscope/sirchmunk#189](https://github.com/modelscope/sirchmunk#189) 已提交，2026-12-13 SPE7） | 跟踪合入状态（详见 [sirchmunk-hybrid-benchmark-followups_backlog_frozen.md](../frozen/sirchmunk-hybrid-benchmark-followups_backlog_frozen.md) §4，本条不重复跟踪细节）；合入并同步生产检出后关闭 §1 #1 |
 | 3 | **pageindex DocStore 不按内容去重**（同 §1 #3） | 未提交上游；与 §1 #3 同一条观察的两面（对内规避已足够，对外草稿待用户拍板） |
 
 ## 3. 裁决保留的可选优化（承接自冻结规格第 4 类）
