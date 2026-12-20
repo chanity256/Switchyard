@@ -168,8 +168,11 @@ def test_ingestion_service_counts_degraded(tmp_path):
     assert summary.degraded_files == [str(tmp_path / "degraded.pdf")]
     # __str__ 文案不变。
     assert str(summary) == "2 files, chunks=2, images=0, failed=0"
-    payload = summary.__dict__ if hasattr(summary, "__dict__") else {}
-    assert "degraded_files" in payload or True  # frozen dataclass 字段存在性由上两行断言保证
+    from api.routes.ingestion import summarize_ingestion
+
+    payload = summarize_ingestion(summary)
+    assert payload["degraded"] == 1
+    assert payload["degraded_files"] == [str(tmp_path / "degraded.pdf")]
 
 
 # ---------------------------------------------------------------------------
@@ -318,7 +321,11 @@ def test_pipeline_result_ocr_fallback_true_on_degraded(tmp_path):
     assert result.status == "success"
     assert result.ocr_fallback is True
 
-    # 全部成功 → False。
-    pipeline_ok = _pipeline_with_ocr(tmp_path, FakeOcrBackend(texts={0: "ocr text"}))
+    # 全部成功 → False。第二次运行用独立子目录（独立历史库）：同一 tmp_path
+    # 会命中 SHA256 跳过路径（skipped 恒 ocr_fallback=False），断言空转。
+    second_root = tmp_path / "run2"
+    second_root.mkdir()
+    pipeline_ok = _pipeline_with_ocr(second_root, FakeOcrBackend(texts={0: "ocr text"}))
     result_ok = pipeline_ok.run(str(pdf_path), collection="default")
+    assert result_ok.status == "success"
     assert result_ok.ocr_fallback is False
