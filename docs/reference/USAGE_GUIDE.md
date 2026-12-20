@@ -22,6 +22,7 @@
 13. [本地 Cross-Encoder 精排](#13-本地-cross-encoder-精排)
 14. [扫描件 PDF OCR 兜底（PaddleOCR sidecar）](#14-扫描件-pdf-ocr-兜底paddleocr-sidecar)
 15. [Markdown 远程图片缓存（MRI 系列）](#15-markdown-远程图片缓存mri-系列)
+16. [本地并行 Review（LMR 系列）](#16-本地并行-reviewlmr-系列)
 
 ---
 
@@ -985,4 +986,31 @@ pytest tests/e2e/test_ocr_integration.py -v
 - **抓取外发**：开启后摄取一篇 MD 会向图片所在第三方域名发起 GET，暴露本机出口 IP、User-Agent 与请求时间；不发 Referer、Cookie、Authorization。图床可据此得知「某时刻有人摄取了引用该图片的文档」。
 - **Vision 外发**：Captioner 开启后，图片字节（base64）与所在 chunk 的上下文文本（≤800 字符）发给 `vision_llm` 配置的端点；这一项对本地图片与 PDF 内嵌图同样成立，并非 MRI 系列新增。
 - **完全离线路径** = `remote_images.enabled: false` 且 `image_captioner.enabled: false`。
+
+## 16. 本地并行 Review（LMR 系列）
+
+> 权威依据：[LOCAL_MULTI_AGENT_REVIEW_SPEC.md](../specs/LOCAL_MULTI_AGENT_REVIEW_SPEC.md)。CI 的 droid-action review 是 shallow 单遍（见 AI_NATIVE_SDLC_SPEC §3.2），本管线在本地把「某 commit 范围内、按任务 ID 聚合的代码 commit」交给多个只读 droid 无头实例做全深度 review，产出人读 report 供裁决。**报告与中间产物全部落 `logs/reviews/<run_id>/`（gitignored，不入 docs/）**。
+
+```bash
+source .venv/bin/activate
+
+# 1. 归因 + dry-run（免费，不花 token）：列出审查单位 / 已排除 commit / 状态告警
+python scripts/review_commits.py plan                     # 默认范围 fork/main..HEAD
+python scripts/review_commits.py plan --range 'dc7c535^1..dc7c535^2' --no-fetch
+
+# 2. 真实运行（花 BYOK 额度，dry-run 人确认后执行）：≤4 槽位并发，Rex 新开 tab 可视监控
+python scripts/review_commits.py run --no-fetch --range '<base>..<head>'
+python scripts/review_commits.py run --retry-failed <run_id> --timeout 2400 --no-fetch  # 重跑失败类单位，并入同一 run 目录
+#   --runner subprocess 为无 Rex 退路；--keep-worktrees 排障时保留快照 worktree
+
+# 3. 聚合：单一 report.md（运行信息 / 总览表 / 发现正文带稳定 ID / 附录）
+python scripts/review_commits.py report --run-dir logs/reviews/<run_id>
+python scripts/review_commits.py report --run-dir logs/reviews/<run_id> --write-validation  # 实跑 P0/P1 验证遍（再花额度）
+```
+
+- **审查者是只读的**：droid exec 工具白名单 `Read,Grep,Glob,LS,Execute`（无任何编辑/写入工具），无头自治 `--auto medium`（放行可逆命令；`--auto low` 会因复合只读命令被权限门拒绝而中止，见规格 §10 勘误）。审查在一次性 detached worktree 快照中进行，结束统一清理（`git worktree list` 应无残留）。
+- **模型解析**：`--model` 接 displayName（默认 `oc-deepseek-v4.1-flash`），运行时经 droid 报错输出解析为完整 id，不读取 `~/.factory/settings.json`。
+- **完成判定**：编排器只认 `units/<unit_id>/exit.json`；Rex 事件流仅作可视与留档。单位状态：`LGTM / 需修复 / 失败 / 超时 / 解析失败 / 启动失败`，失败类在总览表可见、可重跑。
+- **成本门控**：真实运行前必有 dry-run 人确认门；实例数估计 = pass 1 单位数 + P0/P1 验证实例上限。LMR4 首实例实测单单位 pass 1 约 10–15 分钟（见规格 §9）。
+- **裁决流**：report「裁决」列人工逐条填 `fix-now / fix-later / won't-fix(理由)`；活跃规格的裁决写回该规格，冻结系列的落 `docs/backlog/<topic>-followups_backlog.md` 台账（如 [ocr-review-followups_backlog.md](../backlog/ocr-review-followups_backlog.md)）。
 
