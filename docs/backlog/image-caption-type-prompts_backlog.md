@@ -58,7 +58,7 @@
 
 - **MRI 规格**：本提案只改 prompt 选择逻辑与判型前置步骤，不动注入格式、metadata 字段、去重与缓存契约；规格化时作为 MRI 链路的增量扩展单独立项，不改 MRI 冻结正文。
 - **OCR / OF 规格**：`skip_ocr_pages` 语义保持，判型调用一并跳过 OCR 回填页。
-- **编号建议**：立项时取 frozen/ 最大编号 +1（当前 34），系列前缀建议 `CTP`（Caption Type Prompts）。
+- **编号建议**：冻结时取 frozen/ 现有最大编号 +1（当前 34），系列前缀建议 `CTP`（Caption Type Prompts）。
 
 ## 7. 流转记录
 
