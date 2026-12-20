@@ -239,6 +239,8 @@ ingestion:
 > 进度备注：交付后在各任务行回填状态与关键实测数据；全部收口后本规格移入 `docs/frozen/` 并按当时 frozen/ 最大编号 +1 分配编号，同步 MOC。
 >
 > 2026-12-20 补记：CTP1–CTP4 完成（并行实现，文件边界互不相交）；由 CTP2 会话做集成验证——判型 → 分型选择 → 描述全链衔接无缺口，CI 等价禁网全量 pytest 全绿（裸命令不禁网时 `test_chat_auto_mode.py` 2 例因真实 socket 行为差异失败，属运行方式差异非代码缺陷）。D1–D8 已按 §1.5 起草建议裁决回填。
+>
+> 2026-12-20 LMR 复验（两轮）：实现 commit 拆分为 `[CTP1]`–`[CTP4]` 任务标签 commit 后按 LMR 流程审查。第一轮（run `20261220-174737`，4 单位全 LGTM，6 P2 + 3 P3）出 9 条发现（R-CTP1-01 / 02、R-CTP2-01 / 02 / 03、R-CTP3-01 / 02 / 03，其中 R-CTP4-01 与 R-CTP1-01 同源），用户裁决全部 fix-now（commit `cadf593` / `659e541`：type_aware_prompts falsy 值与 classify_prompt_path 类型校验、判型词边界解析、失败日志脱敏、判型失败缓存口径统一、`_image_type` 返回元组消除竞态、模板加载与 trace 键按开关门控）。第二轮复验（run `20261220-203243`，4 单位全 LGTM，1 P3）出 R-CTP2-04（判型枚举单一来源），fix-now 落地：`_TYPE_WORD_RE` 改由 `_IMAGE_TYPES` 生成。
 
 ## 6. 验收清单
 

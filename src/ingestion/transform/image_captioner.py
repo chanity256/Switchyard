@@ -122,8 +122,9 @@ _DEFAULT_CLASSIFY_PROMPT = (
 
 #: 判型响应按词边界匹配枚举词（R-CTP2-01）：子串查找会把 flowchart 误判为
 #: chart、notable 误判为 table，故只接受两侧非小写字母界定的完整单词，
-#: 取最左命中（同一位置按枚举声明顺序优先）。
-_TYPE_WORD_RE = re.compile(r"(?<![a-z])(table|chart|diagram|other)(?![a-z])")
+#: 取最左命中（同一位置按枚举声明顺序优先）。枚举单一来源（R-CTP2-04）：
+#: 正则由 ``_IMAGE_TYPES`` 生成，避免两处各写一份固定四类。
+_TYPE_WORD_RE = re.compile(r"(?<![a-z])(" + "|".join(_IMAGE_TYPES) + r")(?![a-z])")
 
 
 def _parse_image_type(text: str) -> str | None:
