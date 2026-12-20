@@ -989,7 +989,7 @@ pytest tests/e2e/test_ocr_integration.py -v
 
 ## 16. 本地并行 Review（LMR 系列）
 
-> 权威依据：[LOCAL_MULTI_AGENT_REVIEW_SPEC.md](../specs/LOCAL_MULTI_AGENT_REVIEW_SPEC.md)。CI 的 droid-action review 是 shallow 单遍（见 AI_NATIVE_SDLC_SPEC §3.2），本管线在本地把「某 commit 范围内、按任务 ID 聚合的代码 commit」交给多个只读 droid 无头实例做全深度 review，产出人读 report 供裁决。**报告与中间产物全部落 `logs/reviews/<run_id>/`（gitignored，不入 docs/）**。
+> 权威依据：[35_LOCAL_MULTI_AGENT_REVIEW_SPEC_frozen.md](../frozen/35_LOCAL_MULTI_AGENT_REVIEW_SPEC_frozen.md)。CI 的 droid-action review 是 shallow 单遍（见 AI_NATIVE_SDLC_SPEC §3.2），本管线在本地把「某 commit 范围内、按任务 ID 聚合的代码 commit」交给多个只读 droid 无头实例做全深度 review，产出人读 report 供裁决。**报告与中间产物全部落 `logs/reviews/<run_id>/`（gitignored，不入 docs/）**。
 
 ```bash
 source .venv/bin/activate

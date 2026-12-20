@@ -1,16 +1,22 @@
-<!-- 规格定位：本地多 Agent 并行代码 review 的编排规格（LMR 系列）。CI 侧 droid-action 自动 review 为 shallow 深度 + BYOK 便宜模型（.github/workflows/droid-review.yml），本规格补齐本地逐任务并行 review：确定性归因引擎按任务 ID 聚合待审 commit → 每个审查单位在独立 git worktree 快照中由 droid exec 无头实例审查（Rex 终端编排、可视监控）→ P0/P1 候选二次验证 → 报告落 logs/reviews/ 供人裁决，裁决结论按 PF 先例写回活跃规格（冻结系列落派生台账）。只新增 scripts/ 编排脚本、离线单测与文档，不改 src/ 业务行为、不改 CI workflow、不改 /review skill 本体。 -->
+<!-- 规格定位：本地多 Agent 并行代码 review 的编排规格（LMR 系列，2026-12-20 冻结为 35 号）。CI 侧 droid-action 自动 review 为 shallow 深度 + BYOK 便宜模型（.github/workflows/droid-review.yml），本规格补齐本地逐任务并行 review：确定性归因引擎按任务 ID 聚合待审 commit → 每个审查单位在独立 git worktree 快照中由 droid exec 无头实例审查（Rex 终端编排、可视监控）→ P0/P1 候选二次验证 → 报告落 logs/reviews/ 供人裁决，裁决结论按 PF 先例写回活跃规格（冻结系列落派生台账）。只新增 scripts/ 编排脚本、离线单测与文档，不改 src/ 业务行为、不改 CI workflow、不改 /review skill 本体。 -->
 
 # 本地多 Agent 并行 Review 规格 (LOCAL_MULTI_AGENT_REVIEW_SPEC)
 
-> **版本**：0.7 — PR #86 review 17 条发现修复与勘误（2026-12-20，LMR0–LMR5 全部完成，待冻结决策）；变更记录见第 10 章
+> **📌 冻结记录**
 >
-> **起源与决策依据**：会话内拍板，**跳过提案**（2026-12-19 会话：用户核对 CI review 与本地 `/review` 的流水线深度差异后，决定以本地逐任务并行 review 补 CI shallow 之短；决策依据见第 1、2 章，原文见 git 历史外的会话记录）。v0.2 的四项裁决（审查单位按任务聚合、仅 P0/P1 二次验证、冻结系列裁决落点、A+B+C 全量修订）同日经用户拍板。review 纪律锚点：根目录 [REVIEW.md](../../REVIEW.md)（三遍扫、P0–P3、最多 5 条 P3）与 [AI_NATIVE_SDLC_SPEC.md](AI_NATIVE_SDLC_SPEC.md) SD2（review 为建议性、P0/P1 必须修复或写明不修理由后才能合并）；本规格只引用其条目名，不复述 checklist 措辞（`tests/unit/test_review_guidelines.py` 锁定 REVIEW.md 与 `.factory/skills/review-guidelines/SKILL.md` 逐字一致，转述有漂移风险）。
+> - 冻结时间：2026-12-20（git 记录为准）
+> - 完成概要：LMR0–LMR5 全部交付——LMR0 前置裁决与 droid / rex 能力实测留档（§5.1）；LMR1 归因引擎（`scripts/review_commits.py plan`，纯规则、dry-run 人确认门，27 例单测）；LMR2 编排器 + worker（rex / subprocess 双 runner，fake 注入 88 例单测，实跑冒烟经 LMR4 补全）；LMR3 验证遍 + 报告聚合器（稳定 ID `R-<任务ID>-NN`、去重与 P3 截断）；LMR4 OF 实例端到端试运行（run `20261220-093120`，5 单位 pass 1 全完成、5 LGTM、14 条发现 0 P0/P1 / 6 P2 / 8 P3，裁决记 §9、fix-now 落 [ocr-review-followups_backlog.md](../backlog/ocr-review-followups_backlog.md)）；LMR5 回写收口（USAGE_GUIDE 第 16 章、验收清单 7/7、全量禁网 4160 passed / 红线 0 / 快照无残留）；v0.7 PR #86 review 17 条发现修复与勘误随合入收尾。
+> - 遗留：见 [backlog/ocr-review-followups_backlog.md](../backlog/ocr-review-followups_backlog.md)（LMR4 裁决与修复排期台账）
+
+> **版本**：0.7 — PR #86 review 17 条发现修复与勘误（2026-12-20，LMR0–LMR5 全部完成，同日冻结 35 号）；变更记录见第 10 章
+>
+> **起源与决策依据**：会话内拍板，**跳过提案**（2026-12-19 会话：用户核对 CI review 与本地 `/review` 的流水线深度差异后，决定以本地逐任务并行 review 补 CI shallow 之短；决策依据见第 1、2 章，原文见 git 历史外的会话记录）。v0.2 的四项裁决（审查单位按任务聚合、仅 P0/P1 二次验证、冻结系列裁决落点、A+B+C 全量修订）同日经用户拍板。review 纪律锚点：根目录 [REVIEW.md](../../REVIEW.md)（三遍扫、P0–P3、最多 5 条 P3）与 [AI_NATIVE_SDLC_SPEC.md](../specs/AI_NATIVE_SDLC_SPEC.md) SD2（review 为建议性、P0/P1 必须修复或写明不修理由后才能合并）；本规格只引用其条目名，不复述 checklist 措辞（`tests/unit/test_review_guidelines.py` 锁定 REVIEW.md 与 `.factory/skills/review-guidelines/SKILL.md` 逐字一致，转述有漂移风险）。
 >
 > **基线**：立项时分支 `feat/of-ocr-followups` @ `c3312a8`（OF 系列已收口冻结 34 号，尚未合入 `fork/main`）；实现分支 `feat/lmr-spec` 待 OF 合入后自更新的 `fork/main` 开出。CI review 现状 `review_depth: shallow` + BYOK `custom:deepseek-v4.1-flash-0`；本机 droid CLI（1.38.0 实测）已确认 `exec` 支持 `-m` / `-f` / `-o json|stream-json` / `--cwd` / `--only-tools` / `--no-cloud-sync` / `-r`，默认只读；Rex CLI 已确认 `new/run/events/capture/ls/kill` 可用（LMR0 实测）；事件流实际为 `block_event`/`process_changed`（`generation` + `foreground` 字段，无终态语义），完成判定以产物文件为准，不依赖事件终态（LMR0 勘误原 `program_status_changed` 记载，见 §3.3、§5.1）。
 >
 > **日期**：2026-12-19
 >
-> **关联**：[../frozen/34_OCR_FOLLOWUPS_SPEC_frozen.md](../frozen/34_OCR_FOLLOWUPS_SPEC_frozen.md)（LMR4 试运行首实例的审查对象：OF1–OF4、OF6 共 5 个审查单位 / 6 个 commit）；[../frozen/33_PAGEINDEX_FOLLOWUPS_SPEC_frozen.md](../frozen/33_PAGEINDEX_FOLLOWUPS_SPEC_frozen.md)（裁决写回的先例：PF 审查发现记 12.1/12.2、派生 PF3.x/PF4.x 修复任务）；[../frozen/22_MULTI_SIDECAR_MANAGEMENT_SPEC_frozen.md](../frozen/22_MULTI_SIDECAR_MANAGEMENT_SPEC_frozen.md)（注册表驱动编排的脚本风格先例）；[../../.agents/plans/README.md](../../.agents/plans/README.md)（per-task plan 格式）
+> **关联**：[34_OCR_FOLLOWUPS_SPEC_frozen.md](34_OCR_FOLLOWUPS_SPEC_frozen.md)（LMR4 试运行首实例的审查对象：OF1–OF4、OF6 共 5 个审查单位 / 6 个 commit）；[33_PAGEINDEX_FOLLOWUPS_SPEC_frozen.md](33_PAGEINDEX_FOLLOWUPS_SPEC_frozen.md)（裁决写回的先例：PF 审查发现记 12.1/12.2、派生 PF3.x/PF4.x 修复任务）；[22_MULTI_SIDECAR_MANAGEMENT_SPEC_frozen.md](22_MULTI_SIDECAR_MANAGEMENT_SPEC_frozen.md)（注册表驱动编排的脚本风格先例）；[../../.agents/plans/README.md](../../.agents/plans/README.md)（per-task plan 格式）
 
 ## 目录
 
@@ -266,7 +272,7 @@ rex run -s "$sess" -c "$REPO" --label "<任务ID>" --focus=false --json \
 - 根目录 `README.md`「开发文档」导航表：specs 行（**立项时已同步，v0.2 已更新描述**）。
 - `docs/reference/USAGE_GUIDE.md`：LMR1–LMR3 合入后补「本地并行 review」用法小节（dry-run、`--range`、`--retry-failed`、`--keep-worktrees` 排障）。
 - LMR4 产生的 backlog 提案：按 docs-governance 登记 MOC 与 backlog/README「当前候选」。
-- 冻结时：按 docs-governance 分配冻结编号（当时 frozen/ 最大编号 +1，当前最大 34）、补冻结记录头、`AGENTS.md`「开发文档参考」新增必读条目（仅冻结时，活跃期不加）。
+- 冻结时（已完成，2026-12-20）：按 docs-governance 分配冻结编号 35（frozen/ 当时最大编号 34 +1）、补冻结记录头、`AGENTS.md`「开发文档参考」新增必读条目；全仓引用（MOC 谱系表与分区索引、USAGE_GUIDE 第 16 章、backlog 台账起源、SD 规格交叉引用）同步更新。
 - `scripts/ingest.py` 双登记 drift guard 不涉及（无摄取扩展名变更）。
 
 ## 8. 隐私注记
