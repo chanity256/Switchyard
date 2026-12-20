@@ -6,7 +6,7 @@
 >
 > **状态：草案（会话调研整理，2026-12-04，待人工裁决）**。三问为初答；立项与否、测试套分期（Phase 1 核心集 vs HotpotQA 外部锚点）、Judge 模型选型与系列前缀（建议 SB，已占用前缀见 [MOC 文档谱系](../MOC.md#文档谱系)）由用户裁决；推进按 [README 约定](../backlog/README.md)（默认单文件晋升为规格）。
 >
-> 关联：[mode-router-followups_backlog.md](../backlog/mode-router-followups_backlog.md)（#1 延后的 `auto` vs 手动三档质量/延迟/成本对比记表）、agentic-third-route（AT）提案（**2026-12-20 用户裁决终止并删除**，原文见 git 历史；AT 系列原负责第三路接入 Chat/MCP 与 `fallback` 阈值校准，本提案不重复接线）、[LONGDOC_HYBRID_BENCHMARK_SPEC.md](26_LONGDOC_HYBRID_BENCHMARK_SPEC_frozen.md)（同日姊妹提案 LB，2026-12-04 已立项为规格：评测 LongDoc vs Hybrid，双方可在立项阶段统一双层指标口径与统计检验模块）、[sirchmunk-extension-followups_backlog_frozen.md](../frozen/sirchmunk-extension-followups_backlog_frozen.md)（SX5.3 线程泄漏与上游已知局限）、[SIRCHMUNK_CAPABILITY_GAP_ANALYSIS.md](../analysis/SIRCHMUNK_CAPABILITY_GAP_ANALYSIS.md)、[FUTURE_OPTIMIZATION_ROADMAP.md](../reference/FUTURE_OPTIMIZATION_ROADMAP.md)（第 10 章决策原则）。
+> 关联：mode-router-followups 台账（#1 延后的 `auto` vs 手动三档质量/延迟/成本对比记表；**2026-12-20 用户裁决终止并删除**，原文见 git 历史）、agentic-third-route（AT）提案（**2026-12-20 用户裁决终止并删除**，原文见 git 历史；AT 系列原负责第三路接入 Chat/MCP 与 `fallback` 阈值校准，本提案不重复接线）、[LONGDOC_HYBRID_BENCHMARK_SPEC.md](26_LONGDOC_HYBRID_BENCHMARK_SPEC_frozen.md)（同日姊妹提案 LB，2026-12-04 已立项为规格：评测 LongDoc vs Hybrid，双方可在立项阶段统一双层指标口径与统计检验模块）、[sirchmunk-extension-followups_backlog_frozen.md](../frozen/sirchmunk-extension-followups_backlog_frozen.md)（SX5.3 线程泄漏与上游已知局限）、[SIRCHMUNK_CAPABILITY_GAP_ANALYSIS.md](../analysis/SIRCHMUNK_CAPABILITY_GAP_ANALYSIS.md)、[FUTURE_OPTIMIZATION_ROADMAP.md](../reference/FUTURE_OPTIMIZATION_ROADMAP.md)（第 10 章决策原则）。
 
 ---
 
@@ -43,7 +43,7 @@
   - SX0.4 暴露关键风险：`FAST` 仅 13/30（43.3%，多跳 0/6，中位 3.5–11.5s，16–41K tok/题），`DEEP` 为 23/30（76.7%，多跳 3/6，中位 5.7–19.2s，12–95K+ tok/题），且**单轮波动高达 ±5/30（~17pp）**，小样本单轮不具统计说服力。
 - **头对头对比与多格式数据长期空白**：
   - `03_SIRCHMUNK_INTEGRATION_SPEC_frozen.md` §7 明确记录 S3 真实「Hybrid vs Agentic vs Hybrid+Agentic」A/B 从未执行。
-  - `mode-router-followups_backlog.md` #1 记录的 `auto` vs 手动三档对比记表同样未执行。
+  - mode-router-followups 台账 #1（2026-12-20 终止删除）记录的 `auto` vs 手动三档对比记表同样未执行。
   - 零中文/跨语文档、零 PDF/表格/DOCX 知识库、零负样本拒答率、零并发与规模扩展压测数据。
 
 ### 1.3 现有评估框架（`EvalRunner` / `scripts/evaluate.py`）的 4 个口径缺口
@@ -86,7 +86,7 @@
 | SB2 | Phase 1 核心实测执行（Suite A + Suite D）：在生产模型配置下跑完 Suite A（Hybrid 1 轮精度 + 3 轮冷热性能；Sirchmunk `FAST`/`DEEP` 各 3 轮冷态关闭复用）与 Suite D（10 / 50 / 200 文件纯文本 vs PDF 规模梯度、并发 1/2/4 排队延迟、`DEEP` `timeout_s=30/60/90` 超时与孤儿 token 观察、可选小样本 Pareto 参数扫描） | 60–90 题全对照组实测完成，L1/L2 指标 + Bootstrap 95% CI + McNemar p 值全部有数；人工抽检 ≥15% 盲审样本核算 Judge 一致性（Cohen's kappa）；Suite D 分位数延迟、规模斜率与并发吞吐数据完整落盘 | 待裁决 |
 | SB3 | Phase 2 动态新鲜度与生命周期总成本实测（Suite C）：执行 `D0 → D1` Stale-Index Arm（`Hybrid-Stale` vs `Hybrid-Reindexed` vs `Sirchmunk FAST/DEEP` 在 `ΔQ` 上对比），并采集建库耗时/Embedding token/磁盘占用，拟合不同查询量 $Q \in \{1, 10, 50, 100, 500, 1000\}$ 的总耗时与总费用曲线，求出盈亏平衡查询量 $Q^*$ | 产出 Stale-Index 召回跌落幅、增量重摄取恢复耗时、索引存储倍率（`index_bytes / raw_bytes`）与 $Q^*$ 实测曲线 | 待裁决 |
 | SB4 | （门控）Phase 3 外部公开多跳锚点（Suite B：HotpotQA 精简分层集 `n=50–125`，复用官方 `dev_g125aligned_sample_ids.json` 与 `D_125` 语料，替换为 Switchyard 生产 `Hybrid+Rerank` 与 HTTP Sidecar `FAST`/`DEEP`）+ 可选联动臂（复用 AT 校准阈值跑 `Hybrid+Agentic` 与 `Auto Mode Router`） | 仅在用户明确批准外部数据集准备与额外 API token 预算后触发；输出与官方同口径的 `official_em` / `official_f1` / `supporting_fact_title_recall` / `answer_source_grounded` 与 McNemar 检验 | 门控未触发 |
-| SB5 | 结论归档与后续演进裁决：在 `docs/analysis/sirchmunk-vs-hybrid-benchmark.md` 沉淀最终对比分析报告（按 6 类题型的精召/问答差异矩阵、延迟与 TCO 曲线、已知局限归因、各场景选档建议），同步更新 `docs/MOC.md`；明确是否将多模式双层评估回流进 `scripts/evaluate.py` 以及是否关闭 [mode-router-followups_backlog.md](../backlog/mode-router-followups_backlog.md) #1 | 分析文档落盘（仅含聚合指标与脱敏案例）、`tests/unit/test_docs_links.py` 全绿；若需改造 `scripts/evaluate.py` 或调整默认配置，另按 backlog 流程拆出独立提案 | 待裁决 |
+| SB5 | 结论归档与后续演进裁决：在 `docs/analysis/sirchmunk-vs-hybrid-benchmark.md` 沉淀最终对比分析报告（按 6 类题型的精召/问答差异矩阵、延迟与 TCO 曲线、已知局限归因、各场景选档建议），同步更新 `docs/MOC.md`；明确是否将多模式双层评估回流进 `scripts/evaluate.py` 以及是否关闭 mode-router-followups 台账 #1（该台账已于 2026-12-20 经用户裁决终止并删除，本项随之关闭） | 分析文档落盘（仅含聚合指标与脱敏案例）、`tests/unit/test_docs_links.py` 全绿；若需改造 `scripts/evaluate.py` 或调整默认配置，另按 backlog 流程拆出独立提案 | 待裁决 |
 
 ### Out of Scope
 

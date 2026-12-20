@@ -350,7 +350,7 @@ SB5 / SB6 / SB7 各自在触发前单独估算并经 D5 确认。
 
 - `docs/analysis/`：新增对比分析报告并登记 `docs/MOC.md` 与根目录 README 导航表
 - `docs/reference/USAGE_GUIDE.md`：Agentic 与 Hybrid 选档建议按实测更新
-- [mode-router-followups_backlog.md](../backlog/mode-router-followups_backlog.md) #1：按 SB8 裁决关闭或更新
+- mode-router-followups 台账 #1：按 SB8 裁决关闭或更新（该台账已于 2026-12-20 经用户裁决终止并删除，本项随之关闭，原文见 git 历史）
 - AT 提案（agentic-third-route，已于 2026-12-20 经用户裁决终止并删除，原文见 git 历史）：提供第三路收益评估所需的基线引用
 - [03_SIRCHMUNK_INTEGRATION_SPEC_frozen.md](../frozen/03_SIRCHMUNK_INTEGRATION_SPEC_frozen.md) 为冻结文档，不回填；S3 A/B 实测结果以本规格与分析报告为准
 

@@ -23,8 +23,7 @@
 
 | 文档 | 一句话说明 |
 |------|-----------|
-| [pageindex-sidecar-followups_backlog.md](pageindex-sidecar-followups_backlog.md) | PageIndex sidecar 遗留台账（33 号 PF 规格冻结遗留 2026-12-19）：已知限制 4 项（agentic_deep PDF 证据待上游 PR #189 合入同步、主链路无 PDF 页码 metadata、pageindex 上游不去重、Sirchmunk FAST 读长 PDF 上限）、上游 issue 草稿 3 份（2 份未提交、PR #189 合入跟踪）、可选优化 1 项（flash 结构 + 按需摘要混合建树）、运行注意（trash / 备份文件手动清理） |
-| [mode-router-followups_backlog.md](mode-router-followups_backlog.md) | 检索模式路由器（MR）规格遗留事项台账：#1 同一问题集合 auto 与人工三选一对比记表（延后）；#2 接入 Jev（已决议不接入，2026-11-19，仅留档）；#3 接入本地微调模型（待端点） |
+| [pageindex-sidecar-followups_backlog.md](pageindex-sidecar-followups_backlog.md) | PageIndex sidecar 遗留台账（33 号 PF 规格冻结遗留 2026-12-19）：已知限制 4 项（agentic_deep PDF 证据待上游 PR #189 合入同步、主链路无 PDF 页码 metadata、pageindex 上游不去重、Sirchmunk FAST 读长 PDF 上限）、上游 issue 草稿 3 份（2 份未提交、PR #189 合入跟踪）、可选优化 1 项（flash 结构 + 按需摘要混合建树）、运行注意（trash / 备份文件已清理，2026-12-20） |
 | [retrieval-trace-mining_backlog.md](retrieval-trace-mining_backlog.md) | 检索 Trace 挖掘管线提案（草案）：从 `logs/traces/` 与 `chat_sessions.db` 提取「问题 → 回答 → 所选检索模式」，作 MODE_ROUTER 标注集扩充 / 持续校准数据源；六个待研究问题未立项 |
 | [team-multiuser-readiness_backlog.md](team-multiuser-readiness_backlog.md) | 团队化多用户共用改造提案（草案，机器起草 2026-11-30 待人工裁决）：5-10 人团队共用的差距实证（全局单 token、会话/collection 无归属、单 worker 无容器化、LLM 无限流无账本）与 T1（容器化 + per-user 鉴权 + 会话归属 + sidecar 托管对齐（已移交 [22 MS 冻结规格](../frozen/22_MULTI_SIDECAR_MANAGEMENT_SPEC_frozen.md)））/ T2（collection ACL + 用量限流 + 指标审计）/ T3（MCP HTTP 化 + 存储服务化，按触发条件后置）分期建议 |
 | [retrieval-benchmark-webui_backlog.md](retrieval-benchmark-webui_backlog.md) | 检索性能 Benchmark 接入 Web UI Evaluation 提案（草案，会话调研 2026-12-16 待人工裁决）：UI 评估链路检索通道硬绑 `HybridSearch`、agentic/longdoc 通道无评估入口实证；方案 A 评估链路加 `retrieval_mode` 与题集下拉（RBU1–RBU7：装配参数化、提交预检、白名单同步、前端、冒烟、`data/eval_sets/` 题集注册表 + 列表端点、长任务进度 / 熔断）；2026-12-18 代码审阅补充事实表 F1–F17，待裁决 D1–D19（含 LB5「不改造 evaluate.py」先例） |
