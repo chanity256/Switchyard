@@ -384,6 +384,26 @@ def test_type_aware_disabled_skips_classification(tmp_path):
     assert "[图片描述: 通用描述。]" in out.text
 
 
+def test_type_aware_off_does_not_read_template_files(tmp_path, caplog):
+    # R-CTP2-03：type_aware 关闭时不读分型模板文件（基线路径零新增 IO 与
+    # 告警噪声，与判型 prompt 加载同一门控口径）。
+    settings = _enabled_settings(
+        tmp_path,
+        type_aware_yaml=(
+            "    type_aware_prompts:\n"
+            "      enabled: false\n"
+            "      prompts:\n"
+            f"        table: {tmp_path / 'absent_table.txt'}\n"
+            f"        chart: {tmp_path / 'absent_chart.txt'}\n"
+            f"        diagram: {tmp_path / 'absent_diagram.txt'}\n"
+        ),
+    )
+    with caplog.at_level("WARNING", logger="switchyard.ingestion.image_captioner"):
+        captioner = ImageCaptioner(settings)
+    assert captioner._type_prompts == {}
+    assert "type prompt file unreadable" not in caplog.text
+
+
 def test_prompt_param_still_only_overrides_generic_prompt(tmp_path):
     """prompt= 只覆盖通用 prompt，不挤占分型模板（§3.3）。"""
     captioner = ImageCaptioner(
@@ -466,7 +486,7 @@ def test_mri4_injection_format_and_truncation_with_typed_prompt(tmp_path):
 
 
 class _SequencedVisionLLM(_MockVisionLLM):
-    """判型响应按序返回的 fake（验证失败不缓存、同内容重试判型）。"""
+    """判型响应按序返回的 fake（验证失败回落 other 也入缓存、同内容不重试）。"""
 
     def __init__(self, classify_sequence: list, caption: str = "通用描述。"):
         super().__init__(caption=caption)
@@ -586,6 +606,47 @@ def test_ctp2_parse_enum_responses(tmp_path, raw, expected):
     assert "has_unprocessed_images" not in out[0].metadata
 
 
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "This is a flowchart.",  # flowchart 内嵌 chart，不得误判为 chart
+        "a notable example",  # notable 内嵌 table
+        "another one",  # another 内嵌 other
+        "comfortable tablecloth",  # 两处子串撞车均不构成词边界命中
+    ],
+)
+def test_ctp2_parse_word_boundary_substring_no_misclassify(tmp_path, raw):
+    # R-CTP2-01：按词边界取最左命中，子串撞车文本不误判——无枚举词命中 →
+    # other + classify_failed（回落通用 prompt，D5 不追加调用）。
+    chunk = _ta_chunk(tmp_path, {"img_0": 0})
+    llm = _SequencedVisionLLM(classify_sequence=[raw])
+    trace = TraceContext(trace_type="ingestion")
+    out = ImageCaptioner(_ta_settings(tmp_path), vision_llm=llm).transform(
+        [chunk], trace=trace
+    )
+    assert out[0].metadata["image_types"] == {"img_0": "other"}
+    assert "has_unprocessed_images" not in out[0].metadata
+    assert len(llm.calls) == 2  # 判型 + 描述各 1 次
+    details = trace.get_stage("transform")["details"]
+    assert details["classify_failed"] == 1
+    assert details["image_types"] == {"other": 1}
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("This is a chart.", "chart"),  # 独立单词仍正常命中
+        ("it is a table", "table"),
+        ("a diagram and a table", "diagram"),  # 词边界最左命中
+    ],
+)
+def test_ctp2_parse_word_boundary_standalone_words_still_match(tmp_path, raw, expected):
+    chunk = _ta_chunk(tmp_path, {"img_0": 0})
+    llm = _SequencedVisionLLM(classify_sequence=[raw])
+    out = ImageCaptioner(_ta_settings(tmp_path), vision_llm=llm).transform([chunk])
+    assert out[0].metadata["image_types"] == {"img_0": expected}
+
+
 def test_ctp2_unparseable_response_falls_back_to_other_and_counts_failed(tmp_path):
     chunk = _ta_chunk(tmp_path, {"img_0": 0})
     llm = _SequencedVisionLLM(classify_sequence=["这是一张图片，很好看。"])
@@ -601,6 +662,19 @@ def test_ctp2_unparseable_response_falls_back_to_other_and_counts_failed(tmp_pat
     details = trace.get_stage("transform")["details"]
     assert details["classify_failed"] == 1
     assert details["image_types"] == {"other": 1}
+
+
+def test_ctp2_unparseable_response_content_not_logged(tmp_path, caplog):
+    # R-CTP2-02：不可解析的 Vision 响应源自文档图片内容，不得整段写入日志，
+    # 只记 path 与响应长度。
+    chunk = _ta_chunk(tmp_path, {"img_0": 0})
+    llm = _SequencedVisionLLM(
+        classify_sequence=["文档表格截图内容 SECRET-DOC-TEXT，很好看。"]
+    )
+    with caplog.at_level("WARNING", logger="switchyard.ingestion.image_captioner"):
+        ImageCaptioner(_ta_settings(tmp_path), vision_llm=llm).transform([chunk])
+    assert "SECRET-DOC-TEXT" not in caplog.text
+    assert "unparseable" in caplog.text  # 降级告警仍在（含 path 与长度）
 
 
 def test_ctp2_classify_exception_and_empty_fall_back_to_other(tmp_path):
@@ -647,9 +721,11 @@ def test_ctp2_same_content_classified_once_across_chunks(tmp_path):
     assert details["images_deduped"] == 1
 
 
-def test_ctp2_failed_classification_not_cached_retried_for_duplicate(tmp_path):
-    # 判型失败不写 type_cache（与 MRI3 caption 失败不缓存口径一致）：
-    # 同内容第二张图重试判型，第二次成功后缓存。
+def test_ctp2_failed_classification_cached_as_other_for_duplicate(tmp_path):
+    # R-CTP3-01 统一缓存口径：判型失败回落的 other 同样写入 type_cache——
+    # 同内容第二张图不再重试判型（一次 transform 内判型最多一次），且复用图
+    # 的 metadata 类型（other）与已按通用 prompt 生成的描述一致，不会出现
+    # 「描述是通用 prompt 产出、类型却标成专用类」的不一致。
     same_bytes = b"\x89PNG\r\n\x1a\nsame"
     chunk_a = _ta_chunk(tmp_path, {"img_a": 0}, chunk_index=0)
     chunk_b = _ta_chunk(tmp_path, {"img_b": 0}, chunk_index=1)
@@ -659,14 +735,24 @@ def test_ctp2_failed_classification_not_cached_retried_for_duplicate(tmp_path):
         img["path"] = str(tmp_path / f"{img['id']}.png")
         (tmp_path / f"{img['id']}.png").write_bytes(same_bytes)
     llm = _SequencedVisionLLM(
-        classify_sequence=[RuntimeError("boom"), "chart"], caption="同图描述。"
+        classify_sequence=[RuntimeError("boom")], caption="同图描述。"
     )
+    trace = TraceContext(trace_type="ingestion")
     out = ImageCaptioner(_ta_settings(tmp_path), vision_llm=llm).transform(
-        [chunk_a, chunk_b]
+        [chunk_a, chunk_b], trace=trace
     )
-    assert len([c for c in llm.calls if "max_tokens" in c[2]]) == 2
+    # 判型只调 1 次（失败结果也缓存），描述也只调 1 次（caption 缓存复用）。
+    assert len([c for c in llm.calls if "max_tokens" in c[2]]) == 1
     assert out[0].metadata["image_types"] == {"img_a": "other"}
-    assert out[1].metadata["image_types"] == {"img_b": "chart"}
+    assert out[1].metadata["image_types"] == {"img_b": "other"}
+    assert out[0].metadata["image_captions"] == {"img_a": "同图描述。"}
+    assert out[1].metadata["image_captions"] == {"img_b": "同图描述。"}
+    assert "has_unprocessed_images" not in out[0].metadata
+    details = trace.get_stage("transform")["details"]
+    assert details["classify_failed"] == 1
+    assert details["classifications_deduped"] == 1
+    assert details["image_types"] == {"other": 2}
+    assert details["images_deduped"] == 1
 
 
 def test_ctp2_ocr_skipped_image_not_classified_and_not_in_image_types(tmp_path):
@@ -729,6 +815,50 @@ def test_ctp2_captioner_disabled_no_classify_no_image_types(tmp_path):
     details = trace.get_stage("transform")["details"]
     assert "image_types" not in details
     assert "classify_failed" not in details
+
+
+def test_ctp2_trace_keys_absent_when_captioner_disabled_even_type_aware_on(tmp_path):
+    # R-CTP3-03：Captioner 关闭（即使 type_aware 开启）走降级早退、未判型，
+    # trace 不追加判型空键（§3.4「Captioner 关闭：现有降级路径，不判型」）。
+    chunk = _ta_chunk(tmp_path, {"img_0": 0})
+    llm = _MockVisionLLM(classify_type="table")
+    trace = TraceContext(trace_type="ingestion")
+    out = ImageCaptioner(
+        _load_settings(
+            tmp_path,
+            "\ningestion:\n  image_captioner:\n    enabled: false\n"
+            "    type_aware_prompts:\n      enabled: true\n",
+        ),
+        vision_llm=llm,
+    ).transform([chunk], trace=trace)
+    assert llm.calls == []
+    assert "image_types" not in out[0].metadata
+    details = trace.get_stage("transform")["details"]
+    assert "image_types" not in details
+    assert "classifications_deduped" not in details
+    assert "classify_failed" not in details
+
+
+def test_ctp2_trace_keys_absent_when_vision_factory_fails_even_type_aware_on(
+    tmp_path, monkeypatch
+):
+    # R-CTP3-03：Vision 工厂创建失败走降级早退、未判型，trace 不追加判型空键。
+    from ingestion.transform import image_captioner as ic_module
+
+    def boom(settings, **kwargs):
+        raise RuntimeError("no vision provider")
+
+    monkeypatch.setattr(ic_module.LLMFactory, "create_vision_llm", staticmethod(boom))
+    chunk = _ta_chunk(tmp_path, {"img_0": 0})
+    trace = TraceContext(trace_type="ingestion")
+    out = ImageCaptioner(_ta_settings(tmp_path)).transform([chunk], trace=trace)
+    assert out[0].metadata["has_unprocessed_images"] is True
+    assert "image_types" not in out[0].metadata
+    details = trace.get_stage("transform")["details"]
+    assert "image_types" not in details
+    assert "classifications_deduped" not in details
+    assert "classify_failed" not in details
+    assert details["enabled"] is True  # 既有键语义不变
 
 
 def test_ctp2_trace_new_keys_present_and_existing_keys_unchanged(tmp_path):

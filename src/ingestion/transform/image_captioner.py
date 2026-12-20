@@ -54,9 +54,12 @@ OCR 降级页不在 ``ocr_pages`` 中，其图片照常交给 Vision 作为文�
 ``_DEFAULT_CLASSIFY_PROMPT``；按 D4 不含 ``{image_context}``，只要求输出
 固定四类 ``table`` / ``chart`` / ``diagram`` / ``other`` 之一），
 ``max_tokens`` 取 ``classify_max_tokens`` 封顶。响应剥首尾空白与标点、转
-小写后取最先出现的枚举词（``_parse_image_type``）；异常 / 空 / 不可解析
-回落 ``other`` 并计 ``classify_failed``，描述仍照常进行（D5：不追加第三次
-调用）。判型结果按图片字节 SHA256 在同一次 ``transform`` 内复用
+小写后按词边界取最左命中的枚举词（``_parse_image_type``；flowchart /
+notable 等子串撞车不误判）；异常 / 空 / 不可解析回落 ``other`` 并计
+``classify_failed``，描述仍照常进行（D5：不追加第三次调用），且失败的
+``other`` 同样写入 ``type_cache``（R-CTP3-01 统一缓存口径：同内容一次
+``transform`` 内判型最多一次，复用图的 metadata 类型与已生成的通用描述
+一致）。判型结果按图片字节 SHA256 在同一次 ``transform`` 内复用
 （``type_cache``，与 MRI3 caption 缓存同作用域；caption 缓存命中时类型
 一并复用，不再判型），写入 ``metadata["image_types"][image_id]``（OCR
 跳过 / 路径缺失的图片不写；开关关闭不出现该键）；trace transform details
@@ -67,6 +70,7 @@ OCR 降级页不在 ``ocr_pages`` 中，其图片照常交给 Vision 作为文�
 from __future__ import annotations
 
 import hashlib
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Sequence
@@ -95,8 +99,8 @@ _CONTEXT_MAX_CHARS = 800
 #: 通用 prompt，不可经配置扩展（与 settings.TYPE_AWARE_PROMPT_TYPES 同源）。
 _TYPE_PROMPT_KEYS = ("table", "chart", "diagram")
 
-#: CTP2（D2）：判型输出固定四类，不可配置扩展；解析按出现位置取最先
-#: 命中的枚举词，模型自述 ``other`` 属成功解析。
+#: CTP2（D2）：判型输出固定四类，不可配置扩展；解析按词边界取最左命中
+#: 的枚举词（R-CTP2-01），模型自述 ``other`` 属成功解析。
 _IMAGE_TYPES = ("table", "chart", "diagram", "other")
 
 #: 判型响应两侧需剥除的空白与标点（含中文标点，§3.2「去首尾空白与标点」）。
@@ -116,19 +120,22 @@ _DEFAULT_CLASSIFY_PROMPT = (
 )
 
 
-def _parse_image_type(text: str) -> str | None:
-    """解析判型响应（§3.2）：去首尾空白与标点、转小写，取最先出现的枚举词。
+#: 判型响应按词边界匹配枚举词（R-CTP2-01）：子串查找会把 flowchart 误判为
+#: chart、notable 误判为 table，故只接受两侧非小写字母界定的完整单词，
+#: 取最左命中（同一位置按枚举声明顺序优先）。
+_TYPE_WORD_RE = re.compile(r"(?<![a-z])(table|chart|diagram|other)(?![a-z])")
 
-    无枚举词（含空响应）返回 ``None``，由调用方回落 ``other`` 并计
-    ``classify_failed``；模型自述 ``other`` 属成功解析，不计失败。
+
+def _parse_image_type(text: str) -> str | None:
+    """解析判型响应（§3.2）：去首尾空白与标点、转小写，取最左词边界命中。
+
+    无枚举词（含空响应与 flowchart / notable 等子串撞车文本）返回
+    ``None``，由调用方回落 ``other`` 并计 ``classify_failed``；模型自述
+    ``other`` 属成功解析，不计失败。
     """
     cleaned = (text or "").lower().strip(_TYPE_STRIP_CHARS)
-    best: tuple[int, str] | None = None
-    for word in _IMAGE_TYPES:
-        pos = cleaned.find(word)
-        if pos >= 0 and (best is None or pos < best[0]):
-            best = (pos, word)
-    return best[1] if best is not None else None
+    match = _TYPE_WORD_RE.search(cleaned)
+    return match.group(1) if match else None
 
 
 @dataclass
@@ -172,33 +179,33 @@ class ImageCaptioner(BaseTransform):
             settings.ingestion.image_captioner.prompt_path
         )
         # CTP3：分型 prompt 模板。构造参数 type_prompts= 注入优先（测试用，
-        # ``other`` 等非 D2 枚举键直接忽略）；否则按 type_aware_prompts.prompts
-        # 配置路径逐类型加载。文件缺失 / 为空的类型不进 dict，选型时回落当前
-        # 生效的通用 prompt（§3.3 兜底链），与通用 prompt 的加载口径一致。
+        # ``other`` 等非 D2 枚举键直接忽略，且保持免 IO）；否则仅在
+        # type_aware 开启时按 type_aware_prompts.prompts 配置路径逐类型加载
+        # （R-CTP2-03：开关关闭不读模板文件，基线路径零新增 IO 与告警噪声）。
+        # 文件缺失 / 为空的类型不进 dict，选型时回落当前生效的通用 prompt
+        # （§3.3 兜底链），与通用 prompt 的加载口径一致。
+        tap_cfg = settings.ingestion.image_captioner.type_aware_prompts
+        self._type_aware = bool(tap_cfg.enabled)
+        self._classify_max_tokens = tap_cfg.classify_max_tokens
         if type_prompts is not None:
             self._type_prompts: dict[str, str] = {
                 key: value.strip()
                 for key, value in type_prompts.items()
                 if key in _TYPE_PROMPT_KEYS and value and value.strip()
             }
+        elif self._type_aware:
+            self._type_prompts = self._load_type_prompts(tap_cfg.prompts)
         else:
-            self._type_prompts = self._load_type_prompts(
-                settings.ingestion.image_captioner.type_aware_prompts.prompts
-            )
+            self._type_prompts = {}
         # 判型 prompt（CTP2）：构造参数 classify_prompt= 注入优先（测试用）；
         # 否则按 type_aware_prompts.classify_prompt_path 配置加载，缺失 / 为空
         # 用内置 _DEFAULT_CLASSIFY_PROMPT 兜底（与通用 prompt 加载口径一致）。
         # 开关关闭时不读判型文件（避免基线路径新增告警噪声），注入值仍保留。
         self._classify_prompt: str | None = classify_prompt
-        tap_cfg = settings.ingestion.image_captioner.type_aware_prompts
-        self._type_aware = bool(tap_cfg.enabled)
-        self._classify_max_tokens = tap_cfg.classify_max_tokens
         if self._type_aware and self._classify_prompt is None:
             self._classify_prompt = self._load_prompt(
                 tap_cfg.classify_prompt_path, fallback=_DEFAULT_CLASSIFY_PROMPT
             )
-        # CTP2：最近一次 _image_type 判型是否失败（逐图串行，调用后立即读取）。
-        self._last_classify_failed = False
         if self._enabled and vision_llm is None:
             try:
                 self._vision_llm = LLMFactory.create_vision_llm(settings)
@@ -259,33 +266,32 @@ class ImageCaptioner(BaseTransform):
                 return template
         return self._prompt
 
-    def _image_type(self, path: str) -> str:
+    def _image_type(self, path: str) -> tuple[str, bool]:
         """图片类型判定挂接点（CTP2，IMAGE_CAPTION_TYPE_PROMPTS_SPEC §3.2）。
 
         分型选型（``_prompt_for_type``）每次都经本挂接点取类型；开关
         （``type_aware_prompts.enabled``）只门控真实判型——关闭时直接返回
-        ``other``（不调 Vision、不写缓存，§3.1 基线路径逐字节不变），开启时
-        经 ``_classify_image`` 调 Vision 判型。返回 D2 枚举单词；异常 / 空 /
-        不可解析回落 ``other``（D5：描述照常进行，不追加第三次调用），是否
-        失败经 ``_last_classify_failed`` 传给调用方计数（逐图串行处理，
-        每次调用后立即读取，无并发竞争）。
+        ``("other", True)``（不调 Vision、不写缓存，§3.1 基线路径逐字节
+        不变），开启时经 ``_classify_image`` 调 Vision 判型。返回
+        ``(D2 枚举单词, 是否成功解析)`` 元组：异常 / 空 / 不可解析回落
+        ``other``（D5：描述照常进行，不追加第三次调用），失败与否由返回值
+        直接传给调用方用局部变量计数（无实例字段，并发摄取下无竞态，
+        R-CTP3-02）。
         """
         if not self._type_aware:
-            self._last_classify_failed = False
-            return "other"
-        image_type, classify_ok = self._classify_image(path)
-        self._last_classify_failed = not classify_ok
-        return image_type
+            return "other", True
+        return self._classify_image(path)
 
     def _classify_image(self, path: str) -> tuple[str, bool]:
         """判型调用与枚举解析（§3.2，D2/D4）：返回 ``(类型, 是否成功解析)``。
 
         按 D4 只看图片本身、不带 chunk 上下文，使按内容哈希缓存安全；
         ``max_tokens`` 取 ``classify_max_tokens`` 封顶。异常 / 空响应 /
-        不可解析一律 ``(other, False)``，由调用方计 ``classify_failed`` 且
-        不写 ``type_cache``（与 MRI3 caption 失败不缓存口径一致，同内容的
-        后续图片会重试判型）；成功解析（含模型自述 ``other``）返回
-        ``(类型, True)``，``type_cache`` 写入由调用方完成。
+        不可解析一律 ``(other, False)``；调用方对失败同样把 ``other`` 写入
+        ``type_cache``（R-CTP3-01 统一缓存口径：同内容一次 transform 内判型
+        最多一次，metadata 类型与已缓存的通用描述一致），仅计
+        ``classify_failed``。成功解析（含模型自述 ``other``）返回
+        ``(类型, True)``，``type_cache`` 写入同由调用方完成。
         """
         try:
             assert self._vision_llm is not None  # 仅 enabled 且 LLM 可用时被调用
@@ -300,7 +306,12 @@ class ImageCaptioner(BaseTransform):
             return "other", False
         parsed = _parse_image_type(raw)
         if parsed is None:
-            self._logger.warning("classify image %s unparseable response: %r", path, raw)
+            # 隐私（R-CTP2-02）：Vision 响应由文档图片内容生成，不得整段
+            # 写入日志；只记 path 与响应长度。
+            self._logger.warning(
+                "classify image %s unparseable response (len=%d), fallback to other",
+                path, len(raw),
+            )
             return "other", False
         return parsed, True
 
@@ -369,8 +380,10 @@ class ImageCaptioner(BaseTransform):
                 "images_skipped_ocr": skipped_ocr,
                 "enabled": self._enabled,
             }
-            if self._type_aware:
-                # CTP2：判型新键只在开关打开时出现，既有键语义不变（§3.5）。
+            if self._type_aware and self._enabled and self._vision_llm is not None:
+                # CTP2：判型新键只在确实进入判型路径时出现（R-CTP3-03：
+                # Captioner 关闭或 Vision 工厂失败走降级早退、未判型，不
+                # 追加空键）；既有键语义不变（§3.5）。
                 details["image_types"] = dict(type_counts)
                 details["classifications_deduped"] = classify_deduped
                 details["classify_failed"] = classify_failed
@@ -457,13 +470,16 @@ class ImageCaptioner(BaseTransform):
             ):
                 image_type = type_cache[content_sha]
                 classify_deduped += 1
-            else:
-                image_type = self._image_type(path)
-                if self._type_aware and type_cache is not None:
-                    if self._last_classify_failed:
-                        classify_failed += 1
-                    elif content_sha is not None:
-                        type_cache[content_sha] = image_type
+            elif self._type_aware:
+                image_type, classify_ok = self._image_type(path)
+                if not classify_ok:
+                    classify_failed += 1
+                # R-CTP3-01 统一缓存口径：判型失败回落的 other 同样作为该
+                # 内容哈希的判型结果缓存，保证同内容一次 transform 内判型
+                # 最多一次，且后续复用图的 metadata 类型与已按通用 prompt
+                # 生成的描述一致（不会出现「描述是通用的、类型却标专用」）。
+                if type_cache is not None and content_sha is not None:
+                    type_cache[content_sha] = image_type
             if self._type_aware and type_cache is not None:
                 # 判型过的图（含缓存复用）写入 metadata 与计数（§3.5）。
                 image_types[image_id] = image_type
