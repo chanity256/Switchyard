@@ -210,6 +210,32 @@ class MetadataEnricherConfig:
     extra: dict[str, Any] = field(default_factory=dict)
 
 
+#: 图表分型 prompt 只接受这三个键；``other`` 回落通用 prompt，不可配置（D2）。
+TYPE_AWARE_PROMPT_TYPES = ("table", "chart", "diagram")
+
+
+@dataclass
+class TypeAwarePromptsConfig:
+    """图表分型提示词配置（IMAGE_CAPTION_TYPE_PROMPTS_SPEC CTP1，可选子节）。
+
+    缺省 ``enabled=False``：子节缺失或关闭时 Captioner 行为与基线逐字节一致
+    （单条通用 prompt，不判型）。启用时每张需描述的图先判型（固定四类
+    ``table`` / ``chart`` / ``diagram`` / ``other``，不可配置扩展，D2），再按
+    类型选专用 prompt 描述；``prompts`` 只接受 ``table`` / ``chart`` /
+    ``diagram`` 三个键（含 ``other`` 在内的其他键一律 ``ConfigError``）。
+    """
+
+    enabled: bool = False
+    classify_prompt_path: str = "config/prompts/image_type_classify.txt"
+    classify_max_tokens: int = 16
+    prompts: dict[str, str] = field(default_factory=lambda: {
+        "table": "config/prompts/image_captioning_table.txt",
+        "chart": "config/prompts/image_captioning_chart.txt",
+        "diagram": "config/prompts/image_captioning_diagram.txt",
+    })
+    extra: dict[str, Any] = field(default_factory=dict)
+
+
 @dataclass
 class ImageCaptionerConfig:
     """图片描述生成配置（阶段 C7 引入，可选节）。
@@ -234,6 +260,11 @@ class ImageCaptionerConfig:
     # （chunk.metadata.ocr_pages）上的图片，不再调用 Vision 描述；只在 OCR 与
     # Captioner 同时开启时生效。OCR 降级页不在 ocr_pages 中，其图片照常描述。
     skip_ocr_pages: bool = True
+    # CTP1（IMAGE_CAPTION_TYPE_PROMPTS_SPEC §3.6）：图表分型提示词子节，缺省
+    # enabled=False = 基线（单条通用 prompt，不判型）。
+    type_aware_prompts: TypeAwarePromptsConfig = field(
+        default_factory=TypeAwarePromptsConfig
+    )
     extra: dict[str, Any] = field(default_factory=dict)
 
 
@@ -266,7 +297,8 @@ class IngestionVersionPolicyConfig:
 
     - ``parser_version``：``auto`` → 实际使用的 Loader 类名（未知时 ``unknown``）。
     - ``chunk_version``：``auto`` → ``{splitter.provider}/{chunk_size}/{chunk_overlap}/refine={llm|rule}``；
-      Captioner 启用且 ``inject_into_text`` 时追加 ``/caption=inject``（MRI4）。
+      Captioner 启用且 ``inject_into_text`` 时追加 ``/caption=inject``（MRI4）；
+      分型开关（``type_aware_prompts.enabled``）打开时再追加 ``/caption=typed``（CTP4）。
     - ``embedding_version``：``auto`` → ``{embedding.provider}/{embedding.model}/{dimensions|default}``。
 
     ``on_embedding_mismatch``：``stale`` = 告警并跳过；``rebuild`` = 提示需全量重建
@@ -795,6 +827,76 @@ def _build_observability(sec: dict[str, Any]) -> ObservabilityConfig:
     )
 
 
+def _build_image_captioner_type_aware(raw: Any) -> TypeAwarePromptsConfig:
+    """CTP1：``image_captioner.type_aware_prompts`` 子节（缺失 = 基线）。
+
+    R-CTP1-01 / R-CTP4-01：只在 ``raw is None``（整节缺失）时回落默认；
+    ``false`` / ``[]`` / ``0`` 等 falsy 非映射值与 ``3`` 一样按非法节
+    ``ConfigError``，不得被 ``raw or {}`` 吞成缺失节静默走默认。
+    """
+    sec = {} if raw is None else raw
+    if not isinstance(sec, dict):
+        raise ConfigError(
+            "config section 'ingestion.image_captioner.type_aware_prompts' must be a mapping"
+        )
+    tap_known = {"enabled", "classify_prompt_path", "classify_max_tokens", "prompts"}
+    unknown_tap = {k for k in sec if k not in tap_known}
+    if unknown_tap:
+        raise ConfigError(
+            "invalid field: ingestion.image_captioner.type_aware_prompts unknown keys "
+            f"{sorted(unknown_tap)}"
+        )
+    raw_classify_max_tokens = _opt(sec, "classify_max_tokens", 16)
+    if (
+        not isinstance(raw_classify_max_tokens, int)
+        or isinstance(raw_classify_max_tokens, bool)
+        or raw_classify_max_tokens < 1
+    ):
+        raise ConfigError(
+            "config field 'ingestion.image_captioner.type_aware_prompts.classify_max_tokens' "
+            "must be a positive integer"
+        )
+    prompts: dict[str, str] = dict(TypeAwarePromptsConfig().prompts)
+    raw_prompts = _opt(sec, "prompts", None)
+    if raw_prompts is not None:
+        if not isinstance(raw_prompts, dict):
+            raise ConfigError(
+                "config section 'ingestion.image_captioner.type_aware_prompts.prompts' "
+                "must be a mapping"
+            )
+        invalid_types = {k for k in raw_prompts if k not in TYPE_AWARE_PROMPT_TYPES}
+        if invalid_types:
+            raise ConfigError(
+                "invalid field: ingestion.image_captioner.type_aware_prompts.prompts "
+                f"unknown types {sorted(invalid_types)} "
+                f"(allowed: {list(TYPE_AWARE_PROMPT_TYPES)})"
+            )
+        for key, value in raw_prompts.items():
+            if not isinstance(value, str) or not value.strip():
+                raise ConfigError(
+                    "config field 'ingestion.image_captioner.type_aware_prompts.prompts."
+                    f"{key}' must be a non-empty string"
+                )
+            prompts[str(key)] = value
+    # R-CTP1-02：§3.6 要求非字符串路径一律 ConfigError（配置期 fail-fast，
+    # 否则要等到运行期读 prompt 文件才失败）。
+    classify_prompt_path = _opt(
+        sec, "classify_prompt_path", "config/prompts/image_type_classify.txt"
+    )
+    if not isinstance(classify_prompt_path, str):
+        raise ConfigError(
+            "config field 'ingestion.image_captioner.type_aware_prompts.classify_prompt_path' "
+            f"must be a string, got {classify_prompt_path!r}"
+        )
+    return TypeAwarePromptsConfig(
+        enabled=bool(_opt(sec, "enabled", False)),
+        classify_prompt_path=classify_prompt_path,
+        classify_max_tokens=raw_classify_max_tokens,
+        prompts=prompts,
+        extra=_extra(sec, tap_known),
+    )
+
+
 def _build_ingestion(sec: dict[str, Any]) -> IngestionConfig:
     """ingestion 为可选节，缺失时由调用方传空 dict 走默认值。"""
     cr_sec = sec.get("chunk_refiner") or {}
@@ -825,7 +927,10 @@ def _build_ingestion(sec: dict[str, Any]) -> IngestionConfig:
         raise ConfigError(
             "config field 'ingestion.image_captioner.max_caption_chars' must be a positive integer"
         )
-    ic_known = {"enabled", "prompt_path", "inject_into_text", "max_caption_chars", "skip_ocr_pages"}
+    ic_known = {
+        "enabled", "prompt_path", "inject_into_text", "max_caption_chars",
+        "skip_ocr_pages", "type_aware_prompts",
+    }
     unknown_ic = {k for k in ic_sec if k not in ic_known}
     if unknown_ic:
         raise ConfigError(
@@ -843,6 +948,9 @@ def _build_ingestion(sec: dict[str, Any]) -> IngestionConfig:
         inject_into_text=bool(_opt(ic_sec, "inject_into_text", True)),
         max_caption_chars=raw_max_caption,
         skip_ocr_pages=skip_ocr_pages,
+        type_aware_prompts=_build_image_captioner_type_aware(
+            ic_sec.get("type_aware_prompts")
+        ),
     )
     md_sec = sec.get("markdown") or {}
     if not isinstance(md_sec, dict):
@@ -1176,6 +1284,10 @@ def resolve_ingestion_versions(
         captioner = settings.ingestion.image_captioner
         if captioner.enabled and captioner.inject_into_text:
             chunk = f"{chunk}/caption=inject"
+            # CTP4（IMAGE_CAPTION_TYPE_PROMPTS_SPEC §3.7，D6）：分型开关与注入
+            # 叠加生效时再追加 typed 段；任一开关关闭时 auto 值与基线一致。
+            if captioner.type_aware_prompts.enabled:
+                chunk = f"{chunk}/caption=typed"
     embedding = policy.embedding_version
     if embedding == VERSION_AUTO:
         emb = settings.embedding
