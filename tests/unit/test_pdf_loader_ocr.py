@@ -156,9 +156,9 @@ class RecordingBackend(BaseOcrBackend):
         return OcrBatchResult(pages=pages, engine=self._engine)
 
 
-def _loader(backend: BaseOcrBackend, **config_overrides) -> PdfLoader:
+def _loader(backend: BaseOcrBackend, *, images_root: str, **config_overrides) -> PdfLoader:
     config = IngestionOcrConfig(enabled=True, **config_overrides)
-    return PdfLoader(images_root="data/images", engine="pypdf", ocr_backend=backend, ocr_config=config)
+    return PdfLoader(images_root=images_root, engine="pypdf", ocr_backend=backend, ocr_config=config)
 
 
 # ---------------------------------------------------------------------------
@@ -234,7 +234,7 @@ def test_normal_text_pages_never_call_ocr(tmp_path: Path):
         lambda w: _add_text_page(w, _TEXT_PAGE),
     ])
     backend = RecordingBackend()
-    loader = _loader(backend)
+    loader = _loader(backend, images_root=str(tmp_path / "img"))
     doc = loader.load(str(pdf))
     assert backend.calls == []
     assert doc.text.count(_TEXT_PAGE) == 2
@@ -250,7 +250,7 @@ def test_scanned_page_triggers_and_backfills(tmp_path: Path):
         _add_scanned_page,
     ])
     backend = RecordingBackend({1: "扫描页 OCR 正文"})
-    loader = _loader(backend)
+    loader = _loader(backend, images_root=str(tmp_path / "img"))
     doc = loader.load(str(pdf))
     # 仅扫描页触发，dpi/lang 来自配置。
     assert len(backend.calls) == 1
@@ -281,7 +281,7 @@ def test_near_empty_page_triggers_and_replaces(tmp_path: Path):
         lambda w: _add_text_page(w, _TEXT_PAGE),
     ])
     backend = RecordingBackend({0: "页眉 OCR 结果远超二十个字符的文本"})
-    doc = _loader(backend).load(str(pdf))
+    doc = _loader(backend, images_root=str(tmp_path / "img")).load(str(pdf))
     assert backend.calls[0]["page_indices"] == [0]
     assert doc.text.startswith("页眉 OCR 结果")
     assert doc.metadata["ocr_pages"] == [1]
@@ -293,12 +293,12 @@ def test_blank_separator_skip_flag(tmp_path: Path):
         _add_scanned_page,
     ])
     skipped = RecordingBackend({1: "扫描页正文内容足够长"})
-    doc = _loader(skipped).load(str(pdf))
+    doc = _loader(skipped, images_root=str(tmp_path / "img")).load(str(pdf))
     assert skipped.calls[0]["page_indices"] == [1]  # 空白分隔页被跳过
     assert doc.metadata["ocr_pages"] == [2]
 
     forced = RecordingBackend({0: "空白页 OCR 仍有输出"})
-    _loader(forced, skip_blank_pages=False).load(str(pdf))
+    _loader(forced, images_root=str(tmp_path / "img"), skip_blank_pages=False).load(str(pdf))
     assert forced.calls[0]["page_indices"] == [0, 1]
 
 
@@ -310,7 +310,7 @@ def test_mixed_pdf_only_scanned_pages_trigger_in_order(tmp_path: Path):
         _add_scanned_page,
     ])
     backend = RecordingBackend({1: "第二页扫描正文", 3: "第四页扫描正文"})
-    doc = _loader(backend).load(str(pdf))
+    doc = _loader(backend, images_root=str(tmp_path / "img")).load(str(pdf))
     assert backend.calls[0]["page_indices"] == [1, 3]
     parts = _text_parts(doc.text)
     assert parts[0] == _TEXT_PAGE
@@ -323,7 +323,7 @@ def test_mixed_pdf_only_scanned_pages_trigger_in_order(tmp_path: Path):
 def test_ocr_all_empty_text_no_keys(tmp_path: Path):
     pdf = _write_pdf(tmp_path / "empty.pdf", [_add_scanned_page, _add_scanned_page])
     backend = RecordingBackend({0: "", 1: ""})
-    loader = _loader(backend)
+    loader = _loader(backend, images_root=str(tmp_path / "img"))
     doc = loader.load(str(pdf))
     assert backend.calls[0]["page_indices"] == [0, 1]
     assert "ocr_applied" not in doc.metadata
@@ -337,7 +337,7 @@ def test_ocr_all_empty_text_no_keys(tmp_path: Path):
 def test_confidence_all_none_omits_avg_key(tmp_path: Path):
     pdf = _write_pdf(tmp_path / "conf.pdf", [_add_scanned_page])
     backend = RecordingBackend({0: "识别文本"}, confidence=None)
-    doc = _loader(backend).load(str(pdf))
+    doc = _loader(backend, images_root=str(tmp_path / "img")).load(str(pdf))
     assert doc.metadata["ocr_applied"] is True
     assert "ocr_avg_confidence" not in doc.metadata
 
@@ -431,7 +431,7 @@ def test_fallback_keeps_original_text_and_stats(tmp_path: Path, caplog: pytest.L
         errors=[OcrUnavailableError("sidecar unreachable")],
     )
     backend = RecordingBackend(result=failed)
-    loader = _loader(backend)
+    loader = _loader(backend, images_root=str(tmp_path / "img"))
     with caplog.at_level(logging.WARNING, logger="switchyard.loader.pdf"):
         doc = loader.load(str(pdf))
     assert _text_parts(doc.text) == [""]  # 失败页保留原文本（占位符段已过滤）
@@ -479,7 +479,7 @@ def test_partial_batch_failure_fallback_backfills_succeeded(tmp_path: Path):
         errors=[OcrTimeoutError("batch 2 timeout")],
     )
     backend = RecordingBackend(result=result)
-    loader = _loader(backend, max_pages_per_request=2)
+    loader = _loader(backend, images_root=str(tmp_path / "img"), max_pages_per_request=2)
     doc = loader.load(str(pdf))
     parts = _text_parts(doc.text)
     assert parts[0] == "批一页零"
@@ -556,13 +556,13 @@ def test_load_with_progress_reports_per_page_and_backfills(tmp_path: Path):
         _add_scanned_page,
         lambda w: _add_text_page(w, _TEXT_PAGE),
     ])
-    loader = _loader(FakeOcrBackend(texts={0: "ocr p0", 1: "ocr p1"}))
+    loader = _loader(FakeOcrBackend(texts={0: "ocr p0", 1: "ocr p1"}), images_root=str(tmp_path / "img"))
     reports: list[tuple[int, int]] = []
     doc = loader.load_with_progress(str(pdf), on_progress=lambda d, t: reports.append((d, t)))
     assert reports == [(1, 2), (2, 2)]
     assert doc.metadata["ocr_pages"] == [1, 2]
     # load() 行为不变（等价于无回调）。
-    loader2 = _loader(FakeOcrBackend(texts={0: "ocr p0", 1: "ocr p1"}))
+    loader2 = _loader(FakeOcrBackend(texts={0: "ocr p0", 1: "ocr p1"}), images_root=str(tmp_path / "img"))
     doc2 = loader2.load(str(pdf))
     assert doc2.metadata["ocr_pages"] == [1, 2]
     # 统计口径一致（elapsed_ms 为计时值，不比较）。
@@ -576,7 +576,7 @@ def test_load_with_progress_no_trigger_no_callback(tmp_path: Path):
         lambda w: _add_text_page(w, _TEXT_PAGE),
         lambda w: _add_text_page(w, _TEXT_PAGE),
     ])
-    loader = _loader(FakeOcrBackend(texts={0: "x"}))
+    loader = _loader(FakeOcrBackend(texts={0: "x"}), images_root=str(tmp_path / "img"))
     reports: list[tuple[int, int]] = []
     doc = loader.load_with_progress(str(pdf), on_progress=lambda d, t: reports.append((d, t)))
     assert reports == []  # OCR 未触发：不发任何页级事件
@@ -585,7 +585,7 @@ def test_load_with_progress_no_trigger_no_callback(tmp_path: Path):
 
 def test_load_with_progress_none_callback_equals_load(tmp_path: Path):
     pdf = _write_pdf(tmp_path / "scan2.pdf", [_add_scanned_page])
-    loader = _loader(FakeOcrBackend(texts={0: "ocr p0"}))
+    loader = _loader(FakeOcrBackend(texts={0: "ocr p0"}), images_root=str(tmp_path / "img"))
     doc = loader.load_with_progress(str(pdf), on_progress=None)
     assert doc.metadata["ocr_pages"] == [1]
 
@@ -600,6 +600,6 @@ def test_load_with_progress_legacy_backend_without_callback(tmp_path: Path):
                 pages=[OcrPageResult(page_index=i, text="legacy") for i in page_indices]
             )
 
-    loader = _loader(LegacyBackend())
+    loader = _loader(LegacyBackend(), images_root=str(tmp_path / "img"))
     doc = loader.load_with_progress(str(pdf), on_progress=None)
     assert doc.metadata["ocr_pages"] == [1]

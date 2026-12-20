@@ -5,8 +5,8 @@
 > **📌 冻结记录**
 >
 > - 冻结时间：2026-12-20（git 记录为准）
-> - 完成概要：LMR0–LMR5 全部交付——LMR0 前置裁决与 droid / rex 能力实测留档（§5.1）；LMR1 归因引擎（`scripts/review_commits.py plan`，纯规则、dry-run 人确认门，27 例单测）；LMR2 编排器 + worker（rex / subprocess 双 runner，fake 注入 88 例单测，实跑冒烟经 LMR4 补全）；LMR3 验证遍 + 报告聚合器（稳定 ID `R-<任务ID>-NN`、去重与 P3 截断）；LMR4 OF 实例端到端试运行（run `20261220-093120`，5 单位 pass 1 全完成、5 LGTM、14 条发现 0 P0/P1 / 6 P2 / 8 P3，裁决记 §9、fix-now 落 [ocr-review-followups_backlog.md](../backlog/ocr-review-followups_backlog.md)）；LMR5 回写收口（USAGE_GUIDE 第 16 章、验收清单 7/7、全量禁网 4160 passed / 红线 0 / 快照无残留）；v0.7 PR #86 review 17 条发现修复与勘误随合入收尾。
-> - 遗留：见 [backlog/ocr-review-followups_backlog.md](../backlog/ocr-review-followups_backlog.md)（LMR4 裁决与修复排期台账）
+> - 完成概要：LMR0–LMR5 全部交付——LMR0 前置裁决与 droid / rex 能力实测留档（§5.1）；LMR1 归因引擎（`scripts/review_commits.py plan`，纯规则、dry-run 人确认门，27 例单测）；LMR2 编排器 + worker（rex / subprocess 双 runner，fake 注入 88 例单测，实跑冒烟经 LMR4 补全）；LMR3 验证遍 + 报告聚合器（稳定 ID `R-<任务ID>-NN`、去重与 P3 截断）；LMR4 OF 实例端到端试运行（run `20261220-093120`，5 单位 pass 1 全完成、5 LGTM、14 条发现 0 P0/P1 / 6 P2 / 8 P3，裁决记 §9、fix-now 落 ocr-review-followups 台账（2026-12-20 已晋升为 [OCR_REVIEW_FOLLOWUPS_SPEC.md](../specs/OCR_REVIEW_FOLLOWUPS_SPEC.md)））；LMR5 回写收口（USAGE_GUIDE 第 16 章、验收清单 7/7、全量禁网 4160 passed / 红线 0 / 快照无残留）；v0.7 PR #86 review 17 条发现修复与勘误随合入收尾。
+> - 遗留：见 [specs/OCR_REVIEW_FOLLOWUPS_SPEC.md](../specs/OCR_REVIEW_FOLLOWUPS_SPEC.md)（LMR4 裁决与修复排期台账 ocr-review-followups，2026-12-20 晋升为 ORF 规格）
 
 > **版本**：0.7 — PR #86 review 17 条发现修复与勘误（2026-12-20，LMR0–LMR5 全部完成，同日冻结 35 号）；变更记录见第 10 章
 >
@@ -262,7 +262,7 @@ rex run -s "$sess" -c "$REPO" --label "<任务ID>" --focus=false --json \
 - [x] 归因引擎、编排器与 worker（fake）、验证合并与聚合器离线单测全绿，零网络零真实模型（`test_review_commits.py` 73 例全绿）
 - [x] LMR4 端到端：并发实跑完成，每个单位在独立快照中运行，产出单一 report.md，格式符合 §3.5（run `20261220-093120`，OF4/OF6 经 `--retry-failed` 重跑后 5/5 完成）
 - [x] 失败、超时、解析失败的单位在总览表中可见，不静默缺失（首跑 5×权限中止、二跑 OF4 超时均如实落 manifest/总览并经重跑闭环）
-- [x] 裁决记录写入第 9 章，P0/P1 发现均已修复或写明不修理由（SD2 纪律）；需修复项已有 backlog 提案（P0/P1 为零；14 条 P2/P3 全部 fix-now 落 [ocr-review-followups_backlog.md](../backlog/ocr-review-followups_backlog.md)）
+- [x] 裁决记录写入第 9 章，P0/P1 发现均已修复或写明不修理由（SD2 纪律）；需修复项已有 backlog 提案（P0/P1 为零；14 条 P2/P3 全部 fix-now 落 ocr-review-followups 台账（2026-12-20 已晋升为 [OCR_REVIEW_FOLLOWUPS_SPEC.md](../specs/OCR_REVIEW_FOLLOWUPS_SPEC.md)））
 - [x] 报告与中间产物全部位于 `logs/reviews/`；`git worktree list` 无残留；实现分支 `git status` 干净（不误入库）
 - [x] 全量禁网 pytest 全绿、红线检查 0 违规、文档守卫全绿（2026-12-20：4160 passed / 44 skipped / 1 xfailed；红线 0；`test_docs_links.py` 2 passed）
 
@@ -300,7 +300,7 @@ rex run -s "$sess" -c "$REPO" --label "<任务ID>" --focus=false --json \
 
 **裁决（2026-12-20，使用者批量裁决）**：14 条全部 `fix-now`；承载方式为「只记台账、修复另行排期」（使用者决定，LMR4 收口不阻塞）。发现主题集中两类：① OF6 门控 e2e 的 skip 路径掩盖回归（R-OF6-01/02/03，与「全部 skip 不算通过」验收意图相悖）；② 测试落点 / 断言口径与规格任务表不一致（R-OF1-01、R-OF2-01）。单条真缺陷嫌疑：R-OF3-03（`scripts/ingest.py` 降级明细与 degraded 计数口径不一致，P3）。
 
-**回写落点（D10）**：裁决与修复排期状态落派生台账 [ocr-review-followups_backlog.md](../backlog/ocr-review-followups_backlog.md)；34 号冻结规格不回写。SD2 纪律核对：P0/P1 为零，无「必须修复或书面说明」项。
+**回写落点（D10）**：裁决与修复排期状态落派生台账 ocr-review-followups（2026-12-20 已晋升为 [OCR_REVIEW_FOLLOWUPS_SPEC.md](../specs/OCR_REVIEW_FOLLOWUPS_SPEC.md)）；34 号冻结规格不回写。SD2 纪律核对：P0/P1 为零，无「必须修复或书面说明」项。
 
 ## 10. 变更记录
 

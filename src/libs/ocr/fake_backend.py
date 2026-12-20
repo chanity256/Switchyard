@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 from typing import Any, Callable, Sequence
 
@@ -23,6 +24,9 @@ from libs.ocr.base_ocr import (
 from libs.ocr.ocr_factory import OcrFactory
 
 __all__ = ["FakeOcrBackend"]
+
+#: 进度回调异常隔离日志（与 ``PaddleOcrHttpBackend._report_progress`` 同文案）。
+logger = logging.getLogger(__name__)
 
 
 @OcrFactory.register("fake")
@@ -88,8 +92,11 @@ class FakeOcrBackend(BaseOcrBackend):
                 for done in range(1, total + 1):
                     try:
                         on_progress(done, total)
-                    except Exception:  # noqa: BLE001 - 进度回调失败不影响识别结果
-                        pass
+                    except Exception as exc:  # noqa: BLE001 - 进度回调失败不影响识别结果
+                        logger.debug(
+                            "ocr progress callback failed at %d/%d: %s: %s",
+                            done, total, type(exc).__name__, exc,
+                        )
             return result
 
         error = self._error
@@ -111,6 +118,9 @@ class FakeOcrBackend(BaseOcrBackend):
             if on_progress is not None:
                 try:
                     on_progress(done, total)
-                except Exception:  # noqa: BLE001 - 进度回调失败不影响识别结果
-                    pass
+                except Exception as exc:  # noqa: BLE001 - 进度回调失败不影响识别结果
+                    logger.debug(
+                        "ocr progress callback failed at %d/%d: %s: %s",
+                        done, total, type(exc).__name__, exc,
+                    )
         return result

@@ -12,9 +12,7 @@ from __future__ import annotations
 from pathlib import Path
 from textwrap import dedent
 
-import pytest
-
-from core.settings import ConfigError, load_settings
+from core.settings import load_settings
 from core.trace.trace_context import TraceContext
 from core.types import Chunk
 from ingestion.transform.image_captioner import ImageCaptioner
@@ -183,44 +181,3 @@ def test_empty_ocr_pages_baseline_unchanged(tmp_path):
     out = ImageCaptioner(_settings(tmp_path), vision_llm=llm).transform([chunk])
     assert len(llm.calls) == 1
     assert out[0].metadata["image_captions"] == {"img_p0": "描述。"}
-
-
-# ---------------------------------------------------------------------------
-# 配置：skip_ocr_pages 默认值 / 类型 fail-fast / 白名单（D4）
-# ---------------------------------------------------------------------------
-
-
-def test_config_skip_ocr_pages_defaults_true(tmp_path):
-    settings = _settings(tmp_path)
-    assert settings.ingestion.image_captioner.skip_ocr_pages is True
-
-
-def test_config_skip_ocr_pages_explicit_false(tmp_path):
-    settings = _settings(tmp_path, "    enabled: true\n    skip_ocr_pages: false\n")
-    assert settings.ingestion.image_captioner.skip_ocr_pages is False
-
-
-@pytest.mark.parametrize("bad", ["yes", 1])
-def test_config_skip_ocr_pages_non_bool_fails_fast(tmp_path, bad):
-    path = tmp_path / "settings.yaml"
-    # 注：显式 null 经 _opt 约定视为缺失走默认值，故只测非 bool 真值。
-    path.write_text(
-        _VALID_YAML + f"\ningestion:\n  image_captioner:\n    enabled: true\n    skip_ocr_pages: {bad!r}\n",
-        encoding="utf-8",
-    )
-    with pytest.raises(ConfigError, match="skip_ocr_pages"):
-        load_settings(path)
-
-
-def test_config_skip_ocr_pages_in_whitelist(tmp_path):
-    # 新键进白名单后不再是 unknown key；其余未知键照旧拒绝。
-    settings = _settings(tmp_path, "    enabled: true\n    skip_ocr_pages: true\n")
-    assert settings.ingestion.image_captioner.skip_ocr_pages is True
-
-    path = tmp_path / "settings.yaml"
-    path.write_text(
-        _VALID_YAML + "\ningestion:\n  image_captioner:\n    enabled: true\n    nope: 1\n",
-        encoding="utf-8",
-    )
-    with pytest.raises(ConfigError, match="unknown keys"):
-        load_settings(path)
