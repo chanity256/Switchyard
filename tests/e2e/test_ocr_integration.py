@@ -341,6 +341,38 @@ def decode_record_images(record_id: str, raw_images: Any) -> tuple[list[dict] | 
     return [img for img in items if isinstance(img, dict)], ""
 
 
+def decode_image_captions(record_id: str, raw_caps: Any) -> tuple[dict[str, str], str]:
+    """解析 chunk metadata 的 ``image_captions``（R-ORF5-04）。
+
+    与 ``decode_record_images`` 同一 fail-fast 纪律：JSON 损坏 / 非映射 /
+    类型异常都不静默置空，返回错误信息（含 record id 与原始值前 200 字符），
+    由调用方 ``pytest.fail``。Chroma 可能把 dict metadata 原样透传（不经
+    JSON 序列化），dict 输入直接归一化为 ``{image_id: caption}``。
+    """
+    if raw_caps is None:
+        return {}, ""
+    if isinstance(raw_caps, dict):
+        return {str(k): str(v) for k, v in raw_caps.items()}, ""
+    if isinstance(raw_caps, str):
+        try:
+            parsed = json.loads(raw_caps)
+        except (ValueError, TypeError) as exc:
+            return {}, (
+                f"image_captions metadata JSON 解析失败（record_id={record_id}）: "
+                f"{type(exc).__name__}；原始值前 200 字符: {repr(raw_caps)[:200]}"
+            )
+        if isinstance(parsed, dict):
+            return {str(k): str(v) for k, v in parsed.items()}, ""
+        return {}, (
+            f"image_captions metadata 解析结果不是映射（record_id={record_id}）: "
+            f"{type(parsed).__name__}；原始值前 200 字符: {repr(raw_caps)[:200]}"
+        )
+    return {}, (
+        f"image_captions metadata 类型异常（record_id={record_id}）: "
+        f"{type(raw_caps).__name__}；原始值前 200 字符: {repr(raw_caps)[:200]}"
+    )
+
+
 def judge_captioner_ocr_skip(
     parser_version: str | None,
     ocr_pages: list[int],
@@ -379,7 +411,7 @@ def judge_captioner_ocr_skip(
             "（Captioner OCR 跳过逻辑未生效回归）"
         )
     if uncovered_non_ocr:
-        return VERDICT_FAIL, f"非 OCR 回填页图片未被 Vision 描述: {uncovered_non_ocr[:10]}"
+        return VERDICT_FAIL, f"非 OCR 回填页图片未被 Captioner 描述（无 image_captions 产出）: {uncovered_non_ocr[:10]}"
     return VERDICT_PASS, (
         f"images={len(images)} on_ocr_pages={len(on_ocr_pages)} "
         f"images_skipped_ocr={images_skipped_ocr}"
@@ -625,16 +657,14 @@ def test_real_captioner_skips_ocr_backfilled_pages(tmp_path):
         ocr_pages.update(
             p for p in (md.get("ocr_pages") or []) if isinstance(p, int)
         )
-        # Captioner 本轮实际产出（含 MRI3 去重命中的复用描述）：Chroma 把 dict
-        # metadata 序列化为 JSON 字符串，解析失败按无产出处理（由收紧判定兜底）。
-        raw_caps = md.get("image_captions")
-        if isinstance(raw_caps, str):
-            try:
-                raw_caps = json.loads(raw_caps)
-            except (ValueError, TypeError):
-                raw_caps = None
-        if isinstance(raw_caps, dict):
-            captioned_ids.update(str(k) for k in raw_caps)
+        # Captioner 本轮实际产出（含 MRI3 去重命中的复用描述）：解析失败按
+        # R-OF6-01 同一 fail-fast 纪律直接 fail（R-ORF5-04），不再静默置空。
+        caps, caps_err = decode_image_captions(
+            str(r.get("id") or "<unknown>"), md.get("image_captions")
+        )
+        if caps_err:
+            pytest.fail(caps_err)
+        captioned_ids.update(caps)
     on_ocr_pages = [img for img in images if isinstance(img.get("page"), int) and img["page"] + 1 in ocr_pages]
     # R-ORF5-02：非 OCR 页图片是否被描述以 image_captions 产出为准，不再只看
     # Vision 直接调用路径（MRI3 去重命中时不发起 Vision 调用但描述已复用）。

@@ -112,7 +112,7 @@
 | R-OF4-02 | P3 | `tests/unit/test_ingest_retry_degraded.py:30` | `aaab5b9` | `spec_from_file_location and module_from_spec(spec)` 左侧恒真，笔误式冗余 | 改为 `importlib.util.module_from_spec(spec)`，与 `test_ingest_entry.py` 写法一致 | ORF1 |
 | R-OF4-03 | P3 | `scripts/ingest.py:83–110` | `aaab5b9` | `select_degraded_records` 未进 `__all__`，对等函数 `select_failed_records` 已登记 | 在 `select_failed_records` 后追加 | ORF3 |
 | R-OF6-04 | P3 | `tests/e2e/test_ocr_integration.py:280–299` | `43a0dc7` | 门控② docstring 与 34 号 §4 写「关闭 sidecar」，实现先要求 sidecar 就绪，再把 `base_url` 指向 `127.0.0.1:9`；依赖 9 号端口的本机状态 | 按 D3 | ORF5 |
-| R-OF6-05 | P3 | `tests/e2e/test_ocr_integration.py:428–430` | `43a0dc7` | 只断言 OCR 回填页图片没有出现在 Vision 调用里；Captioner 整体没运行时同样通过 | `pipeline.run` 传 `TraceContext`，断言 transform 阶段 `images_skipped_ocr == len(on_ocr_pages)` 且 > 0；若存在非 OCR 页图片，断言其有 Vision 调用 | ORF5 |
+| R-OF6-05 | P3 | `tests/e2e/test_ocr_integration.py:428–430` | `43a0dc7` | 只断言 OCR 回填页图片没有出现在 Vision 调用里；Captioner 整体没运行时同样通过 | `pipeline.run` 传 `TraceContext`，断言 transform 阶段 `images_skipped_ocr == len(on_ocr_pages)` 且 > 0；若存在非 OCR 页图片，断言其有 Captioner 描述产出（chunk metadata `image_captions`，MRI3 去重命中无直接 Vision 调用亦算已描述；R-ORF5-02 复验口径） | ORF5 |
 
 ### 3.2 门控用例收紧（ORF5）
 
@@ -225,7 +225,7 @@
 
 **ORF5（2026-12-20 交付）**
 
-- 门控①③ 判定逻辑抽成 `tests/e2e/test_ocr_integration.py` 模块级纯函数 `judge_load_progress` / `decode_record_images` / `judge_captioner_ocr_skip`（D2 方案 A：按历史表 `parser_version` 区分 skip 与 fail），新增 `tests/unit/test_ocr_gate_judgments.py` 24 例离线锁定：零触发 → skip（样本前提文案）、OCR 已触发无分批事件 / 末批不完整 / 非单调 / 缺收尾 → fail、images JSON 损坏 → fail（带 record id 与原始值前 200 字符）、`ocr_pages` 非空而 `on_ocr_pages` 为空 → fail、`images_skipped_ocr != len(on_ocr_pages)` → fail、正常 → pass。
+- 门控①③ 判定逻辑抽成 `tests/e2e/test_ocr_integration.py` 模块级纯函数 `judge_load_progress` / `decode_record_images` / `judge_captioner_ocr_skip` / `decode_image_captions`（D2 方案 A：按历史表 `parser_version` 区分 skip 与 fail），新增 `tests/unit/test_ocr_gate_judgments.py` 27 例离线锁定：零触发 → skip（样本前提文案）、OCR 已触发无分批事件 / 末批不完整 / 非单调 / 缺收尾 → fail、images JSON 损坏 → fail（带 record id 与原始值前 200 字符）、`ocr_pages` 非空而 `on_ocr_pages` 为空 → fail、`images_skipped_ocr != len(on_ocr_pages)` → fail、正常 → pass；另含 `image_captions` 损坏 / 非映射 / 类型异常 → fail（R-ORF5-04）与 MRI3 去重命中不误判（R-ORF5-02）。
 - R-OF6-04（D3 方案 A）：门控② docstring 与注释改为「指向不可达端口模拟 sidecar 不可用」；`:9` 改为测试内临时 bind 后立即关闭的空闲端口；补断言「降级配置 `probe_ready()` is False、真实配置 is True」与「未就绪时 `--retry-degraded` 非零退出且零重摄取」。
 - 未设 `RAG_OCR_INTEGRATION` 时 `tests/e2e/test_ocr_integration.py` 6 skipped（默认行为不变）。
 
@@ -239,11 +239,13 @@
   - 冒烟后 worktree 无 `data/` 残留，`git status` 与冒烟前一致。
 - 全量禁网回归（CI 等价命令，主仓库 venv）：**4205 passed / 44 skipped / 1 xfailed，185.11s，exit 0**（44 skip 均为默认门控 skip；注：早前一轮误将命令行 `-q` 叠加配置 `addopts=-q` 成 `-qq` 抑制汇总行，末轮以 `-o addopts="" -q` 复跑取得权威计数，与进度点逐字符统计一致）。
 - `python scripts/check_redlines.py` → `check_redlines: OK (0 violations)`；`test_docs_links.py + test_spec_structure.py` → 39 passed。
+
+**2026-12-20 LMR 复验（两轮）**：实现 commit 拆分为 `[ORF1]`–`[ORF5]` 任务标签 commit 后按 LMR 流程审查。第一轮（run `20261220-174735`，5 单位全 LGTM，0 P0/P1/P2、4 P3）：R-ORF3-01 **won't-fix**（实测否决——还原旧条件后 `test_render_summary_degraded_detail_excludes_failed_outcome` 失败，上述演示证据成立）；R-ORF4-01 / R-ORF5-01 / R-ORF5-02 **fix-now**（commit `6266527` / `67025f8`：plan Files 清单同步、失败分支补原始值前缀、`uncovered_non_ocr` 改以 `image_captions` 产出判定）。第二轮复验（run `20261220-203243`，ORF5 单位 LGTM，1 P2 + 2 P3）再出 R-ORF5-03 / 04 / 05，一并 fix-now：规格同步（§3.1 R-OF6-05 口径与本节用例数 24 → 27）、`image_captions` 解析失败按 R-OF6-01 同纪律 fail-fast（新增 `decode_image_captions` 纯函数 + 4 例离线用例）、失败文案改为「未被 Captioner 描述」。CTP 侧对应复验见 CTP 规格 §5.1。
 - 实测注记（本规格外的既有观察，不属 ORF 发现）：全量回归会在 worktree 写出 `data/db/`（chroma + ingestion_history），定位为 `tests/integration/test_api_write.py` 与 `test_mcp_server.py` 两既有用例经默认 settings 数据路径锚定仓库根所致；已在基线 HEAD `6a4bad0`（stash 全部 ORF 改动后）复跑复现，与本规格改动无关。按 §2.2 不在本次处理，留待另记台账。
 
 ## 6. 验收清单
 
-- [x] 门控①③ 在 OCR 已触发但进度事件丢失、`ocr_pages` 丢失、metadata 解析失败时 fail 而不是 skip（离线判定用例 24 例覆盖，`test_ocr_gate_judgments.py`；ORF6 实测 3/3 passed 零 skip）
+- [x] 门控①③ 在 OCR 已触发但进度事件丢失、`ocr_pages` 丢失、metadata 解析失败时 fail 而不是 skip（离线判定用例 27 例覆盖，`test_ocr_gate_judgments.py`；ORF6 实测 3/3 passed 零 skip）
 - [x] 门控③ 证明 Captioner 跳过逻辑真的被触发：`images_skipped_ocr == len(on_ocr_pages) > 0`（实测 15 == 15 > 0）
 - [x] 门控② 描述与实现一致，不依赖本机固定端口状态，覆盖「未就绪零重摄取」（D3 方案 A：空闲端口 + probe_ready 双向断言 + 非零退出零重摄取，ORF6 实测通过）
 - [x] R-OF3-01 / R-OF3-02 的断言对注入回归会失败（演示记录在 §5.1：`'skipped' == 'success'` / `KeyError: 'degraded_files'`）

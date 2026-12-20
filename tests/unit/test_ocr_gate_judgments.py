@@ -14,6 +14,7 @@ from tests.e2e.test_ocr_integration import (
     VERDICT_PASS,
     VERDICT_SKIP,
     compute_uncovered_non_ocr,
+    decode_image_captions,
     decode_record_images,
     judge_captioner_ocr_skip,
     judge_load_progress,
@@ -256,3 +257,48 @@ def test_uncovered_ocr_page_image_never_flagged():
     """OCR 回填页图片永不进入 uncovered（Captioner 跳过是预期行为）。"""
     uncovered = compute_uncovered_non_ocr([dict(_IMG)], [1], set())
     assert uncovered == []
+
+
+# ---------------------------------------------------------------------------
+# decode_image_captions（R-ORF5-04：image_captions 解析失败 fail-fast，
+# 与 decode_record_images 同纪律，不再静默置空）
+# ---------------------------------------------------------------------------
+
+
+def test_image_captions_corrupt_json_reports_error_with_raw_prefix():
+    """JSON 损坏 → 错误信息含 record id 与原始值前 200 字符（不静默置空）。"""
+    raw = '{"img1": "描述", "broken": '
+    caps, err = decode_image_captions("rec-1", raw)
+    assert caps == {}
+    assert "image_captions metadata JSON 解析失败" in err
+    assert "rec-1" in err
+    assert repr(raw)[:200] in err
+
+
+def test_image_captions_non_mapping_reports_error():
+    """解析结果不是映射（如 JSON 数组）→ 错误信息含类型与原始值前缀。"""
+    caps, err = decode_image_captions("rec-2", '["img1", "img2"]')
+    assert caps == {}
+    assert "不是映射" in err
+    assert "rec-2" in err
+
+
+def test_image_captions_wrong_type_reports_error():
+    """类型异常（int）→ 错误信息含类型名与原始值前缀。"""
+    caps, err = decode_image_captions("rec-3", 3)
+    assert caps == {}
+    assert "类型异常" in err
+    assert "int" in err
+
+
+def test_image_captions_valid_inputs_roundtrip():
+    """dict 直传与 JSON 字符串两种形态都归一化为 {image_id: caption}。"""
+    caps, err = decode_image_captions("rec-4", {"img1": "描述一"})
+    assert err == ""
+    assert caps == {"img1": "描述一"}
+    caps, err = decode_image_captions("rec-5", '{"img2": "描述二"}')
+    assert err == ""
+    assert caps == {"img2": "描述二"}
+    caps, err = decode_image_captions("rec-6", None)
+    assert err == ""
+    assert caps == {}
