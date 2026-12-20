@@ -331,10 +331,12 @@ def decode_record_images(record_id: str, raw_images: Any) -> tuple[list[dict] | 
     else:
         return None, (
             f"images metadata 类型异常（record_id={record_id}）: {type(raw_images).__name__}"
+            f"；原始值前 200 字符: {repr(raw_images)[:200]}"
         )
     if not isinstance(items, list):
         return None, (
             f"images metadata 解析结果不是列表（record_id={record_id}）: {type(items).__name__}"
+            f"；原始值前 200 字符: {repr(raw_images)[:200]}"
         )
     return [img for img in items if isinstance(img, dict)], ""
 
@@ -353,7 +355,9 @@ def judge_captioner_ocr_skip(
     - OCR 已触发而 ``ocr_pages`` 为空（回填元数据丢失回归）→ fail；
     - ``ocr_pages`` 非空而 ``on_ocr_pages`` 为空（无图片位于回填页）→ fail；
     - ``images_skipped_ocr != len(on_ocr_pages)`` 或为 0（跳过逻辑未生效）→ fail；
-    - 非 OCR 回填页图片存在却无 Vision 调用 → fail。
+    - 非 OCR 回填页图片存在却无 Captioner 描述 → fail（R-ORF5-02：覆盖口径以
+      chunk metadata ``image_captions`` 产出为准，MRI3 去重命中的复用描述亦算
+      已描述；调用方经 ``compute_uncovered_non_ocr`` 计算后传入）。
     """
     if parser_version is None:
         return VERDICT_FAIL, "历史表无该文件记录（result.status=success 时不应缺失）"
@@ -380,6 +384,25 @@ def judge_captioner_ocr_skip(
         f"images={len(images)} on_ocr_pages={len(on_ocr_pages)} "
         f"images_skipped_ocr={images_skipped_ocr}"
     )
+
+
+def compute_uncovered_non_ocr(
+    images: list[dict], ocr_pages: list[int] | set[int], captioned_ids: set[str]
+) -> list[str]:
+    """非 OCR 回填页图片中「未被描述」的 id 列表（R-OF6-05 / R-ORF5-02）。
+
+    覆盖口径以 Captioner 实际产出为准：图片 id 出现在本轮 chunk metadata
+    ``image_captions`` 即视为已描述——MRI3 内容哈希去重命中时 Captioner 复用
+    既有描述、不发起 Vision 调用，按 Vision 直接调用路径判定会把正常工作误判
+    为 fail。收紧意图保留：非 OCR 页图片无任何描述产出仍计入 uncovered。
+    """
+    pages = set(ocr_pages)
+    return [
+        str(img.get("id"))
+        for img in images
+        if not (isinstance(img.get("page"), int) and img["page"] + 1 in pages)
+        and str(img.get("id")) not in captioned_ids
+    ]
 
 
 def _captioner_transform_details(trace: TraceContext) -> dict[str, Any]:
@@ -534,7 +557,8 @@ def test_real_captioner_skips_ocr_backfilled_pages(tmp_path):
     静默置空导致 skip，R-OF6-01）；OCR 已触发而 ocr_pages 丢失、或 ocr_pages
     非空而无图片位于回填页 → fail（R-OF6-03）；并断言跳过逻辑真的被触发
     （trace transform 的 images_skipped_ocr == OCR 回填页图片数且 > 0，
-    R-OF6-05）；非 OCR 回填页图片（如存在）必须有 Vision 调用。
+    R-OF6-05）；非 OCR 回填页图片（如存在）必须有 Captioner 描述（R-ORF5-02：
+    以 image_captions 产出为准，MRI3 去重命中无直接 Vision 调用亦算已描述）。
     """
     subset = _printed_subset(tmp_path)
     base = _real_ocr_settings()
@@ -591,6 +615,7 @@ def test_real_captioner_skips_ocr_backfilled_pages(tmp_path):
     # ImageRef；解析失败直接 fail（R-OF6-01），不再静默置空导致 skip。
     images: list[dict] = []
     ocr_pages: set[int] = set()
+    captioned_ids: set[str] = set()
     for r in records:
         md = r.get("metadata") or {}
         record_images, err = decode_record_images(str(r.get("id") or "<unknown>"), md.get("images"))
@@ -600,14 +625,20 @@ def test_real_captioner_skips_ocr_backfilled_pages(tmp_path):
         ocr_pages.update(
             p for p in (md.get("ocr_pages") or []) if isinstance(p, int)
         )
+        # Captioner 本轮实际产出（含 MRI3 去重命中的复用描述）：Chroma 把 dict
+        # metadata 序列化为 JSON 字符串，解析失败按无产出处理（由收紧判定兜底）。
+        raw_caps = md.get("image_captions")
+        if isinstance(raw_caps, str):
+            try:
+                raw_caps = json.loads(raw_caps)
+            except (ValueError, TypeError):
+                raw_caps = None
+        if isinstance(raw_caps, dict):
+            captioned_ids.update(str(k) for k in raw_caps)
     on_ocr_pages = [img for img in images if isinstance(img.get("page"), int) and img["page"] + 1 in ocr_pages]
-    called_paths = {Path(p).name for p in vision.calls}
-    uncovered_non_ocr = [
-        str(img.get("id"))
-        for img in images
-        if not (isinstance(img.get("page"), int) and img["page"] + 1 in ocr_pages)
-        and Path(str(img.get("path"))).name not in called_paths
-    ]
+    # R-ORF5-02：非 OCR 页图片是否被描述以 image_captions 产出为准，不再只看
+    # Vision 直接调用路径（MRI3 去重命中时不发起 Vision 调用但描述已复用）。
+    uncovered_non_ocr = compute_uncovered_non_ocr(images, sorted(ocr_pages), captioned_ids)
     captioner_details = _captioner_transform_details(trace)
     record = integrity.get_record(str(subset), "ocr_caption")
     verdict, reason = judge_captioner_ocr_skip(

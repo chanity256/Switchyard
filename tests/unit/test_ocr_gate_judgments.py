@@ -13,6 +13,7 @@ from tests.e2e.test_ocr_integration import (
     VERDICT_FAIL,
     VERDICT_PASS,
     VERDICT_SKIP,
+    compute_uncovered_non_ocr,
     decode_record_images,
     judge_captioner_ocr_skip,
     judge_load_progress,
@@ -104,15 +105,22 @@ def test_decode_corrupt_json_fails_with_record_id_and_raw_prefix():
 
 
 def test_decode_json_non_list_fails():
-    images, err = decode_record_images("rec-7", '{"a": 1}')
+    raw = '{"a": 1}'
+    images, err = decode_record_images("rec-7", raw)
     assert images is None
     assert "rec-7" in err
+    # R-ORF5-01：解析结果不是列表分支同样带原始值前 200 字符（与 JSON 解码失败分支一致）。
+    assert "原始值前 200 字符" in err
+    assert repr(raw)[:200] in err
 
 
 def test_decode_non_string_non_list_fails():
     images, err = decode_record_images("rec-8", 123)
     assert images is None
     assert "rec-8" in err
+    # R-ORF5-01：类型异常分支同样带原始值前 200 字符（非字符串也保留现场定位信息）。
+    assert "原始值前 200 字符" in err
+    assert repr(123)[:200] in err
 
 
 def test_decode_valid_json_string_returns_images():
@@ -222,3 +230,29 @@ def test_captioner_unknown_version_fails():
     verdict, reason = judge_captioner_ocr_skip(**_pass_args(parser_version="WeirdLoader"))
     assert verdict == VERDICT_FAIL
     assert "未知 parser_version" in reason
+
+
+# ---------------------------------------------------------------------------
+# 非 OCR 页图片覆盖判定 compute_uncovered_non_ocr（R-ORF5-02：以 Captioner
+# image_captions 产出为准，MRI3 同内容去重命中不误判 fail）
+# ---------------------------------------------------------------------------
+
+
+def test_uncovered_non_ocr_dedup_hit_not_flagged():
+    """MRI3 去重命中：非 OCR 页图片有 image_captions 产出（无直接 Vision 调用）→ 不 fail。"""
+    off_page = {"id": "img2", "page": 5, "path": "/tmp/b.png"}
+    uncovered = compute_uncovered_non_ocr([dict(_IMG), dict(off_page)], [1], {"img2"})
+    assert uncovered == []
+
+
+def test_uncovered_non_ocr_without_caption_still_flagged():
+    """收紧意图保留：非 OCR 页图片无任何描述产出 → 仍计入 uncovered（fail）。"""
+    off_page = {"id": "img2", "page": 5, "path": "/tmp/b.png"}
+    uncovered = compute_uncovered_non_ocr([dict(_IMG), dict(off_page)], [1], set())
+    assert uncovered == ["img2"]
+
+
+def test_uncovered_ocr_page_image_never_flagged():
+    """OCR 回填页图片永不进入 uncovered（Captioner 跳过是预期行为）。"""
+    uncovered = compute_uncovered_non_ocr([dict(_IMG)], [1], set())
+    assert uncovered == []
