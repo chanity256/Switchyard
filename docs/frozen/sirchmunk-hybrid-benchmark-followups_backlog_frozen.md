@@ -1,6 +1,8 @@
 # Sirchmunk vs Hybrid 基准（SB）规格遗留事项台账
 
-> 起源：[SIRCHMUNK_HYBRID_BENCHMARK_SPEC_frozen.md](../frozen/SIRCHMUNK_HYBRID_BENCHMARK_SPEC_frozen.md)（SB 系列，收口冻结 2026-12-06：SB0–SB5、SB8 交付，验收清单 7/7）。冻结时两个门控套件未触发，经用户裁决移入本台账；实测结论与选档建议见 [SIRCHMUNK_VS_HYBRID_BENCHMARK_REPORT.md](../analysis/SIRCHMUNK_VS_HYBRID_BENCHMARK_REPORT.md)。推进任何一项按 [README 约定](README.md)另立提案。
+> **📌 存档记录（2026-12-20）**：经用户裁决自 backlog/ 转入 frozen/ 冻结存档。#3（上游 `confidence.py` 兜底修复，PR [modelscope/sirchmunk#188](https://github.com/modelscope/sirchmunk/pull/188)）与 #4（DEEP PDF 证据链回馈，PR [modelscope/sirchmunk#189](https://github.com/modelscope/sirchmunk/pull/189)）截至冻结时点均仍为 OPEN、未合入；台账冻结后不再持续跟踪合入状态，以 GitHub 实际状态为准；sidecar 重建时仍须保全本机 `confidence.py` 一行补丁（SBF 规格 §3.8 R5 风险项仍然有效）。
+>
+> 起源：[SIRCHMUNK_HYBRID_BENCHMARK_SPEC_frozen.md](../frozen/SIRCHMUNK_HYBRID_BENCHMARK_SPEC_frozen.md)（SB 系列，收口冻结 2026-12-06：SB0–SB5、SB8 交付，验收清单 7/7）。冻结时两个门控套件未触发，经用户裁决移入本台账；实测结论与选档建议见 [SIRCHMUNK_VS_HYBRID_BENCHMARK_REPORT.md](../analysis/SIRCHMUNK_VS_HYBRID_BENCHMARK_REPORT.md)。推进任何一项按 [README 约定](../backlog/README.md)另立提案。
 >
 > 移交记录（2026-12-06）：#1 Suite C 新鲜度与 TCO、#2 Suite B HotpotQA 外部锚点已合并立项为 [25_SIRCHMUNK_HYBRID_BENCHMARK_FOLLOWUP_SPEC_frozen.md](../frozen/25_SIRCHMUNK_HYBRID_BENCHMARK_FOLLOWUP_SPEC_frozen.md)（SBF 系列，拆分移交），细节与立项勘误见该规格；本台账只保留 #3。**#1/#2 已收口（2026-12-06，SBF5）**：实测结论见 [SIRCHMUNK_VS_HYBRID_BENCHMARK_REPORT.md](../analysis/SIRCHMUNK_VS_HYBRID_BENCHMARK_REPORT.md) §12 / §13（陈旧窗口 Hybrid 召回全灭、collection 定界同样陈旧、$Q^*$≈49 次查询；HotpotQA 官方 EM 口径偏向短答案，125 题扩量未触发留待 D5）。
 

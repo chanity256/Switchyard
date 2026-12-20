@@ -1,10 +1,12 @@
 # 摄取空文本 chunk 前置防护提案（ingestion-empty-text-chunk-guard）
 
+> **📌 存档记录（2026-12-20）**：经用户裁决自 backlog/ 转入 frozen/ 冻结存档（问题已由 LB1 `916245c` 完整修复，防护由 `tests/unit/test_ingestion_empty_chunk_guard.py` 锁死，无残留，不立项为规格）。
+>
 > 起源：[PAGEINDEX_FOLLOWUPS_SPEC](../frozen/33_PAGEINDEX_FOLLOWUPS_SPEC_frozen.md) 第 3 节「已知缺陷候选池」#1（摄取链路空文本防护，出处 PI 规格 10.3 ①）+ `logs/app/` 最近一周运行日志异常（脱敏摘要见下，来源：SD4.2 每周 followups 扫描 2026-11-30）。
 >
-> **状态：已解决（2026-12-18 用户裁决标记，文档留在 backlog/ 备查，不再立项）**。原为草案（机器起草 2026-11-30）。问题已由 LB1 `916245c`（2026-12-05）按本草案 §2 方案 (a) 解决：摄取管线在 transform 之后、encode 之前统一丢弃空白 chunk，见 §4 流转记录。
+> **状态：已解决（2026-12-18 用户裁决标记，不再立项；2026-12-20 转入 frozen/ 存档）**。原为草案（机器起草 2026-11-30）。问题已由 LB1 `916245c`（2026-12-05）按本草案 §2 方案 (a) 解决：摄取管线在 transform 之后、encode 之前统一丢弃空白 chunk，见 §4 流转记录。
 >
-> 关联：[04_INGESTION_ROBUSTNESS_SPEC_frozen](../frozen/04_INGESTION_ROBUSTNESS_SPEC_frozen.md)（摄取链路与 IR 冻结契约，含 IR7 Markdown 摄取）、[19_PAGEINDEX_TREE_RETRIEVAL_SPEC_frozen](../frozen/19_PAGEINDEX_TREE_RETRIEVAL_SPEC_frozen.md) 10.3 ①（缺陷出处）、[ingestion-empty-content-guard_backlog](ingestion-empty-content-guard_backlog.md)（同族已登记草案：Chroma 空 list metadata，store 阶段）。
+> 关联：[04_INGESTION_ROBUSTNESS_SPEC_frozen](../frozen/04_INGESTION_ROBUSTNESS_SPEC_frozen.md)（摄取链路与 IR 冻结契约，含 IR7 Markdown 摄取）、[19_PAGEINDEX_TREE_RETRIEVAL_SPEC_frozen](../frozen/19_PAGEINDEX_TREE_RETRIEVAL_SPEC_frozen.md) 10.3 ①（缺陷出处）、[ingestion-empty-content-guard_backlog_frozen](ingestion-empty-content-guard_backlog_frozen.md)（同族已存档草案：Chroma 空 list metadata，store 阶段）。
 
 ---
 
@@ -15,7 +17,7 @@
 | 异常（message 前缀） | 阶段 | 代码来源 | 次数 | 日志 |
 |----------------------|------|----------|------|------|
 | `[openai] texts[17] must be non-empty string`（`EmbeddingRequestError`） | embed | [openai_embedding.py](../../src/libs/embedding/openai_embedding.py) 空文本校验（入口摄取管线 embed 阶段） | 2（同一 Markdown 文档两轮重试均失败，间隔约 11 分钟） | ingest-2026-11-27 |
-| `Expected metadata list value for key 'images' to be non-empty in upsert` | store | chromadb upsert 校验（另一文档；已有草案 [ingestion-empty-content-guard_backlog](ingestion-empty-content-guard_backlog.md) 登记） | 2 | ingest-2026-11-27 |
+| `Expected metadata list value for key 'images' to be non-empty in upsert` | store | chromadb upsert 校验（另一文档；已有草案 [ingestion-empty-content-guard_backlog_frozen](ingestion-empty-content-guard_backlog_frozen.md) 登记） | 2 | ingest-2026-11-27 |
 
 台账侧印证：[PAGEINDEX_FOLLOWUPS_SPEC](../frozen/33_PAGEINDEX_FOLLOWUPS_SPEC_frozen.md) §3 #1 登记的空文本防护候选此前（PI0.6 期间）出自 PDF 空页场景，2026-11-23 扫描时**日志无复现**而未起草；本周日志首次复现——且实例来自 **Markdown 文档**（MarkdownLoader 切分产出的第 17 个 chunk 为空字符串，流到 embed 阶段才被 openai_embedding 的空文本校验拒绝），说明「异常内容流到管线后段才崩」的缺陷族已从 PDF 扩展到 MD 摄取路径。**互证成立**。
 
@@ -33,7 +35,7 @@
 ## 3. 边界与不做
 
 - 不动 openai_embedding / ollama_embedding 的空文本校验本身（防御性校验保留，本侧前置处理）。
-- 同族 store 阶段空 list metadata 修复已由 [ingestion-empty-content-guard_backlog](ingestion-empty-content-guard_backlog.md) 登记（其 §2.2 明示空文本防护「可能需独立提案」，本草案即该独立提案），修复方案协调由人工 triage 裁决。
+- 同族 store 阶段空 list metadata 修复已由 [ingestion-empty-content-guard_backlog_frozen](ingestion-empty-content-guard_backlog_frozen.md) 登记（其 §2.2 明示空文本防护「可能需独立提案」，本草案即该独立提案），修复方案协调由人工 triage 裁决。
 - 上游 issue 不在本提案范围。
 
 ## 4. 流转记录

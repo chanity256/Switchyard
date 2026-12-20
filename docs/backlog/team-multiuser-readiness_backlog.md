@@ -82,7 +82,7 @@
 - **不做存储引擎替换的前置实现**：严格按 STORAGE_SCALING_ANALYSIS 触发条件，T3 未触发前不动。
 - **不做配置热更新**：配置只读于启动的现有语义保持，变更走重启（变更审计属 T2 可选）。
 - **不改 PathGuard / allowed_roots 契约**（[14_AGENTIC_UPLOAD_ROOTS_SPEC_frozen](../frozen/14_AGENTIC_UPLOAD_ROOTS_SPEC_frozen.md)）与 sidecar 进程隔离红线；T2 ACL 收口 AC 遗留时只增不改既有冻结契约。
-- SX5.3 SSE 线程泄漏（上游规避中）多用户并发会放大：T1 不开启 deep 流式门控（`api.deep_progress_stream` 默认 false 维持），复验事项记 [sirchmunk-extension-followups_backlog](sirchmunk-extension-followups_backlog.md)。
+- SX5.3 SSE 线程泄漏（上游规避中）多用户并发会放大：T1 不开启 deep 流式门控（`api.deep_progress_stream` 默认 false 维持），复验事项记 [sirchmunk-extension-followups_backlog_frozen](../frozen/sirchmunk-extension-followups_backlog_frozen.md)。
 
 ## 5. 流转记录
 

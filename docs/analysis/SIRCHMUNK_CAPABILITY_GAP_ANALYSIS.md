@@ -6,7 +6,7 @@
 >
 > 勘误（2026-11-15，KE 收口后更新）：第 3 节「知识演化」一行、第 4 节「演化不可达」及第 7 节「架构上不可达」均按同一口径修正：**现有 HTTP/CLI 默认不可达，但 sidecar venv 内的 SDK 启动器可以开启**，不碰主 venv 进程隔离红线。该方案已实施收口：KE 系列全部交付，规格冻结为 [13_SIRCHMUNK_KNOWLEDGE_EVOLUTION_SPEC_frozen.md](../frozen/13_SIRCHMUNK_KNOWLEDGE_EVOLUTION_SPEC_frozen.md)；KE2 成对实验结论为**演化未带来改写复用收益**（reword 复用命中 6/12 vs 只开复用 6/12，提升门未达成；Phase1 合并机制确认生效但未增加复用覆盖），KE4 上游 PR 未触发，复用与演化默认均保持关闭。第 3 节复用一行的「DEEP 不存簇」仅指常规 agentic-loop 新检索路径，不覆盖 direct-document 等提前返回。正文保留 v0.3 历史判断，最新口径以本注和该冻结规格为准。
 >
-> 性质：与 [MICROSERVICES_ANALYSIS.md](MICROSERVICES_ANALYSIS.md) 同类，属架构/能力判断文档，不承诺交付。遗留缺陷与候选方向统一记在 [backlog/sirchmunk-extension-followups_backlog.md](../backlog/sirchmunk-extension-followups_backlog.md)；推进其中任何一项，走 [docs/backlog/](../backlog/) 提案流程。
+> 性质：与 [MICROSERVICES_ANALYSIS.md](MICROSERVICES_ANALYSIS.md) 同类，属架构/能力判断文档，不承诺交付。遗留缺陷与候选方向统一记在 [frozen/sirchmunk-extension-followups_backlog_frozen.md](../frozen/sirchmunk-extension-followups_backlog_frozen.md)；推进其中任何一项，走 [docs/backlog/](../backlog/) 提案流程。
 
 ---
 
@@ -82,7 +82,7 @@ v0.2 本节标题为「未接入的能力」。v0.3 按 SX 收口结果把「现
 
 ### 3.1 仍存在的缺口（v0.3 新增）
 
-能力层面已没有「能接却没接」的项。剩下的缺口都受上游缺陷或红线约束，详情与推进路径见 [followups 台账](../backlog/sirchmunk-extension-followups_backlog.md) 第 3 节：
+能力层面已没有「能接却没接」的项。剩下的缺口都受上游缺陷或红线约束，详情与推进路径见 [followups 台账](../frozen/sirchmunk-extension-followups_backlog_frozen.md) 第 3 节：
 
 1. **流式端点线程泄漏**（上游缺陷）：每次流式请求泄漏约 10 个线程且不回收。规避方式是重启 sidecar；根治只能向上游提 PR。
 2. **Web UI 搜索页没有 DEEP 进度流**：`src/api/routes/search.py` 只调同步 `SearchService.run`，`run_stream` 只接到 Streamlit 页面。受第 1 条约束，目前不接。
@@ -138,7 +138,7 @@ v0.2 列出的四个候选方向已于 2026-10-13 立项为 SX 系列（决策�
 | 评估开启知识簇复用的代价 | SX4 | 开关与 preflight 已交付；收益面过窄，默认保持关闭 |
 | 流式检索 | SX5 | 已交付（Dashboard DEEP、可选 Chat 进度流）；发现上游线程泄漏 |
 
-当前唯一可行动的候选项是**向上游提 PR 修复流式端点线程泄漏**，仅在 Dashboard/Web UI 的 DEEP 成为日常路径时才值得做，决策三问见 [followups 台账](../backlog/sirchmunk-extension-followups_backlog.md) 第 4 节。其余缺口保留在候选池，不进入排期。
+当前唯一可行动的候选项是**向上游提 PR 修复流式端点线程泄漏**，仅在 Dashboard/Web UI 的 DEEP 成为日常路径时才值得做，决策三问见 [followups 台账](../frozen/sirchmunk-extension-followups_backlog_frozen.md) 第 4 节。其余缺口保留在候选池，不进入排期。
 
 ---
 

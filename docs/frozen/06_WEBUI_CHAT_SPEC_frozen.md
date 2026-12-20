@@ -265,7 +265,7 @@ Query Traces 页面现状不支持按来源过滤（只有关键字搜索，`src
 5. **上游 WS 鉴权**支持查询参数与 header 两种（`security.py:52-61`）；chat WS 在 `GlobalContext.tsx:654-656` 用 `?token=`（`:371-373` 是 question WS 的同款写法）。本项目同款，但 token 恒经环境变量 `RAG_API_TOKEN` 解析、不落盘（对齐 `agentic_search.api_token` 既有语义），且未解析占位符按空处理（§4.2）。
 6. **静态导出 SPA 回退**：Next 静态导出为路由生成目录但目录内无 index.html，Starlette `StaticFiles(html=True)` 会 404，需中间件按路由表回退到对应 `.html`（上游 `main.py:210-228` 已踩平此坑）。
 7. **FastAPI 对未知字段静默丢弃**（SX 规格 §4.7 既有教训）：本规格 WS 上行帧用 Pydantic 模型校验，未知键拒绝而非忽略；`include_patterns`/`exclude_patterns` 字段名陷阱继续适用。
-8. **流式线程泄漏**（SX5.3 证实）：`agentic_progress_stream` 默认 false 的直接原因（§4.6）；上游修复方向见 `docs/backlog/sirchmunk-extension-followups_backlog.md`。
+8. **流式线程泄漏**（SX5.3 证实）：`agentic_progress_stream` 默认 false 的直接原因（§4.6）；上游修复方向见 `docs/frozen/sirchmunk-extension-followups_backlog_frozen.md`。
 9. **上游 chat 历史读取有内存缓存**（模块级 `chat_sessions` dict，`chat.py:268`；`_build_chat_history` 先读缓存、未命中再 `history_storage.get_recent_messages` 兜底，`chat.py:121-147`）；本项目 SessionStore 每轮直接读 SQLite（单机本地、延迟可忽略），不引入第二层缓存状态。
 10. **上游 `sources.rag` 与 `references` 分离**：前者是假评分卡片，后者才是真实 evidence（`_run_rag_search`，`chat.py:820-841`）。本项目只保留 citations 一种（§4.9）。
 

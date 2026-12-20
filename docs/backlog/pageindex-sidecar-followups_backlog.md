@@ -18,7 +18,7 @@
 | # | 草稿 | 状态 |
 |---|------|------|
 | 1 | **sirchmunk auth middleware 把 401 包装成 500**（`sirchmunk/api/main.py:107`，影响其他调用方排障；本项目已用 env 注入 token 规避） | 未提交上游（2026-12-18 核对 `b314e11` 仍在）；提交前先核对上游是否已自行修复 |
-| 2 | **sirchmunk DEEP 模式 PDF 证据链修复**（PR [modelscope/sirchmunk#189](https://github.com/modelscope/sirchmunk#189) 已提交，2026-12-13 SPE7） | 跟踪合入状态（详见 [sirchmunk-hybrid-benchmark-followups_backlog.md](sirchmunk-hybrid-benchmark-followups_backlog.md) §4，本条不重复跟踪细节）；合入并同步生产检出后关闭 §1 #1 |
+| 2 | **sirchmunk DEEP 模式 PDF 证据链修复**（PR [modelscope/sirchmunk#189](https://github.com/modelscope/sirchmunk#189) 已提交，2026-12-13 SPE7） | 跟踪合入状态（详见 [sirchmunk-hybrid-benchmark-followups_backlog_frozen.md](../frozen/sirchmunk-hybrid-benchmark-followups_backlog_frozen.md) §4，本条不重复跟踪细节）；合入并同步生产检出后关闭 §1 #1 |
 | 3 | **pageindex DocStore 不按内容去重**（同 §1 #3） | 未提交上游；与 §1 #3 同一条观察的两面（对内规避已足够，对外草稿待用户拍板） |
 
 ## 3. 裁决保留的可选优化（承接自冻结规格第 4 类）
@@ -30,5 +30,5 @@
 ## 4. 运行注意（PF8 期间实测，非缺陷）
 
 - `tree_store.json` 记录的 `derived_pdf` 路径形态混合（24 条相对、2 条绝对——PI4 零 token 恢复的历史遗留）：孤儿与共享引用判定已按**文件名**比对免疫（冻结规格 §12.1 #12 修复），无需处理；全部树自然重建后可归一。
-- `data/db/pageindex/trash/` 不自动清理；PF8 清理的 5 个孤儿（5.1 MB）备份在 `trash/20261219-101436/`，确认无需恢复后可整目录删除。
-- `data/db/pageindex/tree_store.json.bak_pf8_20261219` 为 PF8 路径重写前的备份，规格冻结后可删。
+- `data/db/pageindex/trash/` 不自动清理；PF8 清理的 5 个孤儿（5.1 MB）备份在 `trash/20261219-101436/`，确认无需恢复后可整目录删除。**已清理（2026-12-20，经用户确认后删除；删除前双路核实 trash 与 .bak 无任何代码 / 数据引用——purge 时按时间戳自动重建目录，sidecar 未运行无并发风险）**。
+- `data/db/pageindex/tree_store.json.bak_pf8_20261219` 为 PF8 路径重写前的备份，规格冻结后可删。**已删除（2026-12-20）**。

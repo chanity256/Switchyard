@@ -125,7 +125,7 @@
 
 - **不运行官方 `benchmarks/` 框架代码**：进程内 `import sirchmunk` 违反隔离红线；只借鉴方法、复用题目与语料。
 - **不把外部数据集或私有文档提交进 git**：语料、逐题明细、原始响应只落 gitignored `cache/benchmarks/`。
-- **不改 `src/` 检索算法、`config/settings.yaml` 默认值，不把第三路接入 Chat / MCP**：避免边测边调参污染基线；第三路接线与 `fallback` 阈值校准归 [agentic-third-route-chat-webui_backlog.md](../backlog/agentic-third-route-chat-webui_backlog.md)（AT）。
+- **不改 `src/` 检索算法、`config/settings.yaml` 默认值，不把第三路接入 Chat / MCP**：避免边测边调参污染基线；第三路接线与 `fallback` 阈值校准归属 AT 提案（agentic-third-route，已于 2026-12-20 经用户裁决终止并删除，原文见 git 历史）。
 - **不改 `EvalRunner` / `EvaluationService` / `scripts/evaluate.py` / Web UI Evaluation 页面**：是否回流由 SB8 裁决，另起提案。
 - **不把真实模型 / 真实 sidecar 评测加入默认 `pytest tests`**：CI 保持离线确定性。
 - **不重跑编译（SX3.2）与知识演化（KE2）实验**：复用与演化保持关闭，只测冷态检索。
@@ -285,9 +285,9 @@ SB5 / SB6 / SB7 各自在触发前单独估算并经 D5 确认。
 | SB3 | 运行器 `scripts/benchmark_sirchmunk_vs_hybrid.py` + 离线单测 | §3.2 对照组经 Chat 同源入口装配；§3.5 指标、§3.6 统计、D4 盲审导出 / 回收、§3.7 运行记录实现；§4 离线单测全绿并进 `pytest tests`；`check_redlines.py` 0 违规；全量禁网套件全绿 | 已完成（2026-12-05：53 例离线单测全绿、`check_redlines.py` 0 违规、全量禁网 3619 passed / 38 skipped / 1 xfailed） |
 | SB4 | Suite A 实测（D5 确认后） | 72 题 × 全部必跑组按 §3.7 跑完；L1 / L2 指标、CI、6 个预注册检验 p 值（Holm 后）全部有数；人工抽检 ≥ 15% 样本并报一致率；明细与汇总落 `cache/benchmarks/sb/<run_id>/` | 已完成（2026-12-06：72×5×3=1080 运行单元全绿 0 error（run-id `sb4-suite-a`，历经 1 次网络中断、3 轮 `--resume` 幂等补跑）；L1 + CI + 6 预注册检验全数（§5.1）；D4 盲判 900/900（glm-5.3-Flash-2，0 失败 0 indeterminate）后置回填重算 summary；**人工抽检 135/135 条（恰 15%），一致率 0.9481 ≥ 0.85 门槛，L2 正式采信**） |
 | SB5（门控） | Suite D 性能、规模与并发 | 触发条件：SB4 完成且 D5 确认。10 / 50 / 200 文件两组的冷热 P50 / P95 / P99、规模斜率、并发 1 / 2 / 4 的排队延迟与吞吐、DEEP 超时梯度下的超时率与 token 落盘 | 已完成（2026-12-06：run-id `sb5-suite-d` + `sb5-suite-d2`；6 快照确定性构建、6/6 摄取三方一致性、延迟 12 格 0 error、并发 120 请求 0 error、DEEP 超时梯度重跑后 45/45 全绿 0 超时（§5.1）；生产 `data/db` 哈希前后不变） |
-| SB6（门控） | Suite C 新鲜度与 TCO | 触发条件：SB4 完成且 D5 确认。`Hybrid-Stale` / `Hybrid-Reindexed` / FAST / DEEP 在 `ΔQ` 上的召回与正确率、增量重摄取耗时、$Q \in \{1, 10, 50, 100, 500, 1000\}$ 的总耗时与总 token 曲线及 $Q^*$ 落盘 | 门控未触发（用户裁决：规格冻结不执行，移入 [sirchmunk-hybrid-benchmark-followups_backlog.md](../backlog/sirchmunk-hybrid-benchmark-followups_backlog.md)） |
-| SB7（门控） | Suite B HotpotQA 外部锚点 | 触发条件：用户显式批准外部数据准备与预算。按固定 commit 复核官方题目与语料清单；输出 EM / F1、supporting fact 召回、有据率与 McNemar；官方数字只作旁证 | 门控未触发（用户裁决：规格冻结不执行，移入 [sirchmunk-hybrid-benchmark-followups_backlog.md](../backlog/sirchmunk-hybrid-benchmark-followups_backlog.md)） |
-| SB8 | 结论归档与后续裁决 | `docs/analysis/` 新增对比分析报告（逐桶差异矩阵、延迟与成本、已知缺陷归因、选档建议，仅含聚合指标与脱敏案例）并登记 MOC；`USAGE_GUIDE` 选档建议更新；裁决 MR 台账 #1 是否关闭、指标是否回流 `evaluate.py`（回流另起提案）；`test_docs_links.py` 全绿 | 已完成（2026-12-06：[SIRCHMUNK_VS_HYBRID_BENCHMARK_REPORT.md](../analysis/SIRCHMUNK_VS_HYBRID_BENCHMARK_REPORT.md)；裁决 = MR 台账 #1 更新不关闭、指标暂不回流；规格同日冻结，SB6/SB7 门控未触发移入 [sirchmunk-hybrid-benchmark-followups_backlog.md](../backlog/sirchmunk-hybrid-benchmark-followups_backlog.md)） |
+| SB6（门控） | Suite C 新鲜度与 TCO | 触发条件：SB4 完成且 D5 确认。`Hybrid-Stale` / `Hybrid-Reindexed` / FAST / DEEP 在 `ΔQ` 上的召回与正确率、增量重摄取耗时、$Q \in \{1, 10, 50, 100, 500, 1000\}$ 的总耗时与总 token 曲线及 $Q^*$ 落盘 | 门控未触发（用户裁决：规格冻结不执行，移入 [sirchmunk-hybrid-benchmark-followups_backlog_frozen.md](../frozen/sirchmunk-hybrid-benchmark-followups_backlog_frozen.md)） |
+| SB7（门控） | Suite B HotpotQA 外部锚点 | 触发条件：用户显式批准外部数据准备与预算。按固定 commit 复核官方题目与语料清单；输出 EM / F1、supporting fact 召回、有据率与 McNemar；官方数字只作旁证 | 门控未触发（用户裁决：规格冻结不执行，移入 [sirchmunk-hybrid-benchmark-followups_backlog_frozen.md](../frozen/sirchmunk-hybrid-benchmark-followups_backlog_frozen.md)） |
+| SB8 | 结论归档与后续裁决 | `docs/analysis/` 新增对比分析报告（逐桶差异矩阵、延迟与成本、已知缺陷归因、选档建议，仅含聚合指标与脱敏案例）并登记 MOC；`USAGE_GUIDE` 选档建议更新；裁决 MR 台账 #1 是否关闭、指标是否回流 `evaluate.py`（回流另起提案）；`test_docs_links.py` 全绿 | 已完成（2026-12-06：[SIRCHMUNK_VS_HYBRID_BENCHMARK_REPORT.md](../analysis/SIRCHMUNK_VS_HYBRID_BENCHMARK_REPORT.md)；裁决 = MR 台账 #1 更新不关闭、指标暂不回流；规格同日冻结，SB6/SB7 门控未触发移入 [sirchmunk-hybrid-benchmark-followups_backlog_frozen.md](../frozen/sirchmunk-hybrid-benchmark-followups_backlog_frozen.md)） |
 
 > 进度备注：交付后在各任务下回填状态与关键实测数据；全部收口后本规格移入 `docs/frozen/` 并更新 MOC.md。
 
@@ -332,7 +332,7 @@ SB5 / SB6 / SB7 各自在触发前单独估算并经 D5 确认。
     - DEEP 超时梯度（`sb5-docx-200`，30/60/90s × 5 探针）：**0% 超时**，P50 8.9–11.8s / ~13K token 每次，生产 `timeout_s=30` 默认档在该规模下余量充足。
   - **偏差与勘误记录**：① SB5 探针（每组 5 题，`sb5_probes_{text,docx}.jsonl`）为延迟测量工具，未走用户冻结流程（D 决议的题集冻结针对 Suite A 质量题集，量级不同）；② §3.7 SX0.4 cold-hook（清 knowledge 缓存 + 重启 sidecar）未接入，理由见 cold 口径定义 + `SIRCHMUNK_ENABLE_CLUSTER_REUSE=false`（knowledge 缓存不参与检索）；③ 上游 sirchmunk `retrieve/confidence.py` `ConfidencePolicy.fuse()` 空决策兜底缺 `supporting_routes` 位置参数，DEEP 低置信路径崩溃（500），首跑 5/45 错误——上游含最新 origin/main 均未修，经用户批准一行修复后重跑超时梯度（`sb5-suite-d2`）45/45 全绿 0 error 0 超时；延迟与并发套件取自首跑（错误仅见于 DEEP 超时路径）。
 - 2026-12-06（续，补记）：**D4 人工抽检收口，SB4 全部验收达成**。用户经交互式标注页（`spot_check_135.html`，单选 + localStorage 自动保存 + JSON 导出）完成 135/135 条标注（`spot_check_results.json`），与 glm-5.3-Flash-2 盲判一致率 **128/135 = 0.9481 ≥ 0.85 门槛** → L2 judge 指标正式采信。分歧 7 条：人工严于 judge 3 条（全为 Response-C = Hybrid-NoRerank）、judge 严于人工 4 条（全为多跳题的 Response-A/B），量级不改变任何统计结论（judge_accuracy 组间差异原未过 Holm）。附录：拒答归因（`cache/benchmarks/sb/analyze_refusals.py`）实证拒答主因是检索未命中金标文件（Hybrid-Prod 11 拒答中 9 未命中、NoRerank 7/7 未命中），非格式支持问题（`.py`/`.yaml` 双方同读 `.md` 孪生，Sirchmunk 不依赖向量索引）；FAST 作答的 37 题未命中金标却常被 judge 判对，与「L1 定位弱 / L2 答案质量高」的互补解读一致。SB5/SB6 触发条件已满足，待 D5 再确认与用户裁决。
-- 2026-12-06（续二）：**SB8 归档收口，规格冻结**。交付：[SIRCHMUNK_VS_HYBRID_BENCHMARK_REPORT.md](../analysis/SIRCHMUNK_VS_HYBRID_BENCHMARK_REPORT.md)（逐桶 L1 矩阵、组级汇总、6 预注册检验、judge 一致率、拒答归因、Suite D 性能、成本、缺陷归因、选档建议与局限，仅聚合指标与脱敏案例）；`USAGE_GUIDE` 选档建议按实测更新；用户裁决 = MR 台账 #1 更新不关闭（引用本报告作模式先验）、指标暂不回流 `evaluate.py`（回流留待另起提案）；SB6/SB7 门控未触发，经用户裁决随冻结移入 [sirchmunk-hybrid-benchmark-followups_backlog.md](../backlog/sirchmunk-hybrid-benchmark-followups_backlog.md)。§6 验收清单 7/7 全勾。规格自本条起冻结为 [SIRCHMUNK_HYBRID_BENCHMARK_SPEC_frozen.md](SIRCHMUNK_HYBRID_BENCHMARK_SPEC_frozen.md)。
+- 2026-12-06（续二）：**SB8 归档收口，规格冻结**。交付：[SIRCHMUNK_VS_HYBRID_BENCHMARK_REPORT.md](../analysis/SIRCHMUNK_VS_HYBRID_BENCHMARK_REPORT.md)（逐桶 L1 矩阵、组级汇总、6 预注册检验、judge 一致率、拒答归因、Suite D 性能、成本、缺陷归因、选档建议与局限，仅聚合指标与脱敏案例）；`USAGE_GUIDE` 选档建议按实测更新；用户裁决 = MR 台账 #1 更新不关闭（引用本报告作模式先验）、指标暂不回流 `evaluate.py`（回流留待另起提案）；SB6/SB7 门控未触发，经用户裁决随冻结移入 [sirchmunk-hybrid-benchmark-followups_backlog_frozen.md](../frozen/sirchmunk-hybrid-benchmark-followups_backlog_frozen.md)。§6 验收清单 7/7 全勾。规格自本条起冻结为 [SIRCHMUNK_HYBRID_BENCHMARK_SPEC_frozen.md](SIRCHMUNK_HYBRID_BENCHMARK_SPEC_frozen.md)。
 
 ---
 
@@ -350,8 +350,8 @@ SB5 / SB6 / SB7 各自在触发前单独估算并经 D5 确认。
 
 - `docs/analysis/`：新增对比分析报告并登记 `docs/MOC.md` 与根目录 README 导航表
 - `docs/reference/USAGE_GUIDE.md`：Agentic 与 Hybrid 选档建议按实测更新
-- [mode-router-followups_backlog.md](../backlog/mode-router-followups_backlog.md) #1：按 SB8 裁决关闭或更新
-- [agentic-third-route-chat-webui_backlog.md](../backlog/agentic-third-route-chat-webui_backlog.md)：提供第三路收益评估所需的基线引用
+- mode-router-followups 台账 #1：按 SB8 裁决关闭或更新（该台账已于 2026-12-20 经用户裁决终止并删除，本项随之关闭，原文见 git 历史）
+- AT 提案（agentic-third-route，已于 2026-12-20 经用户裁决终止并删除，原文见 git 历史）：提供第三路收益评估所需的基线引用
 - [03_SIRCHMUNK_INTEGRATION_SPEC_frozen.md](../frozen/03_SIRCHMUNK_INTEGRATION_SPEC_frozen.md) 为冻结文档，不回填；S3 A/B 实测结果以本规格与分析报告为准
 
 ## 8. 隐私与许可证注记
