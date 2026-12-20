@@ -233,8 +233,9 @@ ingestion:
 | CTP4 | 版本标签：`resolve_ingestion_versions` 追加 `/caption=typed` | §4 CTP4 用例全绿；开关关闭时 `chunk_version` 与基线一致 | 已完成（2026-12-20）：三开关全开追加 `/caption=typed`、缺任一不追加，`test_ingestion_config.py` 82 passed（原 76 + 新 6） |
 | CTP5 | 门控真实冒烟与检索指标（D7）：按 §4 执行；caption 人工抽检每类 ≥ 10 条 | 分型题集分型开的 hit_rate@5 与 MRR 均高于分型关；MRI0 题集不低于分型关同轮；抽检要素命中率高于 CTP0 ② 的基线；指标落盘绑定分析 | 未开始 |
 | CTP6 | 回写与收口：按 §7 回写；全量禁网 pytest + 红线 + 文档守卫 | 回写完成；全量回归全绿；进入冻结流程 | 未开始 |
+| CTP7 | LMR 复验发现处置（收尾任务，2026-12-20 增补）：实现 commit 拆分为 `[CTP1]`–`[CTP4]` 任务标签 commit 后按 LMR 流程两轮审查，发现全部裁决 fix-now 并修复（详单与运行记录见下方复验补记） | 两轮复验审查单位全 LGTM、遗留发现 0；修复均带回归验证 | 已完成（2026-12-20）：R-CTP1-01/02、R-CTP2-01/02/03/04、R-CTP3-01/02/03（R-CTP4-01 与 R-CTP1-01 同源）共 9 条处置，commit `cadf593` / `659e541` / `4bc0197`；受影响套件复跑全绿（`test_ingestion_config.py` 88 passed、`test_image_captioner_type_aware.py` 49 passed） |
 
-依赖顺序：CTP0（D8 通过）→ CTP1 → CTP2 → CTP3 → CTP4 → CTP5 → CTP6。CTP4 只依赖 CTP1，可与 CTP2 / CTP3 并行。
+依赖顺序：CTP0（D8 通过）→ CTP1 → CTP2 → CTP3 → CTP4 → CTP5 → CTP6。CTP4 只依赖 CTP1，可与 CTP2 / CTP3 并行。CTP7 为复验处置收尾任务，随实现分支的 LMR 复验执行，先于 CTP0 / CTP5 / CTP6 完成。
 
 > 进度备注：交付后在各任务行回填状态与关键实测数据；全部收口后本规格移入 `docs/frozen/` 并按当时 frozen/ 最大编号 +1 分配编号，同步 MOC。
 >
