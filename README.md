@@ -1,6 +1,12 @@
 # Switchyard（调车场）
 
-> 一个可插拔、可观测的模块化 RAG（检索增强生成）服务框架，通过 MCP（Model Context Protocol）协议对外暴露工具接口，支持 Copilot / Claude 等 AI 助手直接调用。同时也是一份专为**大模型相关岗位学习与面试求职**设计的实战项目与配套教学资源。
+> 一个可插拔、可观测的模块化 RAG（检索增强生成）服务框架。
+>
+> - **检索**：Dense + BM25 混合召回 + RRF 融合 + Cross-Encoder 精排（默认 `bge-reranker-v2-m3`，中文优化）；可选 Agentic sidecar 检索（Sirchmunk，FAST / DEEP）与长文档树检索（PageIndex，章节 / 页码级引用）多路互补
+> - **多模态摄取**：Vision LLM 图片描述入检索链路、扫描件 PDF 逐页 OCR 兜底、Markdown 远程图片摄取
+> - **使用与运维**：Web UI 单端口托管（Chat + 七个管理页）、标准 MCP 协议对接 Copilot / Claude 等 AI 助手、多 sidecar 一键托管启动
+> - **质量与可观测**：Ragas + Custom 评估与 golden set 回归、全链路 JSONL 白盒追踪、3,800+ 离线确定性测试 + CI 门禁 + 自动 Code Review
+> - **可插拔**：LLM / Embedding / Reranker / Splitter / VectorStore 等核心组件接口化，改配置即可切换后端，零代码修改
 
 ---
 
@@ -13,13 +19,15 @@
 
 ### 📚 开发文档（docs/）
 
-| 目录 | 内容 |
+全部开发文档的索引、一句话说明与文档谱系见 **[docs/MOC.md](docs/MOC.md)**，找文档先从这里进。各子目录的定位：
+
+| 目录 | 作用 |
 |------|------|
-| [docs/frozen/](docs/frozen/) | 已冻结文档：[01_DEV_SPEC_frozen.md](docs/frozen/01_DEV_SPEC_frozen.md)（主规格，架构参考）、[03_SIRCHMUNK_INTEGRATION_SPEC_frozen.md](docs/frozen/03_SIRCHMUNK_INTEGRATION_SPEC_frozen.md)（S 系列）、[05_SIRCHMUNK_EXTENSION_SPEC_frozen.md](docs/frozen/05_SIRCHMUNK_EXTENSION_SPEC_frozen.md)（SX 系列，Sirchmunk 能力补齐，已收口）、[04_INGESTION_ROBUSTNESS_SPEC_frozen.md](docs/frozen/04_INGESTION_ROBUSTNESS_SPEC_frozen.md)（IR 系列，IR0–IR7 已交付收口：摄取健壮性 + Markdown 摄取）、[06_WEBUI_CHAT_SPEC_frozen.md](docs/frozen/06_WEBUI_CHAT_SPEC_frozen.md)（WC 系列，WebUI + Chat，已收口）、[07_LOGGING_SPEC_frozen.md](docs/frozen/07_LOGGING_SPEC_frozen.md)（LG 系列，日志分层与按日切分，已收口）、[08_WEBUI_PARITY_SPEC_frozen.md](docs/frozen/08_WEBUI_PARITY_SPEC_frozen.md)（WP 系列，WebUI 双轨遗留差异收口，已收口）、[09_WEBUI_SIDECAR_SPEC_frozen.md](docs/frozen/09_WEBUI_SIDECAR_SPEC_frozen.md)（WS 系列，sidecar 托管编排 + Playground Deep 进度日志，已收口）、[10_STREAMLIT_RETIREMENT_SPEC_frozen.md](docs/frozen/10_STREAMLIT_RETIREMENT_SPEC_frozen.md)（SR 系列，Streamlit 退役，已收口）、[11_CHAT_MODE_COLORS_SPEC_frozen.md](docs/frozen/11_CHAT_MODE_COLORS_SPEC_frozen.md)（CMC 系列，Chat 模式选择器选中态按模式着色：黄 / 绿 / 蓝，兼顾明暗双模式文字对比度，已收口）、[12_EVALS_READ_DISCIPLINE_SPEC_frozen.md](docs/frozen/12_EVALS_READ_DISCIPLINE_SPEC_frozen.md)（ERD 系列，agent evals 读纪律：read_guard 先读后改守卫，evals 通过用例 1/5 → 4/5，已收口）、[13_SIRCHMUNK_KNOWLEDGE_EVOLUTION_SPEC_frozen.md](docs/frozen/13_SIRCHMUNK_KNOWLEDGE_EVOLUTION_SPEC_frozen.md)（KE 系列，Sirchmunk 知识演化与复用，已收口：演化启动器 + 成对实验收口，**演化未带来改写复用收益，默认保持关闭**，KE4 上游 PR 未触发）、[14_AGENTIC_UPLOAD_ROOTS_SPEC_frozen.md](docs/frozen/14_AGENTIC_UPLOAD_ROOTS_SPEC_frozen.md)（AR 系列，agentic 检索覆盖 Web UI 上传目录：白名单追加 `./data/uploads` + 入口预建 + 删除联动清理源文件，AR0–AR4 已收口，遗留已晋升为 AC 规格）、[15_MODE_ROUTER_SPEC_frozen.md](docs/frozen/15_MODE_ROUTER_SPEC_frozen.md)（MR 系列，检索模式路由器：Web UI Chat 新增 `auto` 模式，决策模型定档、失败回退；首期接入 Cloudflare Clef，MR0–MR5 已收口冻结（2026-11-19），MCP 侧不做，遗留见 MR 台账）、[16_ROOT_ANCHOR_SPEC_frozen.md](docs/frozen/16_ROOT_ANCHOR_SPEC_frozen.md)（RA 系列，项目根锚定：相对数据路径与 agentic 白名单按项目根而非启动目录 CWD 解析（`RAG_PROJECT_ROOT` 可覆盖），修复仓库外启动时 agentic 检索静默失效，RA0–RA5 已收口冻结（2026-11-20））、[17_EVALS_JUDGE_RELIABILITY_SPEC_frozen.md](docs/frozen/17_EVALS_JUDGE_RELIABILITY_SPEC_frozen.md)（EJR 系列，agent evals 判据可靠性：qatester 判据⑥误报收紧 + fixture 卫生，已交付并经冒烟验证（run 44750104692：qatester 3/3 通过、判据⑥ 0 失败），EJR0–EJR1 已收口冻结（2026-11-21），EJR2 归因对照门控未触发）、[18_AGENTIC_COLLECTION_ISOLATION_SPEC_frozen.md](docs/frozen/18_AGENTIC_COLLECTION_ISOLATION_SPEC_frozen.md)（AC 系列，agentic 检索按 collection 隔离：历史表定界 `paths` + MCP/Chat/Playground collection 透传 + 第三路白名单修复 + 同名上传 409，AC0–AC7 已收口冻结（2026-11-21），AC7 真实 sidecar 冒烟通过）、[02_ACCEPTANCE_GAPS_frozen.md](docs/frozen/02_ACCEPTANCE_GAPS_frozen.md)、[19_PAGEINDEX_TREE_RETRIEVAL_SPEC_frozen.md](docs/frozen/19_PAGEINDEX_TREE_RETRIEVAL_SPEC_frozen.md)（PI 系列，PI0–PI7 已收口冻结 2026-11-25：独立 venv sidecar + Chat longdoc 第五检索模式 + pageindex_sync 对账同步，任务表 17/17 / 验收清单 10/10，遗留见 pageindex-followups 台账，已晋升为 PF 规格）、[20_CROSS_ENCODER_RERANKER_SPEC_frozen.md](docs/frozen/20_CROSS_ENCODER_RERANKER_SPEC_frozen.md)（CER 系列，本地 Cross-Encoder 精排生效，CER1–CER4 已收口冻结 2026-11-27：scorer 适配层 + 工厂默认惰性装配 + 可选依赖组 `rerank` + 门控冒烟）、[21_PDF_SCAN_OCR_FALLBACK_SPEC_frozen.md](docs/frozen/21_PDF_SCAN_OCR_FALLBACK_SPEC_frozen.md)（OCR 系列，扫描件 PDF 逐页 OCR 兜底，OCR0–OCR5 已收口冻结 2026-11-29：独立 venv PaddleOCR sidecar + `PdfLoader` 逐页回填 + 默认降级/可选严格失败 + CER 印刷正文 2.47% 达标，遗留见 [ocr-followups_backlog_frozen.md](docs/frozen/ocr-followups_backlog_frozen.md)（台账 2026-12-19 归档 frozen/））、[22_MULTI_SIDECAR_MANAGEMENT_SPEC_frozen.md](docs/frozen/22_MULTI_SIDECAR_MANAGEMENT_SPEC_frozen.md)（MS 系列，多 sidecar 托管编排，MS0–MS4 已收口冻结 2026-11-30：`--manage-sidecar` 托管全部已启用 sidecar + `--sidecars` 子集 + D7 启动中途中断回收 + 门控冒烟 6/6，验收清单 10/10）、[23_SWITCHYARD_RENAME_SPEC_frozen.md](docs/frozen/23_SWITCHYARD_RENAME_SPEC_frozen.md)（RN 系列，项目改名 Switchyard（调车场），RN0–RN7 已收口冻结 2026-12-01：纯标识层替换 + fork rename 切 SSH + skills/steering 同步，任务表 7/7，旧名保留白名单见其 §2.2）、[24_RERANKER_MULTILINGUAL_UPGRADE_SPEC_frozen.md](docs/frozen/24_RERANKER_MULTILINGUAL_UPGRADE_SPEC_frozen.md)（RMU 系列，Reranker 中文/多语适配与输入长度治理，RMU0–RMU3 已收口冻结 2026-12-03：默认精排模型切换 `bge-reranker-v2-m3`（D1 终裁，中文 MRR 0.962 vs MiniLM 0.291）+ `rerank.extra.max_length` 透传 + 默认配置 `top_m=10` / `max_length=1024` + 门控冒烟中英文 sanity 与 `max_length` 生效断言，任务表 4/4 / 验收清单 8/8）、[SIRCHMUNK_HYBRID_BENCHMARK_SPEC_frozen.md](docs/frozen/SIRCHMUNK_HYBRID_BENCHMARK_SPEC_frozen.md)（SB 系列，Sirchmunk FAST / DEEP 与 Hybrid Search 生产对比评测，SB0–SB5、SB8 已收口冻结 2026-12-06：独立门控脚本经 Chat 同源链路 + 每快照隔离存储 + 专用 sidecar 实例 + 双口径证据指标与预注册检验；核心结论见 [SIRCHMUNK_VS_HYBRID_BENCHMARK_REPORT.md](docs/analysis/SIRCHMUNK_VS_HYBRID_BENCHMARK_REPORT.md)，遗留见 followups 台账）、[25_SIRCHMUNK_HYBRID_BENCHMARK_FOLLOWUP_SPEC_frozen.md](docs/frozen/25_SIRCHMUNK_HYBRID_BENCHMARK_FOLLOWUP_SPEC_frozen.md)（SBF 系列，SB 后续套件：Suite C 新鲜度与 TCO + Suite B HotpotQA 外部锚点，SBF0–SBF5 已收口冻结 2026-12-06（承接 SB followups 台账 #1/#2 拆分移交）：陈旧窗口 Hybrid 召回全灭（重摄取后恢复 0.950）、collection 定界的 Sirchmunk 同样陈旧、索引成本约 49 次查询摊平；HotpotQA 25 题小样实证官方 EM 口径偏向短答案；125 题扩量留待 D5）、[26_LONGDOC_HYBRID_BENCHMARK_SPEC_frozen.md](docs/frozen/26_LONGDOC_HYBRID_BENCHMARK_SPEC_frozen.md)（LB 系列，LongDoc 与 Hybrid Search 生产对比评测，LB0–LB5 已收口冻结 2026-12-07：独立门控脚本四对照组 + 四层指标 + 盲审 `paired_p`，任务表 6/6 + LB6 门控未触发裁决（搁置）、验收清单 10/10；核心结论：C 类传统 RAG 题 Hybrid 显著优（paired_p 0.0005）、10-K 横截面无显著差异但 LongDoc 引用忠实度全面领先，结果见 [longdoc-vs-hybrid-benchmark.md](docs/analysis/longdoc-vs-hybrid-benchmark.md)）、[27_SIRCHMUNK_HYBRID_REAL_CORPUS_BENCHMARK_SPEC_frozen.md](docs/frozen/27_SIRCHMUNK_HYBRID_REAL_CORPUS_BENCHMARK_SPEC_frozen.md)（RCB 系列，Sirchmunk 与 Hybrid 真实语料对比评测，2026-12-07 立项 / 2026-12-09 冻结 v1.0：三层白名单合并快照（SB1 仓库文件 / HotpotQA 池化段落 / 四家 10-K）+ 146 题 × 5 组 × 3 轮 + 18 项预注册检验；核心结论：repo 层有据性 Hybrid-Prod 显著优于 Sirchmunk 两档（16:0 / 37:0，复现 SB4）、真实语料新失败模式为 30s 预算覆盖坍缩（hotpotqa 超时率 96%）、tenk 层 Sirchmunk L1 口径伪影；RCB6 人工抽检完成（一致率 repo 0.961 / hotpotqa 0.965 过 0.85 门、tenk 0.821 未达降级为参考），结果见 [SIRCHMUNK_VS_HYBRID_BENCHMARK_REPORT.md](docs/analysis/SIRCHMUNK_VS_HYBRID_BENCHMARK_REPORT.md) §14）、[28_TRACE_PERF_SPEC_frozen.md](docs/frozen/28_TRACE_PERF_SPEC_frozen.md)（TP 系列，Trace 页面性能优化，2026-12-09 冻结 v1.0：TP0–TP4 全部收口，逐图片 put 写入聚合 + 详情前 200 条有界返回 + 前端懒展开；真实巨记录 200 stages / 2,374 DOM，加载与切页均无 ≥50 ms RunTask，实测见 §14）、[29_GOLDEN_SET_REFRESH_SPEC_frozen.md](docs/frozen/29_GOLDEN_SET_REFRESH_SPEC_frozen.md)（GS 系列，Golden Set 修正与索引版本绑定，2026-12-09 立项 / 同日冻结 v1.0：默认 golden set 与当前索引 0/5 脱钩致评估指标恒 0 的诊断与修正流程，GS0–GS5 已收口——修正文件 `golden_test_set_eval_collection_20261209.json` 绑定索引版本 + D2/D3/D4 裁决 + 端到端 hit_rate 1.0 / mrr 0.9；D4 的 settings.yaml 切换经裁决不随规格 PR）、[31_SIRCHMUNK_DEEP_PDF_EVIDENCE_SPEC_frozen.md](docs/frozen/31_SIRCHMUNK_DEEP_PDF_EVIDENCE_SPEC_frozen.md)（SPE 系列，Sirchmunk DEEP 模式 PDF 证据链修复与评测路径归一，2026-12-13 立项 / 同日冻结：SPE0–SPE7 全部收口——上游 PDF 分页分支逐页证据记录与 exact 分支补记 + `_make_answer_cluster` 原文摘录透出（两项环境开关可单项回滚）+ Switchyard benchmark `evidence_pairs` 路径归一修复 + 独立端口冒烟 + 门控真实语料回归（tenk sources 0→14/24、repo / hotpotqa judge 持平零回归）+ 上游 PR [modelscope/sirchmunk#189](https://github.com/modelscope/sirchmunk/pull/189)；遗留见 sirchmunk-hybrid-benchmark-followups 台账 §4）、[30_EVALUATION_RAGAS_SPEC_frozen.md](docs/frozen/30_EVALUATION_RAGAS_SPEC_frozen.md)（EV 系列，RAGAS 评估链路答案生成与 Judge 装配，2026-12-09 立项 / 2026-12-10 冻结：EV0–EV7 全部交付，验收清单 10/10——`[eval]` 可选依赖组（`ragas==0.4.4`，D2）、`ragas_adapters.py` Judge 桥接（复用 `settings.llm/embedding`，D3）、`RagasEvaluator` 真实契约（D4 按 `expected_answer` 选指标与参考）、`AnswerGenerator.generate()` + `EvalRunner` 答案链路、`evaluation.ragas` 配置开关（D1-a 默认关）+ `assembly.py` Web UI/CLI 装配单一来源、题集 5 条 `expected_answer`（D5 纪律）、全量禁网回归 3852 passed + 前端三件套、门控真实冒烟（经用户批准：CLI 与 Web UI 同源 API 实跑均 evaluated=5/failed=0，指标全在 [0,1]）；为评估/RAGAS 链路改动者的权威依据）、[32_MARKDOWN_REMOTE_IMAGE_SPEC_frozen.md](docs/frozen/32_MARKDOWN_REMOTE_IMAGE_SPEC_frozen.md)（MRI 系列，Markdown 远程图片摄取与 Vision 描述注入正文，2026-12-16 立项 / 2026-12-18 冻结：MRI0–MRI8 全部交付，验收清单 8/8；门控真实冒烟指标注入开 hit_rate@5 0.90 / MRR 0.7833 vs 注入关 0.70 / 0.5708（绑定分析 [markdown-remote-image-mri0_frozen.md](docs/frozen/markdown-remote-image-mri0_frozen.md) §7）；改 `src/libs/loader/markdown_loader.py` 图片链路、`src/ingestion/transform/image_captioner.py` 或 `ingestion.markdown` 配置前先读）、[33_PAGEINDEX_FOLLOWUPS_SPEC_frozen.md](docs/frozen/33_PAGEINDEX_FOLLOWUPS_SPEC_frozen.md)（PF 系列，PageIndex PI 遗留事项收口，2026-12-18 立项 / 2026-12-19 冻结：sidecar 存储回收（`storage_gc.py` 纯决策模块 + 重建自动回收被取代的派生 PDF 与上游 doc（D1）+ `delete()` 维持 PI D5 保留窗口与共享引用保护）、存量孤儿维护（`GET /maintenance/orphans` / `POST .../orphans/purge` + `pageindex_sync.py --purge-orphans`，D4 trash 备份可恢复，PF8 实测 docs=records=28）、`API_VERSION` 单一所有者、`_positive_int` 收敛、PI2 plan 勘误；审查修复 PF3.1–PF3.4 / PF4.1–PF4.2 / PF3.5 闭环；门控 PF7（1.7 MB MD 完整入 Hybrid 库 1164 chunks 无回滚）与 PF8（真实 sidecar 全项验收 + 门控回归 4 用例 passed）实测通过，验收清单 9/9；改 `scripts/pageindex/` 存储回收 / 维护端点或 `pageindex_sync.py --purge-orphans` 前先读，遗留见 [pageindex-sidecar-followups_backlog.md](docs/backlog/pageindex-sidecar-followups_backlog.md)）、[34_OCR_FOLLOWUPS_SPEC_frozen.md](docs/frozen/34_OCR_FOLLOWUPS_SPEC_frozen.md)（OF 系列，OCR 遗留候选收口，2026-12-19 立项 / 同日冻结：OF1 load 阶段 OCR 分批进度（`load_with_progress`）、OF2 Captioner 跳过 OCR 回填页图片（`skip_ocr_pages`）、OF3 降级文件汇总单列、OF4 `--retry-degraded` 补跑、OF5 文档回写、OF6 门控真实冒烟 3/3 passed（进度分批 / 降级补跑翻转 / Vision 调用 0），验收清单 7/7；改 `src/libs/ocr/`、`PdfLoader` OCR 链路、image_captioner 跳过逻辑或 `scripts/ingest.py` retry-degraded 前先读） |
-| [docs/specs/](docs/specs/) | 开发中规格：[AI_NATIVE_SDLC_SPEC.md](docs/specs/AI_NATIVE_SDLC_SPEC.md)（SD 系列，AI-Native SDLC 流程升级：CI 门、AI review、evals、定时闭环、过程度量、skill 单一来源；承接 ci-pipeline 提案。已交付：SD0 前置决策与 baseline 合入（main 已开分支保护，python / frontend 为 required checks）；SD1 CI 门（禁网 pytest + `check_redlines.py` 红线脚本 + CODEOWNERS，故意违规 PR 已实证拦截）；SD2 review 规则与自动 review 接入（验收进行中）；SD3a QA 用例与 pytest 对照补测；SD3b agent evals（判据与运行器 + `agent-evals.yml` + 基线校准 + test-file 保护 hook）；SD4 定时闭环（两个本机周度 automation：followups 扫描 / QA 离线回归，已 active）；SD5 过程度量基线；SD6 skill 单一来源 + per-task plan + PR 化；SD7 规格结构校验。收口计划：2026-11-23 SD4 第二次运行判定后收口（SD8），届时未满足的门控 / 可选项移入派生台账）、[LOCAL_WORKSPACE_RENAME_SPEC.md](docs/specs/LOCAL_WORKSPACE_RENAME_SPEC.md)（WR 系列，本地工作目录改名与环境修复：目录改名 Switchyard + canonical 路径重建 4 个 venv + SD4 automation / 测试基线修复 + 三 sidecar 分端验收，v0.2 可执行性修订 2026-12-01；D1 已批准，WR0–WR3 已于 2026-12-15 执行完成（目录改名 Switchyard + 4 个 venv 备份重建 + SD4 automation / 基线修复 + 三 sidecar 带鉴权健康检查通过；主 venv 禁网全量 pytest 3867/0/37/1 全绿、红线 0 违规），WR4 剩 SD4 下次调度（2026-12-22）观察，旧备份已授权清理）、[LOCAL_MULTI_AGENT_REVIEW_SPEC.md](docs/specs/LOCAL_MULTI_AGENT_REVIEW_SPEC.md)（LMR 系列，本地多 Agent 并行 Review：归因引擎按 commit `[任务ID]` 标签聚合成审查单位 → 每单位 detached worktree 快照中 `droid exec` 只读审查（`--auto medium` + `--only-tools` 白名单 + `--no-cloud-sync`）→ P0/P1 二次验证 → 三层报告落 `logs/reviews/`（跨运行稳定 ID + 裁决写回规格/派生台账）；LMR0–LMR5 已完成，LMR4 试运行 5 单位全 LGTM，v0.7 修复 PR #86 review 17 条发现，待冻结决策） |
-| [docs/analysis/](docs/analysis/) | 分析与规划：[MICROSERVICES_ANALYSIS.md](docs/analysis/MICROSERVICES_ANALYSIS.md)、[SIRCHMUNK_CAPABILITY_GAP_ANALYSIS.md](docs/analysis/SIRCHMUNK_CAPABILITY_GAP_ANALYSIS.md)、[SIRCHMUNK_WEBUI_CHAT_REUSE_ANALYSIS.md](docs/analysis/SIRCHMUNK_WEBUI_CHAT_REUSE_ANALYSIS.md)（WebUI/Chat 复用分析）、[WEBUI_PARITY_AUDIT.md](docs/analysis/WEBUI_PARITY_AUDIT.md)（Streamlit ↔ Web UI 七页双轨等价核验）、[STORAGE_SCALING_ANALYSIS.md](docs/analysis/STORAGE_SCALING_ANALYSIS.md)、[MCP_PROTOCOL_LAYER_ANALYSIS.md](docs/analysis/MCP_PROTOCOL_LAYER_ANALYSIS.md)（MCP 协议层 vs 官方 SDK 对比）、[process-metrics.md](docs/analysis/process-metrics.md)（过程度量基线）、[SIRCHMUNK_VS_HYBRID_BENCHMARK_REPORT.md](docs/analysis/SIRCHMUNK_VS_HYBRID_BENCHMARK_REPORT.md)（Sirchmunk vs Hybrid 生产对比基准报告：逐桶矩阵 / 检验 / 选档建议）、[longdoc-vs-hybrid-benchmark.md](docs/analysis/longdoc-vs-hybrid-benchmark.md)（LongDoc vs Hybrid 对比评测报告（LB）） |
-| [docs/backlog/](docs/backlog/) | 候选功能与待开发规格（文件命名固定带 `_backlog` 后缀）：[sirchmunk-extension-followups_backlog.md](docs/backlog/sirchmunk-extension-followups_backlog.md)（SX 规格遗留事项台账）、[pageindex-sidecar-followups_backlog.md](docs/backlog/pageindex-sidecar-followups_backlog.md)（PageIndex sidecar 遗留台账，33 号 PF 规格冻结遗留：已知限制 / 上游 issue 草稿 / 可选优化 / 运行注意）、[retrieval-trace-mining_backlog.md](docs/backlog/retrieval-trace-mining_backlog.md)（检索 Trace 挖掘管线提案，草案）、[retrieval-benchmark-webui_backlog.md](docs/backlog/retrieval-benchmark-webui_backlog.md)（检索性能 Benchmark 接入 Web UI Evaluation 提案，草案）、[ingestion-empty-content-guard_backlog.md](docs/backlog/ingestion-empty-content-guard_backlog.md)（摄取异常内容前置防护提案，已解决）、[ingestion-empty-text-chunk-guard_backlog.md](docs/backlog/ingestion-empty-text-chunk-guard_backlog.md)（摄取空文本 chunk 前置防护提案，已解决）、[team-multiuser-readiness_backlog.md](docs/backlog/team-multiuser-readiness_backlog.md)（团队化多用户共用改造提案，草案）等（webui-parity-followups 台账已晋升为 [10_STREAMLIT_RETIREMENT_SPEC_frozen.md](docs/frozen/10_STREAMLIT_RETIREMENT_SPEC_frozen.md)；ci-pipeline 提案已并入 [AI_NATIVE_SDLC_SPEC.md](docs/specs/AI_NATIVE_SDLC_SPEC.md) 并存档；pdf-scan-ocr-fallback 提案已晋升并冻结为 [21_PDF_SCAN_OCR_FALLBACK_SPEC_frozen.md](docs/frozen/21_PDF_SCAN_OCR_FALLBACK_SPEC_frozen.md)，遗留见 [ocr-followups_backlog_frozen.md](docs/frozen/ocr-followups_backlog_frozen.md)（台账 2026-12-19 归档）） |
-| [docs/reference/](docs/reference/) | 使用参考：[USAGE_GUIDE.md](docs/reference/USAGE_GUIDE.md)（速查手册）、[AI_NATIVE_SDLC_REFERENCE.md](docs/reference/AI_NATIVE_SDLC_REFERENCE.md)（AI-Native SDLC 参考手册：流程图 + 工具 / 文档准备清单）、[FUTURE_OPTIMIZATION_ROADMAP.md](docs/reference/FUTURE_OPTIMIZATION_ROADMAP.md)（优化路线图） |
+| [docs/frozen/](docs/frozen/) | 已冻结规格存档（只读）：已收口功能的设计、契约、验收标准与实测结论；编码前按 AGENTS.md「开发文档参考」映射选读 |
+| [docs/specs/](docs/specs/) | 开发中规格：已立项、正在执行的功能 |
+| [docs/analysis/](docs/analysis/) | 常驻分析：架构分析、能力对照、基准评测报告等判断性文档 |
+| [docs/backlog/](docs/backlog/) | 候选提案与遗留台账：有想法但未立项排期的功能 |
+| [docs/reference/](docs/reference/) | 使用参考：[USAGE_GUIDE](docs/reference/USAGE_GUIDE.md) 速查手册、SDLC 参考手册、优化路线图 |
 
 ---
 
@@ -27,9 +35,9 @@
 
 ### 这个项目是什么
 
-本项目将 RAG 面试中最常见的核心环节——**检索（Hybrid Search + Rerank）**、**多模态视觉处理（Image Captioning）**、**RAG 评估（Ragas + Custom）**、**生成（LLM Response）**——以及当下热门的应用协议 **MCP（Model Context Protocol）** 串联为一个完整的、可运行的工程项目。
+本项目将 RAG 系统的核心环节——**文档摄取（PDF / Markdown / Office 多格式）**、**检索（Hybrid Search + Rerank）**、**多模态视觉处理（Image Captioning）**、**RAG 评估（Ragas + Custom）**、**生成（LLM Response）**——以及当下热门的应用协议 **MCP（Model Context Protocol）** 串联为一个完整的、可运行的工程项目。
 
-**项目的一大亮点是极易适配到你自己的业务中**。得益于全链路可插拔架构，你可以快速将它结合到自己已有的项目里，无论你的背景和需求如何，都能找到适合自己的使用方式。具体的使用策略会在后文 [谁适合用这个项目 & 怎么用](#-谁适合用这个项目--怎么用) 中详细展开。
+**项目的一大亮点是极易适配到你自己的业务中**。得益于全链路可插拔架构，你可以快速将它结合到自己已有的项目里，无论你的背景和需求如何，都能找到适合自己的使用方式。
 
 ### 不只是项目，更是一整套思路
 
@@ -40,7 +48,7 @@
 - 如何用 **Skill** 进行自动化测试、打包、环境配置
 - 如何基于可插拔架构进行扩展（比如扩展到 Agent）
 
-**学会了思路，你可以自己做全新的项目和扩展**。以上每一步的具体做法、设计思路，在笔记中都有对应的视频讲解，建议配合观看。
+**学会了思路，你可以自己做全新的项目和扩展**。以上每一步的具体做法与设计思路，都可以在仓库的规格文档、Skill 定义与开发文档谱系中找到完整实例。
 
 ### 核心能力一览
 
@@ -52,7 +60,7 @@
 | **Web UI** | FastAPI + Next 静态导出，单端口托管（主界面） | Chat（多轮对话 + 有据回答）+ 七个管理页：Overview / Data Browser / Ingestion Manager / Ingestion Traces / Query Traces / Evaluation / Query Playground |
 | **Evaluation** | Ragas + Custom 评估体系 | 支持 golden test set 回归测试，拒绝"凭感觉"调优 |
 | **Observability** | 全链路白盒化追踪 | Ingestion 与 Query 两条链路的每一个中间状态透明可见 |
-| **Skill 驱动全流程** | 从编写到测试、打包、配置一键完成 | auto-builder / qa-tester / package / setup 等 Skill 覆盖完整开发生命周期（笔记中每个 Skill 的使用和设计思路均有讲解，请参考配套视频） |
+| **Skill 驱动全流程** | 从编写到测试、打包、配置一键完成 | auto-builder / qa-tester / package / setup 等 Skill 覆盖完整开发生命周期，Skill 定义与规格文档均随仓库提供 |
 
 ### 技术亮点
 
@@ -68,7 +76,7 @@
 
 **🧪 三层测试体系**：Unit / Integration / E2E 分层测试，覆盖独立模块逻辑、模块间交互、完整链路（MCP Client / Web UI）。
 
-**🤖 Skill 驱动全流程**：内置 auto-builder（自动编码）、qa-tester（自动测试）、package（清理打包）、setup（一键配置）等 Agent Skill，覆盖从代码编写到测试、打包、部署的完整开发生命周期。每个 Skill 的使用方法和设计思路在笔记的项目部分均有讲解视频，可参考学习。
+**🤖 Skill 驱动全流程**：内置 auto-builder（自动编码）、qa-tester（自动测试）、package（清理打包）、setup（一键配置）等 Agent Skill，覆盖从代码编写到测试、打包、部署的完整开发生命周期。
 
 > 📖 详细架构设计、模块说明和任务排期请参阅 [docs/frozen/01_DEV_SPEC_frozen.md](docs/frozen/01_DEV_SPEC_frozen.md)（全部开发文档索引见 [docs/MOC.md](docs/MOC.md)）
 
@@ -82,27 +90,26 @@
 
 - 始终只有 **1 个 commit**，包含项目的最新完整代码
 - **适合人群**：
-  - 想要快速体验项目完整功能的同学
-  - 时间紧迫，想要快速拿到一个项目去面试、跳过中间开发过程的同学
-  - 想要直接在该项目基础上做二次扩展的同学
+  - 想要快速体验项目完整功能的用户
+  - 时间紧迫，想直接拿到完整项目上手使用或二次扩展的用户
 - **使用方式**：克隆后直接运行 Setup Skill 即可体验
 
 ### `dev` — 保留完整开发记录
 
 - 代码与 `main` 完全一致，但保留了完整的 commit 历史
 - 记录了从零开始逐步构建的每一步过程，包含大量中间节点
-- **适合人群**：想了解项目是如何一步步从零搭建起来的同学，可以通过 commit 历史回溯开发思路
+- **适合人群**：想了解项目是如何一步步从零搭建起来的用户，可以通过 commit 历史回溯开发思路
 
 ### `clean-start` — 干净起点，从零开始
 
 - 仅包含工程骨架（Agent Skills + DEV_SPEC），所有任务进度清零
 - 保留了完整的 Skill 配置，可以使用 Agent 辅助开发
 - **适合人群**：
-  - 时间充分、想要从头开发的同学（**强烈建议**）
-  - 想要体验完整工作流的同学：写 Spec → 拆任务 → 写代码 → 写测试 → 迭代优化
+  - 时间充分、想要从头完整开发一遍的用户（**强烈建议**）
+  - 想要体验完整工作流的用户：写 Spec → 拆任务 → 写代码 → 写测试 → 迭代优化
   - 甚至可以基于自己的理解重新设计架构，用自己的思路实现，深度理解每一个模块
-  - 使用我们讲的所有对应思路（Spec 驱动开发、测试先行、可插拔架构等）来完成整个项目
-- **核心理念**：整个项目的代码编写是 **让 AI 基于 DEV_SPEC 来自动完成的**，你自己不需要手写代码。AI 通过 Skill 读取 Spec 中的任务定义、架构设计和接口规范，自动生成符合规格的代码。这个思路请参考笔记对应视频讲解：**5.1 项目 Skills 使用：如何让 AI 使用 Skill 遵循 DEV_SPEC 完成代码**。
+  - 运用这套思路（Spec 驱动开发、测试先行、可插拔架构等）来完成整个项目
+- **核心理念**：整个项目的代码编写是 **让 AI 基于 DEV_SPEC 来自动完成的**，你自己不需要手写代码。AI 通过 Skill 读取 Spec 中的任务定义、架构设计和接口规范，自动生成符合规格的代码。完整的工作流定义见仓库内的 auto-builder / docs-governance 等 Skill 与 [docs/frozen/01_DEV_SPEC_frozen.md](docs/frozen/01_DEV_SPEC_frozen.md)。
 
 ---
 
@@ -126,8 +133,6 @@ setup
 ```
 
 Agent 会自动引导你完成全部配置流程。
-
-> 💡 如果不熟悉 Skill 的使用方式，请观看配套笔记中的 **Setup Skill 使用讲解视频**。
 
 ---
 
@@ -181,7 +186,7 @@ python scripts/ingest.py --path data/documents/ --collection default --force
 python scripts/ingest.py --path data/documents/ -v
 ```
 
-**支持格式**：`.pdf` 开箱即用；`.md` / `.markdown` 走 MarkdownLoader（Obsidian 语法感知：frontmatter / tags / wikilinks / 笔记嵌入，图片引用落盘图片索引）；`.docx` / `.pptx` / `.xlsx` / `.html` 走 markitdown，需额外安装可选依赖 `pip install '.[ingest-formats]'`（未安装时这些文件在 load 阶段失败并给出安装提示）。摄取 Obsidian 库时，`.obsidian/`、`.trash/`、`templates/` 目录默认被排除（`ingestion.source_filters` 可定制，见 [04_INGESTION_ROBUSTNESS_SPEC_frozen.md](docs/frozen/04_INGESTION_ROBUSTNESS_SPEC_frozen.md) 3.8，承接自 OBSIDIAN_RAG_SPEC_backlog M1/M2（该提案已删除，原文见 git 历史））。
+**支持格式**：`.pdf` 开箱即用；`.md` / `.markdown` 走 MarkdownLoader（Obsidian 语法感知：frontmatter / tags / wikilinks / 笔记嵌入，图片引用落盘图片索引）；`.docx` / `.pptx` / `.xlsx` / `.html` 走 markitdown，需额外安装可选依赖 `pip install '.[ingest-formats]'`（未安装时这些文件在 load 阶段失败并给出安装提示）。摄取 Obsidian 库时，`.obsidian/`、`.trash/`、`templates/` 目录默认被排除（`ingestion.source_filters` 可定制，见 [04_INGESTION_ROBUSTNESS_SPEC_frozen.md](docs/frozen/04_INGESTION_ROBUSTNESS_SPEC_frozen.md) 3.8）。
 
 **增量与版本替换**：按 `(source_path, collection)` 判定，同一文件可分别摄取到不同 collection；文件内容变更后重摄取会先清理旧版本的 chunk / BM25 / 图片，不留残留。
 
@@ -220,13 +225,13 @@ Server 通过 stdin/stdout 收发 JSON-RPC（MCP 2025-06-18），暴露三个 to
 
 ### 5.1 Agentic 检索（sidecar，可选）
 
-`agentic_search` 工具把查询转发给独立进程中的 [sirchmunk](https://github.com/modelscope/sirchmunk)（无索引 Agentic 检索：rg/rga 词法召回 + LLM 迭代探索），与 Dense + BM25 主链路互补，不替换它。sirchmunk 装在独立 venv 里，主项目 venv 永远不 import 它，只通过 HTTP 调用 `POST /api/v1/search`。完整设计与注意事项见 [`docs/frozen/03_SIRCHMUNK_INTEGRATION_SPEC_frozen.md`](docs/frozen/03_SIRCHMUNK_INTEGRATION_SPEC_frozen.md)。
+`agentic_search` 工具把查询转发给独立进程中的 [sirchmunk](https://github.com/modelscope/sirchmunk)（无索引 Agentic 检索：rg/rga 词法召回 + LLM 迭代探索），与 Dense + BM25 主链路互补，不替换它。红线：sirchmunk 装在独立 venv，主项目 venv 永不 import 它，只通过 HTTP 调用。完整设计见 [03_SIRCHMUNK_INTEGRATION_SPEC_frozen.md](docs/frozen/03_SIRCHMUNK_INTEGRATION_SPEC_frozen.md)。
 
 **启动 sidecar**
 
 ```bash
 brew install ripgrep ripgrep-all                     # 必须预装 rg / rga（否则 sirchmunk 会自行从 GitHub 下载）
-bash scripts/sirchmunk/setup_venv.sh                 # 独立 venv + 锁定上游 commit b314e11
+bash scripts/sirchmunk/setup_venv.sh                 # 独立 venv + 锁定上游 commit
 cp scripts/sirchmunk/env.example .env-sirchmunk      # 填入 LLM_API_KEY / SIRCHMUNK_API_TOKEN 等
 bash scripts/sirchmunk/start_sidecar.sh              # 绑定 127.0.0.1:8584 + Bearer 鉴权
 bash scripts/sirchmunk/preflight.sh                  # 健康检查：rg / rga / /api/v1/search/status
@@ -242,45 +247,13 @@ agentic_search:
   base_url: http://127.0.0.1:8584
   api_token: ${SIRCHMUNK_API_TOKEN}   # 与 sidecar 使用同一 token
   mode: FAST                          # DEEP 单次可达数十秒，需同时设置 allow_deep: true
-  allowed_roots: [./data/documents, ./data/uploads]   # enabled 时必须非空；uploads 为 Web UI 上传目录（AR1）
+  allowed_roots: [./data/documents, ./data/uploads]   # enabled 时必须非空
   denied_substrings: [.env, .git, data/db]
 ```
 
-**白名单与隐私（AR 系列）**：`./data/uploads`（Web UI 上传目录）默认在白名单内——agentic 检索可覆盖上传文件，命中内容会经 sidecar 发给外部 LLM，不需要就从 `allowed_roots` 移除；进程入口会自动预建 `data/` 下的白名单根，白名单相对根与数据路径按「项目根」解析（环境变量 `RAG_PROJECT_ROOT` 优先、否则按代码位置推导），可从任意目录启动；Web UI 删除文档时，上传目录内的源文件在无其他 collection 引用时会一并删除（响应 `source_file_removed`）。collection 隔离（AC 系列）：带 `collection` 的 agentic 检索把检索起点收窄到该 collection 的摄取历史文件集（收窄检索起点与引用，不是安全边界，答案文本仍按不可信处理）；同名上传被摄取历史引用且内容不同时 `POST /uploads` 返回 409 `upload_name_in_use`。详见 [USAGE_GUIDE 4.4](docs/reference/USAGE_GUIDE.md)。
+**安全与隐私**：`allowed_roots` 白名单由 PathGuard 强制（调用前校验，越权返回 `-32602`；调用后丢弃白名单外的证据），但 `paths` 参数本身不是安全边界（sidecar 的 `file_read` 可读任意绝对路径）。sidecar 只应监听 127.0.0.1 并始终开启 Bearer 鉴权；不可达时工具返回友好错误，不影响其他工具。注意 `./data/uploads`（Web UI 上传目录）默认在白名单内，命中内容会经 sidecar 发给外部 LLM，不需要就从 `allowed_roots` 移除。工具参数支持 `query` / `mode` / `paths` / `collection`（按摄取历史定界检索起点）/ `top_k`，详见 [USAGE_GUIDE 4.4](docs/reference/USAGE_GUIDE.md#44-主项目配置)。
 
-**工具参数**：`query`（必填）、`mode`（FAST / DEEP）、`paths`（可选，缺省为 `allowed_roots`）、`collection`（可选，与 `paths` 互斥：按摄取历史把检索起点定界到该 collection 的文件集，返回的证据与引用文件同样限定在定界集内，空集零证据返回——AC 系列）、`top_k`。返回带出处的答案与证据片段；证据不含页码（`page` 恒为空）。
-
-**安全边界**：sirchmunk 的 `paths` 参数本身不是安全边界（其 ReAct `file_read` 可读任意绝对路径）。本项目用 PathGuard 做两层防护：调用前校验 `paths`，越出白名单或命中 `denied_substrings` 直接返回 `-32602`；调用后丢弃白名单外的证据。sidecar 只应监听 127.0.0.1，并始终开启 Bearer 鉴权。sidecar 不可达时工具返回 `isError: true` 的友好提示，不影响其他工具。
-
-**旁路对比**：`python scripts/sirchmunk/compare.py --base-url http://127.0.0.1:8584 --token "$SIRCHMUNK_API_TOKEN" --repo-root .` 用 `tests/fixtures/agentic/golden_questions.json` 逐条调用 sidecar，输出命中文件、耗时与 Token 用量表（真实 LLM 调用，产生费用）。
-
-**Agentic 第三路（HybridSearch 可选路由，S2，默认关闭）**：除独立 MCP 工具外，agentic 检索还可作为 HybridSearch 的可选第三路（Dense + BM25 + RRF + Rerank 主链路之外按条件触发）。`agentic_search.enabled` 默认为 `false`，关闭或未触发时与基线行为完全一致。关键配置（`config/settings.yaml` → `agentic_search` 节）：
-
-- `trigger`：第三路触发策略——`tool_only`（默认，永不自动触发，只由 MCP 工具显式调用）/ `fallback`（主路信号不足时触发）/ `always`（仅实验/评估）；
-- `trigger_score_threshold` / `trigger_min_results`：fallback 判定阈值（0.5 为未校准占位值，须在独立校准集上标定，禁止用评估 golden set 调参）；
-- `mode` / `allow_deep` / `timeout_s` / `allowed_roots` / `denied_substrings`：与 MCP 工具共用，PathGuard fail-closed 同样适用（越权路径保留原 snippet 不抛错）。
-
-CLI 用法：
-
-```bash
-# 查询时启用第三路并打印中间结果（触发状态/证据文件/Token/耗时）；
-# enabled=false 时退出码 2 并提示改 config/settings.yaml
-python scripts/query.py --query "如何配置 Azure？" --agentic --verbose
-
-# 评估 A/B：hybrid（基线）/ agentic（纯第三路）/ hybrid+agentic（第三路注入 HybridSearch）
-# source 级 hit/MRR（基于 expected_sources）与 chunk 级指标并列不混算，报告含延迟/Token 列
-python scripts/evaluate.py --retrieval-mode hybrid+agentic --agentic-trigger always
-```
-
-**Dashboard 展示**：Query 追踪页基于 trace 的 `agentic_search` 阶段动态渲染（模式/Token/调用次数/证据文件列表），未启用时自然隐藏；系统总览页配置卡显示 agentic 开关与 backend。
-
-**在线检索页（S4）**：Dashboard 导航「检索」分组 → 「在线检索」提供三模式在线查询，不写代码、不敲 CLI 也能检索。Normal / Fast / Deep 三个模式按钮默认选中 Normal；门控严格遵守 settings——Fast 需 `agentic_search.enabled: true`（否则置灰并悬停提示开启方法与 sidecar 启动），Deep 另需 `allow_deep: true`；collection 输入仅 Normal 模式显示，Deep 检索时提示「可能需要数十秒」。结果区共有 Markdown 答案与引用表（来源/页码/分数），Fast/Deep 额外展示 Agentic 答案、模式、Token、LLM 调用次数、耗时与证据文件；sidecar 不可用或参数非法以页面错误提示友好展示。每次检索自动写入 trace，可到「Query 追踪」页查看各阶段耗时。
-
-**安全边界与默认关闭**：第三路复用 PathGuard fail-closed 防护，且 `enabled: false` 为默认口径——G0 终裁结论是本仓库自指语料上裸 rg 6/6 严格优于 sidecar，故 agentic 路默认不参与检索；是否启用由真实语料场景决定。真实 sidecar 的相关测试永不自动运行，须显式 `RAG_AGENTIC_INTEGRATION=1` 门控（见第 8 节）。
-
-**知识簇复用与演化（SX4 / KE，默认关闭）**：sidecar 还支持知识簇复用（`SIRCHMUNK_ENABLE_CLUSTER_REUSE`，FAST 同题复用约 30 ms、0 token，改写命中取决于已存簇的语义近似度）与知识演化（`SIRCHMUNK_ENABLE_KNOWLEDGE_EVOLUTION`，经 sidecar venv 内 `evolve_launcher.py` 启动，仍为同一上游 ASGI 应用）。KE2 成对实验（675,979 token）结论：**演化未带来改写复用收益**（reword 复用命中 6/12 vs 关闭臂 6/12，Phase1 合并机制生效但未增加覆盖），两者默认均保持关闭；开启方式、实测边界与 Chat 副作用见 [USAGE_GUIDE 4.3](docs/reference/USAGE_GUIDE.md#43-配置环境变量)，完整裁决见 [KE 规格](docs/frozen/13_SIRCHMUNK_KNOWLEDGE_EVOLUTION_SPEC_frozen.md)。
-
-**预编译与实验工具（SX3 / KE0–KE2）**：`scripts/sirchmunk/compile.sh` 可把 `README.md docs` 预编译成文档树与知识簇（SX3.2 实测本仓库自指语料无命中收益）；`corpus_snapshot.sh` 生成同 commit 逐字节可复现的不可变语料快照，`ke2_experiment.py` 为复用/演化成对实验 runner（门控运行，结果归档 `scripts/sirchmunk/ke2_results.{md,json}`），重启演化实验前先读 [KE 规格](docs/frozen/13_SIRCHMUNK_KNOWLEDGE_EVOLUTION_SPEC_frozen.md)。
+**更多能力（默认关闭）**：HybridSearch 第三路触发（`trigger: tool_only / fallback / always`，`enabled: false` 为默认口径——基准评测结论是本仓库自指语料上主链路严格优于 sidecar）、CLI A/B 评估（`scripts/evaluate.py --retrieval-mode hybrid+agentic`）、旁路对比脚本（`scripts/sirchmunk/compare.py`，真实 LLM 调用产生费用）、知识簇复用与演化（KE 实测无改写复用收益，默认关闭）、预编译工具（`scripts/sirchmunk/compile.sh`）。开启方式与实测边界见 [USAGE_GUIDE 4.3](docs/reference/USAGE_GUIDE.md#43-配置环境变量)、[05_SIRCHMUNK_EXTENSION_SPEC_frozen.md](docs/frozen/05_SIRCHMUNK_EXTENSION_SPEC_frozen.md) 与 [13_SIRCHMUNK_KNOWLEDGE_EVOLUTION_SPEC_frozen.md](docs/frozen/13_SIRCHMUNK_KNOWLEDGE_EVOLUTION_SPEC_frozen.md)。
 
 ### 6. 启动 Web UI（主界面）
 
@@ -294,7 +267,7 @@ python scripts/start_api.py --serve-ui     # http://127.0.0.1:8600
 
 | 页面 | 功能 |
 |------|------|
-| Query Playground | 三模式在线查询：Normal / Fast / Deep（agentic，默认关闭）、引用与 agentic 指标（Deep 无实时进度日志） |
+| Query Playground | 三模式在线查询：Normal / Fast / Deep（agentic，默认关闭）、引用与 agentic 指标 |
 | Overview | 组件配置卡片 + 数据资产统计 + 最近 trace 健康状态 |
 | Data Browser | 文档/Chunk/图片浏览（集合筛选、关键词搜索、分页、带确认的删除） |
 | Ingestion Manager | 上传文件 → 后台摄取任务（实时进度，刷新可恢复）、删除文档 |
@@ -305,9 +278,12 @@ python scripts/start_api.py --serve-ui     # http://127.0.0.1:8600
 - 非 loopback 访问须设环境变量 `RAG_API_TOKEN`（独立于 `SIRCHMUNK_API_TOKEN`）；前端开发模式、`api:`/`chat:` 配置、WS 帧协议、REST 路由索引、Playwright e2e 命令见 [docs/reference/USAGE_GUIDE.md 第 10 章](docs/reference/USAGE_GUIDE.md#10-web-ui-与-chat)。
 - `start_api.py` 默认不托管 sidecar：用 agentic 检索时先手动 `bash scripts/sirchmunk/start_sidecar.sh`，或加 `--manage-sidecar` 由启动器自动托管**全部已启用的 sidecar**（Sirchmunk / PageIndex / OCR，拉起 / 等健康 / 退出回收；`--sidecars` 可只托管子集）。
 
-**Longdoc 树检索（PI 系列，默认关闭）**：Chat 的第五种检索模式，面向「哪一节讲 X」「跨章节归纳」类长文档问题——文档在独立 venv 的本机 PageIndex sidecar（`127.0.0.1:8585` + Bearer）中建树索引，检索时沿树选节点返回**章节 · 行号（MD）/ 页码（PDF）级引用**，答案仍由本项目生成。代价：单次检索数十秒 + ~8K token（PI0.6 实测），建树一次性 ~200–330K token / 篇。开启三步：`bash scripts/pageindex/setup_venv.sh` 建 sidecar venv（系统需 pandoc 与 Chrome/Chromium）→ `cp scripts/pageindex/env.example .env-pageindex` 填 token 与 LLM 端点后 `bash scripts/pageindex/start_sidecar.sh` → `config/settings.yaml` 设 `tree_search.enabled: true` 并运行 `python scripts/pageindex_sync.py` 对账同步索引。**隐私注意**：同步（建树）会把该文档全文发给 sidecar 配置的 LLM 一次，检索时树结构与选中节点原文也会外发；默认关闭，启用即视为接受。完整步骤、运维与门控冒烟见 [USAGE_GUIDE 第 12 章](docs/reference/USAGE_GUIDE.md#12-longdoc-检索模式pageindex-sidecar)，设计与裁决见 [PAGEINDEX_TREE_RETRIEVAL_SPEC.md](docs/frozen/19_PAGEINDEX_TREE_RETRIEVAL_SPEC_frozen.md)。
+**可选 sidecar 能力（默认关闭）**：
 
-**扫描件 PDF OCR 兜底（OCR 系列，默认关闭）**：扫描件 PDF（无文本层的页）经现有管线抽取为空文本、检索完全不可召回；开启 `ingestion.ocr.enabled` 后，满足空页触发条件的页被发给独立 venv 的本机 PaddleOCR sidecar（`127.0.0.1:8586` + Bearer）逐页识别并回填纯文本，再照常进入摄取管线（下游零改动），文本层正常的页零额外开销。推理完全在本机完成、内容不出本机；sidecar 不可用时默认降级告警不阻塞摄取（`on_error: fail` 可切严格模式）。开启三步：`bash scripts/ocr/setup_venv.sh` 建 sidecar venv → 配置 `OCR_API_TOKEN` 后 `bash scripts/ocr/start_sidecar.sh` → `config/settings.yaml` 设 `ingestion.ocr.enabled: true`。完整步骤、配置与门控冒烟见 [USAGE_GUIDE 第 14 章](docs/reference/USAGE_GUIDE.md#14-扫描件-pdf-ocr-兜底paddleocr-sidecar)，设计与裁决见 [21_PDF_SCAN_OCR_FALLBACK_SPEC_frozen.md](docs/frozen/21_PDF_SCAN_OCR_FALLBACK_SPEC_frozen.md)。
+| 能力 | 用途 | 开启三步 | 文档 |
+|------|------|----------|------|
+| Longdoc 树检索（PI 系列） | 长文档「哪一节讲 X / 跨章节归纳」类问题，返回章节·行号（MD）/ 页码（PDF）级引用；单次检索数十秒 + ~8K token，建树 ~200–330K token / 篇。**隐私**：启用即视为接受文档内容外发给 sidecar 配置的 LLM（建树发全文一次，检索外发树结构与选中节点原文） | `bash scripts/pageindex/setup_venv.sh`（需 pandoc + Chrome/Chromium）→ `cp scripts/pageindex/env.example .env-pageindex` 填 `PAGEINDEX_API_TOKEN`（自定随机值，须与 `tree_search.api_token` 一致）与 LLM 端点/密钥后 `start_sidecar.sh` → `tree_search.enabled: true` + `python scripts/pageindex_sync.py` | [USAGE_GUIDE 第 12 章](docs/reference/USAGE_GUIDE.md#12-longdoc-检索模式pageindex-sidecar)、[PI 规格](docs/frozen/19_PAGEINDEX_TREE_RETRIEVAL_SPEC_frozen.md) |
+| 扫描件 PDF OCR 兜底（OCR 系列） | 无文本层的 PDF 页逐页 OCR 回填纯文本后照常进摄取管线（PaddleOCR 本机 sidecar，推理不出本机、内容不出本机；sidecar 不可用默认降级告警不阻塞） | `bash scripts/ocr/setup_venv.sh` → 配置 `OCR_API_TOKEN` 后 `start_sidecar.sh` → `ingestion.ocr.enabled: true` | [USAGE_GUIDE 第 14 章](docs/reference/USAGE_GUIDE.md#14-扫描件-pdf-ocr-兜底paddleocr-sidecar)、[OCR 规格](docs/frozen/21_PDF_SCAN_OCR_FALLBACK_SPEC_frozen.md) |
 
 ### 7. 运行评估
 
