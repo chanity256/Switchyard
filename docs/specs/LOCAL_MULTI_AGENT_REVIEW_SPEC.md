@@ -2,7 +2,7 @@
 
 # 本地多 Agent 并行 Review 规格 (LOCAL_MULTI_AGENT_REVIEW_SPEC)
 
-> **版本**：0.5 — LMR4 执行层勘误两轮：`--auto low` → `--auto medium`（2026-12-20，见 §10 / §3.4）；变更记录见第 10 章
+> **版本**：0.6 — LMR5 回写收口（2026-12-20，LMR0–LMR5 全部完成，待冻结决策）；变更记录见第 10 章
 >
 > **起源与决策依据**：会话内拍板，**跳过提案**（2026-12-19 会话：用户核对 CI review 与本地 `/review` 的流水线深度差异后，决定以本地逐任务并行 review 补 CI shallow 之短；决策依据见第 1、2 章，原文见 git 历史外的会话记录）。v0.2 的四项裁决（审查单位按任务聚合、仅 P0/P1 二次验证、冻结系列裁决落点、A+B+C 全量修订）同日经用户拍板。review 纪律锚点：根目录 [REVIEW.md](../../REVIEW.md)（三遍扫、P0–P3、最多 5 条 P3）与 [AI_NATIVE_SDLC_SPEC.md](AI_NATIVE_SDLC_SPEC.md) SD2（review 为建议性、P0/P1 必须修复或写明不修理由后才能合并）；本规格只引用其条目名，不复述 checklist 措辞（`tests/unit/test_review_guidelines.py` 锁定 REVIEW.md 与 `.factory/skills/review-guidelines/SKILL.md` 逐字一致，转述有漂移风险）。
 >
@@ -232,7 +232,7 @@ rex run -s "$sess" -c "$REPO" --label "<任务ID>" --focus=false --json \
 | LMR2 | 编排器 + worker（rex / subprocess runner） | 先写 `.agents/plans/LMR2.md`；fake runner 单测全绿；真实 rex 起 1 个单位 → worker 运行 → `exit.json` 判完成 → 快照清理，人工冒烟通过 | 代码完成（2026-12-19，worker/run/模型解析交付；`test_review_commits.py` 56 例全绿，全量禁网回归 4143 passed / 44 skipped / 1 xfailed，红线检查 0 违规；真实 rex/droid 冒烟为门控项未执行，待人工触发，步骤见 `.agents/plans/LMR2.md` Verification 同源交接记录） |
 | LMR3 | 验证遍 + 报告聚合器 | 先写 `.agents/plans/LMR3.md`；§4 聚合与验证合并单测全绿；report.md 含运行信息 / 总览表（含失败类状态）/ 稳定 ID / rule_source / 验证状态 / 附录 | 已完成（2026-12-19，`report` 子命令 + 17 例新增单测全绿，全量禁网回归 4131 passed / 0 failed，实现细化见 plan Deviations） |
 | LMR4 | OF 实例端到端试运行（花 token，人工触发） | dry-run 与 LMR0 推演一致并经人确认 → ≤4 并发实跑 5 个单位（含 P0/P1 验证）→ report.md 产出 → 裁决逐条写入第 9 章，需修复项另开 backlog 提案（D10）；不写回已冻结的 34 号 | 已完成（2026-12-20，记录见 §9；执行层勘误两轮见 §10 v0.4/v0.5） |
-| LMR5 | 回写与收口准备 | §7 回写清单逐项核对；全量禁网 pytest 全绿；`check_redlines.py` 0 违规；`git worktree list` 无残留 | 待开始 |
+| LMR5 | 回写与收口准备 | §7 回写清单逐项核对；全量禁网 pytest 全绿；`check_redlines.py` 0 违规；`git worktree list` 无残留 | 已完成（2026-12-20，USAGE_GUIDE 第 16 章；回归 4160 passed / 44 skipped / 1 xfailed，红线 0，快照无残留） |
 
 依赖顺序：LMR0 → LMR1 → LMR2 → LMR3 → LMR4 → LMR5（LMR2/LMR3 可在 LMR1 后并行）。LMR4 的范围参数：OF 尚未合入时 `--range fork/main..fork/feat/of-ocr-followups`；已合入时 `--range <OF 合并 commit>^1..<OF 合并 commit>^2`。
 
@@ -250,13 +250,13 @@ rex run -s "$sess" -c "$REPO" --label "<任务ID>" --focus=false --json \
 
 ## 6. 验收清单
 
-- [ ] `--dry-run` 对 LMR4 范围输出的审查单位清单与 LMR0 手工推演一致（含已排除、未归属、待指派分区）
-- [ ] 归因引擎、编排器与 worker（fake）、验证合并与聚合器离线单测全绿，零网络零真实模型
-- [ ] LMR4 端到端：并发实跑完成，每个单位在独立快照中运行，产出单一 report.md，格式符合 §3.5
-- [ ] 失败、超时、解析失败的单位在总览表中可见，不静默缺失
-- [ ] 裁决记录写入第 9 章，P0/P1 发现均已修复或写明不修理由（SD2 纪律）；需修复项已有 backlog 提案
-- [ ] 报告与中间产物全部位于 `logs/reviews/`；`git worktree list` 无残留；实现分支 `git status` 干净（不误入库）
-- [ ] 全量禁网 pytest 全绿、红线检查 0 违规、文档守卫全绿
+- [x] `--dry-run` 对 LMR4 范围输出的审查单位清单与 LMR0 手工推演一致（含已排除、未归属、待指派分区）（2026-12-20 实测一致）
+- [x] 归因引擎、编排器与 worker（fake）、验证合并与聚合器离线单测全绿，零网络零真实模型（`test_review_commits.py` 73 例全绿）
+- [x] LMR4 端到端：并发实跑完成，每个单位在独立快照中运行，产出单一 report.md，格式符合 §3.5（run `20261220-093120`，OF4/OF6 经 `--retry-failed` 重跑后 5/5 完成）
+- [x] 失败、超时、解析失败的单位在总览表中可见，不静默缺失（首跑 5×权限中止、二跑 OF4 超时均如实落 manifest/总览并经重跑闭环）
+- [x] 裁决记录写入第 9 章，P0/P1 发现均已修复或写明不修理由（SD2 纪律）；需修复项已有 backlog 提案（P0/P1 为零；14 条 P2/P3 全部 fix-now 落 [ocr-review-followups_backlog.md](../backlog/ocr-review-followups_backlog.md)）
+- [x] 报告与中间产物全部位于 `logs/reviews/`；`git worktree list` 无残留；实现分支 `git status` 干净（不误入库）
+- [x] 全量禁网 pytest 全绿、红线检查 0 违规、文档守卫全绿（2026-12-20：4160 passed / 44 skipped / 1 xfailed；红线 0；`test_docs_links.py` 2 passed）
 
 ## 7. 实现合入后的回写清单
 
@@ -295,6 +295,10 @@ rex run -s "$sess" -c "$REPO" --label "<任务ID>" --focus=false --json \
 
 ## 10. 变更记录
 
+- **v0.6（2026-12-20）**：LMR5 回写收口。
+  - `USAGE_GUIDE.md` 新增第 16 章「本地并行 Review」（plan dry-run → run/retry-failed → report；只读纪律、成本门控、裁决流与台账路由）。
+  - 验收清单 7/7 勾选（§6）；§7 回写清单核对完成（MOC/README 立项时已同步；台账已登记；`ingest.py` 双登记不涉及；冻结编号留待冻结时分配）。
+  - 全量禁网回归 4160 passed / 44 skipped / 1 xfailed、红线 0 违规、文档守卫全绿。任务表 LMR0–LMR5 全部完成，规格待冻结决策。
 - **v0.5（2026-12-20）**：LMR4 二次实测勘误（run `20261220-093120`，`--auto low`）。
   - 勘误：`--auto low` → `--auto medium`。实测：low 下 OF1–OF4 正常执行（OF4 为真实超时，非权限问题），OF6 因一条复合只读命令（`rg -A40 ... | head -80 && echo ... && rg ...`）被权限门拒绝而触发 droid 中止——low 档位无法静态判定复合命令只读。medium（允许可逆命令）放行复合命令；工具白名单不含编辑类工具，只读纪律不变（§3.4 同步）。
   - OF4 真实超时（558 diff 行，跑满 1200 s 被 kill）：重跑时 `--timeout` 提至 2400。
