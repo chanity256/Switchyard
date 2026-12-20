@@ -1,0 +1,224 @@
+"""ORF5（OCR_REVIEW_FOLLOWUPS_SPEC §3.2 / §4.1）：OF6 门控①③判定纯函数离线用例。
+
+判定函数定义在 ``tests/e2e/test_ocr_integration.py``（门控用例内联使用），此处
+以离线方式锁定五种关键情形：零触发 → skip、触发无事件 → fail、JSON 损坏 →
+fail、ocr_pages 非空但 on_ocr_pages 为空 → fail、正常 → pass；另覆盖记录缺失 /
+未知版本 / 分批不完整 / 跳过计数不符 / 非 OCR 页图片未描述等收紧分支。
+零网络、零真实模型。
+"""
+
+from __future__ import annotations
+
+from tests.e2e.test_ocr_integration import (
+    VERDICT_FAIL,
+    VERDICT_PASS,
+    VERDICT_SKIP,
+    decode_record_images,
+    judge_captioner_ocr_skip,
+    judge_load_progress,
+)
+
+# ---------------------------------------------------------------------------
+# 门控① judge_load_progress（R-OF6-02，D2 方案 A）
+# ---------------------------------------------------------------------------
+
+
+def test_progress_zero_trigger_skips_with_sample_reason():
+    """零 OCR 触发页（parser_version=PdfLoader）→ skip，写明样本前提原因。"""
+    verdict, reason = judge_load_progress("PdfLoader", [])
+    assert verdict == VERDICT_SKIP
+    assert "样本前提" in reason
+    assert "PdfLoader" in reason
+
+
+def test_progress_triggered_without_batch_events_fails():
+    """OCR 已触发但无分批事件 → fail（进度上报回归，不再 skip）。"""
+    verdict, reason = judge_load_progress("PdfLoader+ocr", [("load", 1, 1)])
+    assert verdict == VERDICT_FAIL
+    assert "无分批进度事件" in reason
+
+
+def test_progress_triggered_fallback_also_fails_without_events():
+    verdict, _reason = judge_load_progress("PdfLoader+ocr_fallback", [])
+    assert verdict == VERDICT_FAIL
+
+
+def test_progress_normal_multi_batch_passes():
+    events = [
+        ("load", 3, 10),
+        ("load", 6, 10),
+        ("load", 9, 10),
+        ("load", 10, 10),
+        ("load", 1, 1),
+    ]
+    verdict, reason = judge_load_progress("PdfLoader+ocr", events)
+    assert verdict == VERDICT_PASS
+    assert "batch_events" in reason
+
+
+def test_progress_missing_record_fails():
+    verdict, reason = judge_load_progress(None, [("load", 1, 1)])
+    assert verdict == VERDICT_FAIL
+    assert "历史表无该文件记录" in reason
+
+
+def test_progress_unknown_parser_version_fails():
+    verdict, reason = judge_load_progress("SomeLoader", [("load", 1, 1)])
+    assert verdict == VERDICT_FAIL
+    assert "未知 parser_version" in reason
+
+
+def test_progress_last_batch_incomplete_fails():
+    events = [("load", 3, 10), ("load", 6, 10), ("load", 1, 1)]
+    verdict, reason = judge_load_progress("PdfLoader+ocr", events)
+    assert verdict == VERDICT_FAIL
+    assert "done != total" in reason
+
+
+def test_progress_missing_closeout_fails():
+    events = [("load", 3, 10), ("load", 6, 10), ("load", 10, 10)]
+    verdict, _reason = judge_load_progress("PdfLoader+ocr", events)
+    assert verdict == VERDICT_FAIL
+
+
+def test_progress_single_batch_fails():
+    verdict, reason = judge_load_progress(
+        "PdfLoader+ocr", [("load", 10, 10), ("load", 1, 1)]
+    )
+    assert verdict == VERDICT_FAIL
+    assert "少于 2 次" in reason
+
+
+# ---------------------------------------------------------------------------
+# 门控③ decode_record_images（R-OF6-01）
+# ---------------------------------------------------------------------------
+
+
+def test_decode_corrupt_json_fails_with_record_id_and_raw_prefix():
+    raw = '{"broken": [1, 2'
+    images, err = decode_record_images("rec-42", raw)
+    assert images is None
+    assert "rec-42" in err
+    assert raw in err  # 原始值不足 200 字符时应原样出现
+    assert "解析失败" in err
+
+
+def test_decode_json_non_list_fails():
+    images, err = decode_record_images("rec-7", '{"a": 1}')
+    assert images is None
+    assert "rec-7" in err
+
+
+def test_decode_non_string_non_list_fails():
+    images, err = decode_record_images("rec-8", 123)
+    assert images is None
+    assert "rec-8" in err
+
+
+def test_decode_valid_json_string_returns_images():
+    raw = '[{"id": "img1", "page": 0, "path": "/tmp/a.png"}]'
+    images, err = decode_record_images("rec-1", raw)
+    assert err == ""
+    assert images == [{"id": "img1", "page": 0, "path": "/tmp/a.png"}]
+
+
+def test_decode_none_returns_empty():
+    images, err = decode_record_images("rec-2", None)
+    assert images == []
+    assert err == ""
+
+
+def test_decode_plain_list_passes_through():
+    images, err = decode_record_images("rec-3", [{"id": "img2"}])
+    assert images == [{"id": "img2"}]
+    assert err == ""
+
+
+# ---------------------------------------------------------------------------
+# 门控③ judge_captioner_ocr_skip（R-OF6-03/05，D2 方案 A）
+# ---------------------------------------------------------------------------
+
+_IMG = {"id": "img1", "page": 0, "path": "/tmp/a.png"}
+
+
+def _pass_args(**overrides):
+    args = {
+        "parser_version": "PdfLoader+ocr",
+        "ocr_pages": [1],
+        "images": [dict(_IMG)],
+        "on_ocr_pages": [dict(_IMG)],
+        "images_skipped_ocr": 1,
+        "uncovered_non_ocr": [],
+    }
+    args.update(overrides)
+    return args
+
+
+def test_captioner_normal_passes():
+    verdict, reason = judge_captioner_ocr_skip(**_pass_args())
+    assert verdict == VERDICT_PASS
+    assert "on_ocr_pages=1" in reason
+
+
+def test_captioner_zero_trigger_skips():
+    verdict, reason = judge_captioner_ocr_skip(
+        **_pass_args(
+            parser_version="PdfLoader",
+            ocr_pages=[],
+            images=[dict(_IMG)],
+            on_ocr_pages=[],
+            images_skipped_ocr=0,
+        )
+    )
+    assert verdict == VERDICT_SKIP
+    assert "样本前提" in reason
+
+
+def test_captioner_triggered_but_ocr_pages_missing_fails():
+    """OCR 已触发但 metadata ocr_pages 为空（回填元数据丢失）→ fail。"""
+    verdict, reason = judge_captioner_ocr_skip(
+        **_pass_args(ocr_pages=[], on_ocr_pages=[], images_skipped_ocr=0)
+    )
+    assert verdict == VERDICT_FAIL
+    assert "ocr_pages 为空" in reason
+
+
+def test_captioner_ocr_pages_without_on_ocr_images_fails():
+    """ocr_pages 非空但无图片位于回填页（on_ocr_pages 为空）→ fail。"""
+    verdict, reason = judge_captioner_ocr_skip(
+        **_pass_args(on_ocr_pages=[], images_skipped_ocr=0)
+    )
+    assert verdict == VERDICT_FAIL
+    assert "on_ocr_pages 为空" in reason
+
+
+def test_captioner_skip_count_mismatch_fails():
+    verdict, reason = judge_captioner_ocr_skip(**_pass_args(images_skipped_ocr=0))
+    assert verdict == VERDICT_FAIL
+    assert "images_skipped_ocr=0" in reason
+
+
+def test_captioner_skip_count_missing_fails():
+    verdict, _reason = judge_captioner_ocr_skip(**_pass_args(images_skipped_ocr=None))
+    assert verdict == VERDICT_FAIL
+
+
+def test_captioner_uncovered_non_ocr_image_fails():
+    off_page = {"id": "img2", "page": 5, "path": "/tmp/b.png"}
+    verdict, reason = judge_captioner_ocr_skip(
+        **_pass_args(images=[dict(_IMG), dict(off_page)], uncovered_non_ocr=["img2"])
+    )
+    assert verdict == VERDICT_FAIL
+    assert "img2" in reason
+
+
+def test_captioner_missing_record_fails():
+    verdict, reason = judge_captioner_ocr_skip(**_pass_args(parser_version=None))
+    assert verdict == VERDICT_FAIL
+    assert "历史表无该文件记录" in reason
+
+
+def test_captioner_unknown_version_fails():
+    verdict, reason = judge_captioner_ocr_skip(**_pass_args(parser_version="WeirdLoader"))
+    assert verdict == VERDICT_FAIL
+    assert "未知 parser_version" in reason
