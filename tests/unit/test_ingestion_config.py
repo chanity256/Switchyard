@@ -1,5 +1,6 @@
 """IR1.4: ingestion.retry / ingestion.version_policy 配置解析与版本推导（离线）。
 IR7.4: ingestion.source_filters 配置解析与校验（离线）。
+OF2: ingestion.image_captioner.skip_ocr_pages 配置解析（离线；自 test_image_captioner_ocr_skip.py 迁入）。
 """
 
 from __future__ import annotations
@@ -289,6 +290,60 @@ def test_chunk_version_explicit_override_not_appended(tmp_path: Path):
     )
     settings = load_settings(_write(tmp_path, yaml_text))
     assert resolve_ingestion_versions(settings)["chunk_version"] == "c1"
+
+
+# ---------------------------------------------------------------------------
+# OF2：image_captioner.skip_ocr_pages 配置（D4：默认值 / 类型 fail-fast / 白名单；
+# 自 test_image_captioner_ocr_skip.py 迁入，落点对齐 34 号规格 §4，R-OF2-01）
+# ---------------------------------------------------------------------------
+
+
+def test_config_skip_ocr_pages_defaults_true(tmp_path: Path):
+    settings = load_settings(
+        _write(tmp_path, "\ningestion:\n  image_captioner:\n    enabled: true\n")
+    )
+    assert settings.ingestion.image_captioner.skip_ocr_pages is True
+
+
+def test_config_skip_ocr_pages_explicit_false(tmp_path: Path):
+    settings = load_settings(
+        _write(
+            tmp_path,
+            "\ningestion:\n  image_captioner:\n    enabled: true\n    skip_ocr_pages: false\n",
+        )
+    )
+    assert settings.ingestion.image_captioner.skip_ocr_pages is False
+
+
+@pytest.mark.parametrize("bad", ["yes", 1])
+def test_config_skip_ocr_pages_non_bool_fails_fast(tmp_path: Path, bad):
+    # 注：显式 null 经 _opt 约定视为缺失走默认值，故只测非 bool 真值。
+    with pytest.raises(ConfigError, match="skip_ocr_pages"):
+        load_settings(
+            _write(
+                tmp_path,
+                f"\ningestion:\n  image_captioner:\n    enabled: true\n    skip_ocr_pages: {bad!r}\n",
+            )
+        )
+
+
+def test_config_skip_ocr_pages_in_whitelist(tmp_path: Path):
+    # 新键进白名单后不再是 unknown key；其余未知键照旧拒绝。
+    settings = load_settings(
+        _write(
+            tmp_path,
+            "\ningestion:\n  image_captioner:\n    enabled: true\n    skip_ocr_pages: true\n",
+        )
+    )
+    assert settings.ingestion.image_captioner.skip_ocr_pages is True
+
+    with pytest.raises(ConfigError, match="unknown keys"):
+        load_settings(
+            _write(
+                tmp_path,
+                "\ningestion:\n  image_captioner:\n    enabled: true\n    nope: 1\n",
+            )
+        )
 
 
 # ---------------------------------------------------------------------------
