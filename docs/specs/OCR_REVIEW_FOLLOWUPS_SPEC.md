@@ -2,7 +2,7 @@
 
 # OCR Review 遗留收口规格 (OCR_REVIEW_FOLLOWUPS_SPEC)
 
-> 版本：0.1 — 立项版（2026-12-20）：由 ocr-review-followups 台账晋升为可执行规格；立项时逐条复核 14 条发现，台账勘误 6 项并入 §1.4；前置决策 D1–D3 待裁决（§1.5）
+> 版本：0.1 — 立项版（2026-12-20）：由 ocr-review-followups 台账晋升为可执行规格；立项时逐条复核 14 条发现，台账勘误 6 项并入 §1.4；前置决策 D1–D3 已于 2026-12-20 裁决（§1.5）
 >
 > 起源与决策依据：由 `backlog/ocr-review-followups_backlog.md` 单文件晋升，原文见 git 历史。台账起源为 [35_LOCAL_MULTI_AGENT_REVIEW_SPEC_frozen.md](../frozen/35_LOCAL_MULTI_AGENT_REVIEW_SPEC_frozen.md) §9（LMR4 试运行记录与裁决，D10：冻结系列裁决落派生台账）；审查对象为 [34_OCR_FOLLOWUPS_SPEC_frozen.md](../frozen/34_OCR_FOLLOWUPS_SPEC_frozen.md)。台账三问的答案并入 §1.3
 >
@@ -66,9 +66,9 @@
 
 | 编号 | 决策 | 当前状态 | 起草建议 |
 |------|------|----------|----------|
-| D1 | R-OF2-01 配置用例落点 | 待裁决 | **方案 A（建议）**：把 `tests/unit/test_image_captioner_ocr_skip.py:193–219` 的 4 个配置用例（参数化后共 5 例）迁入 `tests/unit/test_ingestion_config.py`，与 34 号 §4 的落点描述对齐；Captioner 跳过用例留在原文件。代价：两文件基线计数变化（ORF0 留档）。**方案 B**：不迁移，只在 `.agents/plans/OF2.md` 的 Deviations 补记「配置用例改落独立文件」及理由。不可选：回写 34 号 §4（冻结只读） |
-| D2 | 门控①③ 的 skip 判定口径（R-OF6-02/03） | 待裁决 | **方案 A（建议）**：用历史表 `parser_version` 区分原因（`_build_real_pipeline` 已返回 `integrity`）。值为 `PdfLoader`（零 OCR 触发页）→ 样本前提不成立，保留 skip 并写明原因；值为 `PdfLoader+ocr` 或 `PdfLoader+ocr_fallback` → OCR 已触发，此时无分批事件、`ocr_pages` 为空或 `on_ocr_pages` 为空一律 fail。**方案 B**：`pipeline.run` 传入 `TraceContext`，读 load 阶段的 OCR 统计（`triggered_pages`）判定。A 不依赖 trace 结构，改动更小；B 信息更细但耦合 trace 的 details 键名 |
-| D3 | R-OF6-04 门控② 的「sidecar 关闭」口径 | 待裁决 | **方案 A（建议）**：保留「指向不可达端口」做法；docstring 与注释改为「指向不可达端口模拟 sidecar 不可用」；补断言：降级配置下 `probe_ready()` 为 `False`、真实配置下为 `True`；补一段「未就绪时 `--retry-degraded` 非零退出且零重摄取」。`:9` 改为测试内临时 bind 后立即关闭得到的空闲端口，消除对本机 9 号端口状态的依赖。**方案 B**：测试内真实停止、再启动 sidecar 进程。需要管理 sidecar 生命周期，单次多约 30–60 s 预热，且关停有已知 SIGSEGV 局限（21 号台账已知局限 #3），不建议 |
+| D1 | R-OF2-01 配置用例落点 | 已裁决(2026-12-20,采纳起草建议:方案 A) | **方案 A（已采纳）**：把 `tests/unit/test_image_captioner_ocr_skip.py:193–219` 的 4 个配置用例（参数化后共 5 例）迁入 `tests/unit/test_ingestion_config.py`，与 34 号 §4 的落点描述对齐；Captioner 跳过用例留在原文件。代价：两文件基线计数变化（ORF0 留档）。**方案 B**：不迁移，只在 `.agents/plans/OF2.md` 的 Deviations 补记「配置用例改落独立文件」及理由。不可选：回写 34 号 §4（冻结只读） |
+| D2 | 门控①③ 的 skip 判定口径（R-OF6-02/03） | 已裁决(2026-12-20,采纳起草建议:方案 A) | **方案 A（已采纳）**：用历史表 `parser_version` 区分原因（`_build_real_pipeline` 已返回 `integrity`）。值为 `PdfLoader`（零 OCR 触发页）→ 样本前提不成立，保留 skip 并写明原因；值为 `PdfLoader+ocr` 或 `PdfLoader+ocr_fallback` → OCR 已触发，此时无分批事件、`ocr_pages` 为空或 `on_ocr_pages` 为空一律 fail。**方案 B**：`pipeline.run` 传入 `TraceContext`，读 load 阶段的 OCR 统计（`triggered_pages`）判定。A 不依赖 trace 结构，改动更小；B 信息更细但耦合 trace 的 details 键名 |
+| D3 | R-OF6-04 门控② 的「sidecar 关闭」口径 | 已裁决(2026-12-20,采纳起草建议:方案 A) | **方案 A（已采纳）**：保留「指向不可达端口」做法；docstring 与注释改为「指向不可达端口模拟 sidecar 不可用」；补断言：降级配置下 `probe_ready()` 为 `False`、真实配置下为 `True`；补一段「未就绪时 `--retry-degraded` 非零退出且零重摄取」。`:9` 改为测试内临时 bind 后立即关闭得到的空闲端口，消除对本机 9 号端口状态的依赖。**方案 B**：测试内真实停止、再启动 sidecar 进程。需要管理 sidecar 生命周期，单次多约 30–60 s 预热，且关停有已知 SIGSEGV 局限（21 号台账已知局限 #3），不建议 |
 
 ## 2. 核心目标与范围
 
@@ -171,31 +171,87 @@
 
 | 编号 | 任务 | 验收标准 | 状态 |
 |------|------|----------|------|
-| ORF0 | 前置裁决与基线：D1–D3 裁决回填 §1.5；记录受影响测试文件基线通过数（`test_ingest_degraded_of3.py`、`test_pdf_loader_ocr.py`、`test_image_captioner_ocr_skip.py`、`test_ingestion_config.py`、`test_ingest_retry_degraded.py`、`test_ingest_entry.py`、`test_ocr_http_backend.py`）；记录运行前仓库 `data/images/` 文件列表 | §1.5 三项均有裁决记录；基线计数写入 §5.1 | 未开始 |
-| ORF1 | 离线断言有效性：R-OF3-01、R-OF3-02、R-OF4-02 | §4.1 对应证据齐全；所在文件全绿 | 未开始 |
-| ORF2 | 测试卫生：R-OF1-01（`_loader` 必填 `images_root`，16 处调用传 `tmp_path`） | 运行前后仓库 `data/images/` 无新增文件；用例数与断言不变 | 未开始 |
-| ORF3 | 生产口径：R-OF3-03、R-OF4-01、R-OF4-03、R-OF1-02 | §4.1 新增离线单测全绿（R-OF3-03 用例修复前失败）；无降级与正常降级时 `render_summary` 输出逐字不变；`check_redlines.py` 0 违规 | 未开始 |
-| ORF4 | 落点一致：R-OF2-01（按 D1） | D1 方案 A：配置用例迁入 `test_ingestion_config.py`，两文件用例数之和不变；方案 B：plan Deviations 补记 | 未开始 |
-| ORF5 | 门控用例收紧：R-OF6-01 / 02 / 03 / 04 / 05（按 D2 / D3） | 门控判定纯函数的离线用例全绿（覆盖 §4.1 五种情形）；未设 `RAG_OCR_INTEGRATION` 时门控文件仍全部 skip（默认行为不变） | 未开始 |
-| ORF6 | 门控真实冒烟与收口：真实 OCR sidecar 跑 OF6 三个用例；全量禁网 pytest + 红线 + 文档守卫；按 §7 回写 | 3/3 passed、零 skip，记录耗时与计数；全量回归全绿；回写完成后进入冻结流程 | 未开始 |
+| ORF0 | 前置裁决与基线：D1–D3 裁决回填 §1.5；记录受影响测试文件基线通过数（`test_ingest_degraded_of3.py`、`test_pdf_loader_ocr.py`、`test_image_captioner_ocr_skip.py`、`test_ingestion_config.py`、`test_ingest_retry_degraded.py`、`test_ingest_entry.py`、`test_ocr_http_backend.py`）；记录运行前仓库 `data/images/` 文件列表 | §1.5 三项均有裁决记录；基线计数写入 §5.1 | 已完成（2026-12-20，见 §5.1） |
+| ORF1 | 离线断言有效性：R-OF3-01、R-OF3-02、R-OF4-02 | §4.1 对应证据齐全；所在文件全绿 | 已完成（2026-12-20，见 §5.1） |
+| ORF2 | 测试卫生：R-OF1-01（`_loader` 必填 `images_root`，16 处调用传 `tmp_path`） | 运行前后仓库 `data/images/` 无新增文件；用例数与断言不变 | 已完成（2026-12-20，见 §5.1） |
+| ORF3 | 生产口径：R-OF3-03、R-OF4-01、R-OF4-03、R-OF1-02 | §4.1 新增离线单测全绿（R-OF3-03 用例修复前失败）；无降级与正常降级时 `render_summary` 输出逐字不变；`check_redlines.py` 0 违规 | 已完成（2026-12-20，见 §5.1） |
+| ORF4 | 落点一致：R-OF2-01（按 D1） | D1 方案 A：配置用例迁入 `test_ingestion_config.py`，两文件用例数之和不变；方案 B：plan Deviations 补记 | 已完成（2026-12-20，D1 方案 A，见 §5.1） |
+| ORF5 | 门控用例收紧：R-OF6-01 / 02 / 03 / 04 / 05（按 D2 / D3） | 门控判定纯函数的离线用例全绿（覆盖 §4.1 五种情形）；未设 `RAG_OCR_INTEGRATION` 时门控文件仍全部 skip（默认行为不变） | 已完成（2026-12-20，见 §5.1） |
+| ORF6 | 门控真实冒烟与收口：真实 OCR sidecar 跑 OF6 三个用例；全量禁网 pytest + 红线 + 文档守卫；按 §7 回写 | 3/3 passed、零 skip，记录耗时与计数；全量回归全绿；回写完成后进入冻结流程 | 已完成（2026-12-20，见 §5.1；冻结流程待执行） |
 
 依赖顺序：ORF0 → ORF1 / ORF5（最高优先级，互相独立）→ ORF2 / ORF3 / ORF4（互相独立）→ ORF6。
 
 ### 5.1 进度备注
 
-（交付后在此回填各任务实测数据：基线计数、注入回归演示输出、`data/images/` 前后对比、门控耗时与计数。）
+**ORF0（2026-12-20 交付，worktree `Switchyard-orf-wt`，分支 `feat/orf-followups`，基线 HEAD `6a4bad0`）**
+
+- 裁决：D1 / D2 / D3 于 2026-12-20 一律采纳 §1.5 起草建议，三项均为方案 A（已回填 §1.5）。
+- 受影响测试文件基线计数：命令 `Switchyard/.venv/bin/python -m pytest tests/unit/<文件> -o addopts="" -q`（本 worktree 无自有 venv，共用主仓库 venv；pytest 以 worktree 为 rootdir，加载 worktree 自身 `src/`）。7 个文件全部零失败、零 skip、零 xfail：
+
+| 文件 | 基线 |
+|------|------|
+| `test_ingest_degraded_of3.py` | 8 passed |
+| `test_pdf_loader_ocr.py` | 25 passed |
+| `test_image_captioner_ocr_skip.py` | 10 passed |
+| `test_ingestion_config.py` | 60 passed |
+| `test_ingest_retry_degraded.py` | 15 passed |
+| `test_ingest_entry.py` | 27 passed |
+| `test_ocr_http_backend.py` | 29 passed |
+
+  合计 174 passed。
+- 运行前 `data/images/`：本 worktree 无 `data/` 目录（gitignored 数据不随 worktree 带出）；主仓库 `Switchyard/data/images/` 有 15 个 doc-hash 子目录 + `.gitkeep`（历史内容，与本次运行无关）。
+- 实测注记（R-OF1-01 现场证据）：仅运行上述基线命令后，worktree 即新增 `data/images/`（15 个 PNG、7 个 doc-hash 子目录，来自 `test_pdf_loader_ocr.py` 的 `_loader` 写死 `images_root="data/images"`），与 §3.1 R-OF1-01 描述一致；留证后已清理，worktree 恢复为无 `data/` 状态。ORF2 验收以「运行前后本 worktree `data/images/` 无新增」为准。
+- 规格已同步 auto-builder references（`sync_spec.py --spec docs/specs/OCR_REVIEW_FOLLOWUPS_SPEC.md --prefix orf`，9 章）。
+
+**ORF1（2026-12-20 交付，注入回归演示均在同会话内注入并还原，未提交）**
+
+- R-OF3-01：`test_pipeline_result_ocr_fallback_true_on_degraded` 第二次运行改用独立子目录 `tmp_path / "run2"`（独立历史库），并新增 `assert result_ok.status == "success"` 前置断言。注入回归演示：临时把第二次运行还原为共用同一 `tmp_path`，单测以 `AssertionError: assert 'skipped' == 'success'`（`test_ingest_degraded_of3.py:328`）失败——修复后的断言对 SHA256 跳过路径敏感，不再空转；还原后全文件 8 passed。
+- R-OF3-02：恒真断言 `assert "degraded_files" in payload or True` 删除，改为断言 `summarize_ingestion(summary)` 返回字典含 `degraded == 1` 与 `degraded_files`。注入回归演示：临时让 `summarize_ingestion`（`src/api/routes/ingestion.py`）在 dataclass 分支丢弃 `degraded_files` 键，单测以 `KeyError: 'degraded_files'`（`test_ingest_degraded_of3.py:175`）失败——旧恒真断言对此静默通过；还原后 `git diff` 干净、文件全绿。
+- R-OF4-02：`spec_from_file_location and module_from_spec(spec)` 恒真笔误改为 `importlib.util.module_from_spec(spec)`，与 `test_ingest_entry.py` 写法一致；`test_ingest_retry_degraded.py` 15 passed，用例数不变。
+
+**ORF2（2026-12-20 交付）**
+
+- `_loader` 增加 keyword-only 必填参数 `images_root`，全文件 16 处调用改为传 `str(tmp_path / "img")`，断言零改动。验收实测：运行 `test_pdf_loader_ocr.py`（25 passed，用例数不变）前后本 worktree 均无 `data/` 目录；ORF6 门控冒烟与全量回归后同样无 `data/images` 残留。
+
+**ORF3（2026-12-20 交付）**
+
+- `scripts/ingest.py`：`render_summary` 降级明细条件加 `outcome.status == "success"`（附同口径注释）；`__all__` 追加 `select_degraded_records`；`build_parser` docstring 与 `--path` help 同步为「`--retry-failed` / `--retry-degraded` 可省略、四模式互斥」。`src/libs/ocr/fake_backend.py`：新增模块级 `logger`，两处进度回调异常由 `pass` 改为记 `logger.debug`（与 `PaddleOcrHttpBackend._report_progress` 同文案）。
+- 新增 `tests/unit/test_ingest_orf3_summary.py` 5 例：降级明细排除 `failed + ocr_fallback` 条目、`select_degraded_records` 已导出、`format_help()` 含 `--retry-degraded`、`FakeOcrBackend` 回调异常在成功 / 失败两路径均被 `caplog` 捕获 debug 记录。
+- R-OF3-03 修复前失败演示：临时把 `render_summary` 条件还原为只判断 `outcome.ocr_fallback`，`test_render_summary_degraded_detail_excludes_failed_outcome` 即失败（AssertionError）；还原后全绿。无降级与正常降级时 `render_summary` 输出逐字不变（既有 `test_ingest_degraded_of3.py` 文案断言零改动通过）；`check_redlines.py` 0 违规。
+
+**ORF4（2026-12-20 交付，D1 方案 A）**
+
+- `test_image_captioner_ocr_skip.py` 的 4 个配置用例（参数化后 5 例）迁入 `test_ingestion_config.py`（自 `test_image_captioner_ocr_skip.py` 移除，断言逐字不变，夹具改用目标文件既有 `_write` 助手）。迁移后计数：`test_image_captioner_ocr_skip.py` 5 passed + `test_ingestion_config.py` 65 passed = 70，与迁移前 10 + 60 = 70 一致；`.agents/plans/OF2.md` 无需补记。
+
+**ORF5（2026-12-20 交付）**
+
+- 门控①③ 判定逻辑抽成 `tests/e2e/test_ocr_integration.py` 模块级纯函数 `judge_load_progress` / `decode_record_images` / `judge_captioner_ocr_skip`（D2 方案 A：按历史表 `parser_version` 区分 skip 与 fail），新增 `tests/unit/test_ocr_gate_judgments.py` 24 例离线锁定：零触发 → skip（样本前提文案）、OCR 已触发无分批事件 / 末批不完整 / 非单调 / 缺收尾 → fail、images JSON 损坏 → fail（带 record id 与原始值前 200 字符）、`ocr_pages` 非空而 `on_ocr_pages` 为空 → fail、`images_skipped_ocr != len(on_ocr_pages)` → fail、正常 → pass。
+- R-OF6-04（D3 方案 A）：门控② docstring 与注释改为「指向不可达端口模拟 sidecar 不可用」；`:9` 改为测试内临时 bind 后立即关闭的空闲端口；补断言「降级配置 `probe_ready()` is False、真实配置 is True」与「未就绪时 `--retry-degraded` 非零退出且零重摄取」。
+- 未设 `RAG_OCR_INTEGRATION` 时 `tests/e2e/test_ocr_integration.py` 6 skipped（默认行为不变）。
+
+**ORF6（2026-12-20 交付，worktree `Switchyard-orf-wt`，分支 `feat/orf-followups`）**
+
+- 环境：OCR sidecar 以主仓库 `.venv-ocr` 启动（`bash scripts/ocr/start_sidecar.sh`，PaddleOCR 3.7.0 / paddlepaddle 3.3.1 / pypdfium2 5.15.2）@ `127.0.0.1:8586`，`OCR_API_TOKEN` 自主仓库 `.env-ocr` 导出；测试主 venv 用主仓库 `.venv`；样本 = 21 号 §4.1 印刷扫描版 PDF（`RAG_OCR_SAMPLE_PRINTED`，88 页，测试内切前 10 页子集）。
+- 门控冒烟：`RAG_OCR_INTEGRATION=1 pytest tests/e2e/test_ocr_integration.py -v -s -k "progress_reports_batches_per_load or degraded_ingest_summary_then_retry_degraded or captioner_skips_ocr_backfilled_pages"` → **3 passed / 0 skipped，总耗时 173.77s（约 2 分 54 秒）**。
+  - 门控①：`batch_events=[(load,3,10),(load,6,10),(load,9,10),(load,10,10)]`——4 批、末批 done==total、单调递增、随后收尾 `load 1/1` → pass（与 34 号 §5.1 OF6 首测口径一致）。
+  - 门控②：降级段 wall_s=0.1（不可达端口逐批 connection refused）、`ocr_fallback=True`、汇总降级行单列；未就绪 `--retry-degraded` 非零退出且零重摄取；sidecar 就绪后补跑成功，历史表 `parser_version` 翻转 `PdfLoader+ocr`。
+  - 门控③：`images=15`、`on_ocr_pages=15`、`images_skipped_ocr=15`（== len(on_ocr_pages) 且 > 0），OCR 回填页图片 Vision 调用 0。
+  - 冒烟后 worktree 无 `data/` 残留，`git status` 与冒烟前一致。
+- 全量禁网回归（CI 等价命令，主仓库 venv）：**4205 passed / 44 skipped / 1 xfailed，185.11s，exit 0**（44 skip 均为默认门控 skip；注：早前一轮误将命令行 `-q` 叠加配置 `addopts=-q` 成 `-qq` 抑制汇总行，末轮以 `-o addopts="" -q` 复跑取得权威计数，与进度点逐字符统计一致）。
+- `python scripts/check_redlines.py` → `check_redlines: OK (0 violations)`；`test_docs_links.py + test_spec_structure.py` → 39 passed。
+- 实测注记（本规格外的既有观察，不属 ORF 发现）：全量回归会在 worktree 写出 `data/db/`（chroma + ingestion_history），定位为 `tests/integration/test_api_write.py` 与 `test_mcp_server.py` 两既有用例经默认 settings 数据路径锚定仓库根所致；已在基线 HEAD `6a4bad0`（stash 全部 ORF 改动后）复跑复现，与本规格改动无关。按 §2.2 不在本次处理，留待另记台账。
 
 ## 6. 验收清单
 
-- [ ] 门控①③ 在 OCR 已触发但进度事件丢失、`ocr_pages` 丢失、metadata 解析失败时 fail 而不是 skip（离线判定用例覆盖 + ORF6 实测）
-- [ ] 门控③ 证明 Captioner 跳过逻辑真的被触发：`images_skipped_ocr == len(on_ocr_pages) > 0`
-- [ ] 门控② 描述与实现一致，不依赖本机固定端口状态，覆盖「未就绪零重摄取」
-- [ ] R-OF3-01 / R-OF3-02 的断言对注入回归会失败（演示记录在 §5.1）
-- [ ] `test_pdf_loader_ocr.py` 不再写仓库 `data/`
-- [ ] `render_summary` 明细与 `degraded` 计数同口径；`select_degraded_records` 已导出；帮助文本与实现一致；`FakeOcrBackend` 回调异常记 debug
-- [ ] R-OF2-01 按 D1 裁决落地
-- [ ] CI 等价禁网全量 pytest 全绿、`check_redlines.py` 0 违规、文档守卫两项测试全绿
-- [ ] 回写完成（§7）
+- [x] 门控①③ 在 OCR 已触发但进度事件丢失、`ocr_pages` 丢失、metadata 解析失败时 fail 而不是 skip（离线判定用例 24 例覆盖，`test_ocr_gate_judgments.py`；ORF6 实测 3/3 passed 零 skip）
+- [x] 门控③ 证明 Captioner 跳过逻辑真的被触发：`images_skipped_ocr == len(on_ocr_pages) > 0`（实测 15 == 15 > 0）
+- [x] 门控② 描述与实现一致，不依赖本机固定端口状态，覆盖「未就绪零重摄取」（D3 方案 A：空闲端口 + probe_ready 双向断言 + 非零退出零重摄取，ORF6 实测通过）
+- [x] R-OF3-01 / R-OF3-02 的断言对注入回归会失败（演示记录在 §5.1：`'skipped' == 'success'` / `KeyError: 'degraded_files'`）
+- [x] `test_pdf_loader_ocr.py` 不再写仓库 `data/`（`_loader` 必填 `images_root`，运行前后 worktree 无 `data/images/`）
+- [x] `render_summary` 明细与 `degraded` 计数同口径；`select_degraded_records` 已导出；帮助文本与实现一致；`FakeOcrBackend` 回调异常记 debug（`test_ingest_orf3_summary.py` 5 例全绿，R-OF3-03 用例修复前失败已演示）
+- [x] R-OF2-01 按 D1 裁决落地（方案 A：配置用例迁入 `test_ingestion_config.py`，两文件用例数之和 70 不变）
+- [x] CI 等价禁网全量 pytest 全绿（4205 passed / 44 skipped / 1 xfailed）、`check_redlines.py` 0 违规、文档守卫两项测试全绿（39 passed）
+- [x] 回写完成（§5 任务表 ORF0–ORF6 全部已完成、§5.1 实测数据、本清单；冻结时操作见 §7）
 
 ## 7. 实现合入后的回写清单
 
