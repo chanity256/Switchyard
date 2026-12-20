@@ -2,7 +2,7 @@
 
 # 本地多 Agent 并行 Review 规格 (LOCAL_MULTI_AGENT_REVIEW_SPEC)
 
-> **版本**：0.3 — LMR0 实测收口与勘误（2026-12-19；变更记录见第 10 章）
+> **版本**：0.4 — LMR4 首跑执行层勘误：`droid exec` 补 `--auto low`（2026-12-20，见 §10 / §3.4）；变更记录见第 10 章
 >
 > **起源与决策依据**：会话内拍板，**跳过提案**（2026-12-19 会话：用户核对 CI review 与本地 `/review` 的流水线深度差异后，决定以本地逐任务并行 review 补 CI shallow 之短；决策依据见第 1、2 章，原文见 git 历史外的会话记录）。v0.2 的四项裁决（审查单位按任务聚合、仅 P0/P1 二次验证、冻结系列裁决落点、A+B+C 全量修订）同日经用户拍板。review 纪律锚点：根目录 [REVIEW.md](../../REVIEW.md)（三遍扫、P0–P3、最多 5 条 P3）与 [AI_NATIVE_SDLC_SPEC.md](AI_NATIVE_SDLC_SPEC.md) SD2（review 为建议性、P0/P1 必须修复或写明不修理由后才能合并）；本规格只引用其条目名，不复述 checklist 措辞（`tests/unit/test_review_guidelines.py` 锁定 REVIEW.md 与 `.factory/skills/review-guidelines/SKILL.md` 逐字一致，转述有漂移风险）。
 >
@@ -151,8 +151,8 @@ rex run -s "$sess" -c "$REPO" --label "<任务ID>" --focus=false --json \
 
 ### 3.4 执行层与模型策略
 
-- **只读与最小权限**：`droid exec` 不带 `--auto`（目标模型默认自治级即 read-only，LMR0 实测）；`--only-tools` 白名单锁定为 `Read,Grep,Glob,LS,Execute`（LMR0 实测：只读模式下 `Execute` / `Skill` / `FetchUrl` / `WebSearch` 等仍为 allowed，必须显式收窄工具面；`git show` 在白名单下可执行，但首次调用可能被权限门拒绝、模型原样重试即成功，worker 无需干预）；默认加 `--no-cloud-sync`（会话不同步至 Factory 云，见 §8），可经 `--cloud-sync` 显式开启。
-- **命令形态**：`droid exec -m <解析后的模型 id> -r <effort> --cwd <快照目录> --no-cloud-sync --only-tools <白名单> -o stream-json -f <prompt 文件>`。`-r` 默认 `high`（DeepSeek 默认值），可配置；所有实际参数写入 manifest。
+- **只读与最小权限**：`droid exec` 加 `--auto low`（v0.4 勘误，LMR4 实测：无 `--auto` 的只读自治下，审查所需的连续 `Execute` 调用被权限门拒绝达到阈值后 droid 直接中止——`permission_denied` / `Exec ended early: insufficient permission to proceed`，LMR0 冒烟仅单次 `git show` 重试成功不具代表性）；`--only-tools` 白名单锁定为 `Read,Grep,Glob,LS,Execute`（LMR0 实测：`Execute` / `Skill` / `FetchUrl` / `WebSearch` 等仍为 allowed，必须显式收窄工具面）；只读纪律由**工具面**保证——白名单不含任何编辑/写入类工具，`--auto low` 只放行 Execute 的只读命令免审批（与 ERD 规格探针、evals 执行器 `--auto low/medium` 先例一致）；默认加 `--no-cloud-sync`（会话不同步至 Factory 云，见 §8），可经 `--cloud-sync` 显式开启。
+- **命令形态**：`droid exec -m <解析后的模型 id> -r <effort> --auto low --cwd <快照目录> --no-cloud-sync --only-tools <白名单> -o stream-json -f <prompt 文件>`。`-r` 默认 `high`（DeepSeek 默认值），可配置；所有实际参数写入 manifest。
 - **模型解析**（D2）：`--model` 接受 displayName 或完整 id；可用模型清单经 `droid exec -m <非法 id> --list-tools` 的报错输出获取（含内置与 custom 条目及其 displayName，LMR0 实测），**不读取** `~/.factory/settings.json`（该文件含明文 apiKey）；displayName `oc-deepseek-v4.1-flash` 实测解析为 `custom:oc-deepseek-v4.1-flash-2`（id 带 `oc-` 前缀，不能按 `custom:<displayName>-<index>` 拼装，必须从清单逐条匹配）；找不到或多重匹配即 fail-fast。
 - **pass 1 prompt 模板**（落盘为 `units/<unit_id>/prompt.md`，模板 sha256 写 manifest）：
   - 审查对象：任务 `<任务ID>`（规格 `<spec_path>` 中该任务行原文），commit 列表 `<sha> <subject>`，以 `git show <sha>` 为 diff 来源；快照中其他代码仅作上下文，不对未列出的 commit 提发现。
@@ -280,6 +280,9 @@ rex run -s "$sess" -c "$REPO" --label "<任务ID>" --focus=false --json \
 
 ## 10. 变更记录
 
+- **v0.4（2026-12-20）**：LMR4 首次实跑（run `20261219-225323-feat-lmr-integration`）暴露的执行层勘误。
+  - 勘误：`droid exec` 命令形态补 `--auto low`（原「不带 `--auto`」）。实测：无 `--auto` 的只读自治下，5 个单位全部在 ~65 s 内因 `permission_denied`（`Exec ended early: insufficient permission to proceed. Re-run with --auto medium or --auto high`）中止——审查所需的连续 `Execute`（`git show`/`git log`）调用被权限门拒绝达到阈值后 droid 终止会话；LMR0 冒烟只跑单次 `git show`（拒绝一次、重试成功）不具代表性。只读纪律改由工具面保证：`--only-tools` 白名单不含编辑/写入类工具，`--auto low` 仅放行 Execute 只读命令免审批（ERD 规格探针与 evals 执行器 `--auto low/medium` 同为先例）。§3.4 已同步，`test_worker_droid_command_assembly` 断言随契约更新。
+  - 失败 run 的产物按 §3.6 留档 `logs/reviews/20261219-225323-feat-lmr-integration/`（全部单位「失败」状态），快照 worktree 清理无残留；修复后重跑记入 §9。
 - **v0.3（2026-12-19）**：LMR0 收口。
   - 勘误：rex 事件名（原记 `program_status_changed` → 实测 `block_event`/`process_changed`，无终态语义）；模型清单获取方式（原记 `droid exec --help` → 实测经非法模型 id 报错输出，displayName `oc-deepseek-v4.1-flash` 解析为 `custom:oc-deepseek-v4.1-flash-2`，不能按 `custom:<displayName>-<index>` 拼装）。
   - 锁定：`--only-tools` 白名单 `Read,Grep,Glob,LS,Execute`（只读模式下 `Execute` 仍 allowed，需显式收窄）；实测只读下 `git show` 可执行（含权限门拒绝后重试成功的行为）；补 stream-json 结构与字段位置（`completion.finalText` / `usage` / `tool_call_counts`）。
