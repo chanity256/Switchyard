@@ -278,12 +278,12 @@ python scripts/start_api.py --serve-ui     # http://127.0.0.1:8600
 - 非 loopback 访问须设环境变量 `RAG_API_TOKEN`（独立于 `SIRCHMUNK_API_TOKEN`）；前端开发模式、`api:`/`chat:` 配置、WS 帧协议、REST 路由索引、Playwright e2e 命令见 [docs/reference/USAGE_GUIDE.md 第 10 章](docs/reference/USAGE_GUIDE.md#10-web-ui-与-chat)。
 - `start_api.py` 默认不托管 sidecar：用 agentic 检索时先手动 `bash scripts/sirchmunk/start_sidecar.sh`，或加 `--manage-sidecar` 由启动器自动托管**全部已启用的 sidecar**（Sirchmunk / PageIndex / OCR，拉起 / 等健康 / 退出回收；`--sidecars` 可只托管子集）。
 
-**可选 sidecar 能力（默认关闭，启用即视为接受文档内容外发给 sidecar 配置的 LLM）**：
+**可选 sidecar 能力（默认关闭）**：
 
 | 能力 | 用途 | 开启三步 | 文档 |
 |------|------|----------|------|
-| Longdoc 树检索（PI 系列） | 长文档「哪一节讲 X / 跨章节归纳」类问题，返回章节·行号（MD）/ 页码（PDF）级引用；单次检索数十秒 + ~8K token，建树 ~200–330K token / 篇 | `bash scripts/pageindex/setup_venv.sh`（需 pandoc + Chrome/Chromium）→ `cp scripts/pageindex/env.example .env-pageindex` 后 `start_sidecar.sh` → `tree_search.enabled: true` + `python scripts/pageindex_sync.py` | [USAGE_GUIDE 第 12 章](docs/reference/USAGE_GUIDE.md#12-longdoc-检索模式pageindex-sidecar)、[PI 规格](docs/frozen/19_PAGEINDEX_TREE_RETRIEVAL_SPEC_frozen.md) |
-| 扫描件 PDF OCR 兜底（OCR 系列） | 无文本层的 PDF 页逐页 OCR 回填纯文本后照常进摄取管线（PaddleOCR 本机 sidecar，推理不出本机；sidecar 不可用默认降级告警不阻塞） | `bash scripts/ocr/setup_venv.sh` → 配置 `OCR_API_TOKEN` 后 `start_sidecar.sh` → `ingestion.ocr.enabled: true` | [USAGE_GUIDE 第 14 章](docs/reference/USAGE_GUIDE.md#14-扫描件-pdf-ocr-兜底paddleocr-sidecar)、[OCR 规格](docs/frozen/21_PDF_SCAN_OCR_FALLBACK_SPEC_frozen.md) |
+| Longdoc 树检索（PI 系列） | 长文档「哪一节讲 X / 跨章节归纳」类问题，返回章节·行号（MD）/ 页码（PDF）级引用；单次检索数十秒 + ~8K token，建树 ~200–330K token / 篇。**隐私**：启用即视为接受文档内容外发给 sidecar 配置的 LLM（建树发全文一次，检索外发树结构与选中节点原文） | `bash scripts/pageindex/setup_venv.sh`（需 pandoc + Chrome/Chromium）→ `cp scripts/pageindex/env.example .env-pageindex` 填 `PAGEINDEX_API_TOKEN`（自定随机值，须与 `tree_search.api_token` 一致）与 LLM 端点/密钥后 `start_sidecar.sh` → `tree_search.enabled: true` + `python scripts/pageindex_sync.py` | [USAGE_GUIDE 第 12 章](docs/reference/USAGE_GUIDE.md#12-longdoc-检索模式pageindex-sidecar)、[PI 规格](docs/frozen/19_PAGEINDEX_TREE_RETRIEVAL_SPEC_frozen.md) |
+| 扫描件 PDF OCR 兜底（OCR 系列） | 无文本层的 PDF 页逐页 OCR 回填纯文本后照常进摄取管线（PaddleOCR 本机 sidecar，推理不出本机、内容不出本机；sidecar 不可用默认降级告警不阻塞） | `bash scripts/ocr/setup_venv.sh` → 配置 `OCR_API_TOKEN` 后 `start_sidecar.sh` → `ingestion.ocr.enabled: true` | [USAGE_GUIDE 第 14 章](docs/reference/USAGE_GUIDE.md#14-扫描件-pdf-ocr-兜底paddleocr-sidecar)、[OCR 规格](docs/frozen/21_PDF_SCAN_OCR_FALLBACK_SPEC_frozen.md) |
 
 ### 7. 运行评估
 
