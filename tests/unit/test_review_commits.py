@@ -556,7 +556,7 @@ def test_worker_droid_command_assembly(tmp_path: Path):
     assert cmd[:2] == ["droid", "exec"]
     assert cmd[2:4] == ["-m", "custom:oc-deepseek-v4.1-flash-2"]
     assert cmd[4:6] == ["-r", "high"]
-    assert cmd[6:8] == ["--auto", "low"]  # LMR4 勘误：无 --auto 只读自治会被权限门中止（§3.4）
+    assert cmd[6:8] == ["--auto", "medium"]  # LMR4 勘误：low 拒复合只读命令仍触发中止（§3.4）
     assert cmd[8:10] == ["--cwd", str(tmp_path / "snap" / "OF1")]
     assert "--no-cloud-sync" in cmd
     assert cmd[cmd.index("--only-tools") + 1] == "Read,Grep,Glob,LS,Execute"

@@ -901,18 +901,20 @@ def build_droid_command(
     prompt_file: "Path | str",
     only_tools: str = DEFAULT_ONLY_TOOLS,
 ) -> list[str]:
-    """§3.4 / §5.1 LMR0 实测命令形态 + §3.4 LMR4 勘误：--auto low + 工具白名单 + stream-json。
+    """§3.4 / §5.1 LMR0 实测命令形态 + §3.4 LMR4 勘误：--auto medium + 工具白名单 + stream-json。
 
-    LMR4 实测（run 20261219-225323）：无 --auto 的只读自治下，审查需要的连续 Execute
-    调用（git show/log/diff）被权限门拒绝达到阈值后 droid 直接中止（permission_denied,
-    "Exec ended early"）。--auto low 放行只读命令免审批；编辑类工具本就被 --only-tools
-    白名单排除，审查者仍实质只读。ERD 规格与 evals 执行器均有 --auto low/medium 先例。
+    LMR4 实测（run 20261219-225323 / 20261220-093120）：无 --auto 或 --auto low 下，
+    审查所需的连续 Execute 调用被权限门拒绝达到阈值后 droid 直接中止（permission_denied,
+    "Exec ended early"）。--auto low 只放行单一只读命令，复合只读命令（rg | head && rg）
+    仍被拒并触发中止；--auto medium（允许可逆命令，报错信息建议档位）放行。编辑类工具
+    本就被 --only-tools 白名单排除，审查者仍实质只读，且运行在一次性快照 worktree。
+    ERD 规格与 evals 执行器均有 --auto low/medium 先例。
     """
     return [
         "droid", "exec",
         "-m", model_id,
         "-r", effort,
-        "--auto", "low",
+        "--auto", "medium",
         "--cwd", str(snapshot_dir),
         "--no-cloud-sync",
         "--only-tools", only_tools,
