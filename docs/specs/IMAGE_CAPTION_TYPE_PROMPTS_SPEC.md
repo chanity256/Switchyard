@@ -78,14 +78,14 @@
 
 | 编号 | 决策 | 当前状态 | 起草建议 |
 |------|------|----------|----------|
-| D1 | 调用形态 | 待裁决 | 两次调用：判型（输出枚举单词，`max_tokens` 封顶）+ 描述（按类型选 prompt，`other` 用通用 prompt）。被否方案：单 prompt 分支指令（方案 A，用户已否）；合一 JSON 返回（§3.8） |
-| D2 | 类型枚举 | 待裁决 | 固定四类，不可配置扩展：`table`（表格截图、图片化表格）、`chart`（折线 / 柱状 / 饼图等数据图表，prompt 覆盖趋势或对比）、`diagram`（流程图、架构图、思维导图、关系图）、`other`（截图、插图、照片、地图等，回落通用 prompt）。替代方案：拆 `chart_trend` / `chart_compare`（更细但误判面更大，CTP0 混淆矩阵显示 chart 内部区分可靠时再议） |
-| D3 | 判型结果是否按图持久化 | 待裁决 | 开关打开时写 `metadata["image_types"] = {image_id: type}`，与 `image_captions` 平行、只增键；开关关闭不写。替代方案：只进 trace（不可按图追溯，与否决方案 A 的理由矛盾） |
-| D4 | 判型 prompt 是否带 chunk 上下文 | 待裁决 | 不带。判型只看图片，结果与上下文无关，可按图片字节 SHA256 安全复用，也省输入 token。代价：少数需上下文才能判断的图（如无坐标轴标注的示意图）可能被判 `other`，回落通用 prompt，不会比基线差 |
-| D5 | 分型描述失败语义 | 待裁决 | 不追加第三次（通用 prompt）调用，按现有语义计失败、置 `has_unprocessed_images`。替代方案：失败后改用通用 prompt 重试一次（成本与延迟再增，失败多由端点故障引起，重试同样失败的概率高） |
-| D6 | `chunk_version` 追加段 | 待裁决 | 开关打开且 `/caption=inject` 生效时再追加 `/caption=typed`，让 version_policy 区分新旧混库；开关关闭时 auto 值不变 |
-| D7 | CTP5 真实 Vision 冒烟是否执行 | 待裁决 | 执行。需用户授权真实图片外发与 Vision 费用（沿用 MRI7 的授权方式）；embedding 用真实端点以测检索指标 |
-| D8 | CTP0 立项门门槛 | 待裁决 | 同时满足才进入 CTP1：① 判型准确率 ≥ 85%（≥ 40 张人工标注图，`other` 误判为专用类计错，专用类误判为 `other` 单列不计错）；② 现有通用 caption 在至少一个专用类上的要素缺失率 ≥ 30%（缺失口径见 CTP0）；③ 判型调用 P50 延迟 ≤ 描述调用 P50 的 50%。任一不满足：结论写入绑定分析，本规格止于分析并按 docs-governance 处理 |
+| D1 | 调用形态 | 已裁决（2026-12-20，采纳起草建议） | 两次调用：判型（输出枚举单词，`max_tokens` 封顶）+ 描述（按类型选 prompt，`other` 用通用 prompt）。被否方案：单 prompt 分支指令（方案 A，用户已否）；合一 JSON 返回（§3.8） |
+| D2 | 类型枚举 | 已裁决（2026-12-20，采纳起草建议） | 固定四类，不可配置扩展：`table`（表格截图、图片化表格）、`chart`（折线 / 柱状 / 饼图等数据图表，prompt 覆盖趋势或对比）、`diagram`（流程图、架构图、思维导图、关系图）、`other`（截图、插图、照片、地图等，回落通用 prompt）。替代方案：拆 `chart_trend` / `chart_compare`（更细但误判面更大，CTP0 混淆矩阵显示 chart 内部区分可靠时再议） |
+| D3 | 判型结果是否按图持久化 | 已裁决（2026-12-20，采纳起草建议） | 开关打开时写 `metadata["image_types"] = {image_id: type}`，与 `image_captions` 平行、只增键；开关关闭不写。替代方案：只进 trace（不可按图追溯，与否决方案 A 的理由矛盾） |
+| D4 | 判型 prompt 是否带 chunk 上下文 | 已裁决（2026-12-20，采纳起草建议） | 不带。判型只看图片，结果与上下文无关，可按图片字节 SHA256 安全复用，也省输入 token。代价：少数需上下文才能判断的图（如无坐标轴标注的示意图）可能被判 `other`，回落通用 prompt，不会比基线差 |
+| D5 | 分型描述失败语义 | 已裁决（2026-12-20，采纳起草建议） | 不追加第三次（通用 prompt）调用，按现有语义计失败、置 `has_unprocessed_images`。替代方案：失败后改用通用 prompt 重试一次（成本与延迟再增，失败多由端点故障引起，重试同样失败的概率高） |
+| D6 | `chunk_version` 追加段 | 已裁决（2026-12-20，采纳起草建议） | 开关打开且 `/caption=inject` 生效时再追加 `/caption=typed`，让 version_policy 区分新旧混库；开关关闭时 auto 值不变 |
+| D7 | CTP5 真实 Vision 冒烟是否执行 | 已裁决（2026-12-20，采纳起草建议）；CTP0 暂缓，待用户授权后执行 | 执行。需用户授权真实图片外发与 Vision 费用（沿用 MRI7 的授权方式）；embedding 用真实端点以测检索指标 |
+| D8 | CTP0 立项门门槛 | 已裁决（2026-12-20，采纳起草建议）；CTP0 暂缓，待用户授权后执行 | 同时满足才进入 CTP1：① 判型准确率 ≥ 85%（≥ 40 张人工标注图，`other` 误判为专用类计错，专用类误判为 `other` 单列不计错）；② 现有通用 caption 在至少一个专用类上的要素缺失率 ≥ 30%（缺失口径见 CTP0）；③ 判型调用 P50 延迟 ≤ 描述调用 P50 的 50%。任一不满足：结论写入绑定分析，本规格止于分析并按 docs-governance 处理 |
 
 ## 2. 核心目标与范围
 
@@ -226,17 +226,19 @@ ingestion:
 
 | 编号 | 任务 | 验收标准 | 状态 |
 |------|------|----------|------|
-| CTP0 | 立项门实测（一次性脚本，不进 `src/`；需用户授权真实图片外发与 Vision 费用）：① ≥ 40 张真实语料图片人工标注类型，用草拟判型 prompt 测准确率与混淆矩阵；② 用现有通用 prompt 抽样 caption，按类统计要素缺失率（table：无关键取值；chart：无方向或对比词；diagram：无节点对）；③ 判型调用 token / 延迟（含 reasoning 情况与 `max_tokens` 取值）；④ 构建分型题集（每类 ≥ 10 题，与 golden set、MRI0 题集不相交）；D1–D8 裁决回填 §1.5 | 实测表与题集落盘绑定分析 `docs/analysis/image-caption-type-ctp0.md`；按 D8 写明继续或止于分析 | 未开始 |
-| CTP1 | 配置节：`TypeAwarePromptsConfig` + 解析校验 + 白名单；`config/settings.yaml` 写入注释块（`enabled: false`） | §4 CTP1 用例全绿；整节缺失与 `enabled: false` 时 Settings 对象行为与基线一致 | 未开始 |
-| CTP2 | 判型阶段：判型 prompt 加载与兜底、调用与解析、`type_cache`、`image_types` metadata、trace 新键 | §4 CTP2 用例全绿；开关关闭时既有 Captioner 测试全绿且调用次数不变 | 未开始 |
-| CTP3 | 分型 prompt：三个模板文件、按类型选择、兜底链、构造参数注入、D5 失败语义 | §4 CTP3 用例全绿；注入格式与 MRI4 用例不变 | 未开始 |
-| CTP4 | 版本标签：`resolve_ingestion_versions` 追加 `/caption=typed` | §4 CTP4 用例全绿；开关关闭时 `chunk_version` 与基线一致 | 未开始 |
+| CTP0 | 立项门实测（一次性脚本，不进 `src/`；需用户授权真实图片外发与 Vision 费用）：① ≥ 40 张真实语料图片人工标注类型，用草拟判型 prompt 测准确率与混淆矩阵；② 用现有通用 prompt 抽样 caption，按类统计要素缺失率（table：无关键取值；chart：无方向或对比词；diagram：无节点对）；③ 判型调用 token / 延迟（含 reasoning 情况与 `max_tokens` 取值）；④ 构建分型题集（每类 ≥ 10 题，与 golden set、MRI0 题集不相交）；D1–D8 裁决回填 §1.5 | 实测表与题集落盘绑定分析 `docs/analysis/image-caption-type-ctp0.md`；按 D8 写明继续或止于分析 | 未开始（暂缓：用户 2026-12-20 裁决先执行 CTP1–CTP4 离线任务，CTP0 / CTP5 待真实 Vision 授权后执行） |
+| CTP1 | 配置节：`TypeAwarePromptsConfig` + 解析校验 + 白名单；`config/settings.yaml` 写入注释块（`enabled: false`） | §4 CTP1 用例全绿；整节缺失与 `enabled: false` 时 Settings 对象行为与基线一致 | 已完成（2026-12-20）：`test_ingestion_config.py` 新增 16 例全绿（文件 76 passed，含参数化 11 例 fail-fast），既有 Captioner 测试 42 例回归全绿；settings.yaml 注释块按 §3.6 外形写入 |
+| CTP2 | 判型阶段：判型 prompt 加载与兜底、调用与解析、`type_cache`、`image_types` metadata、trace 新键 | §4 CTP2 用例全绿；开关关闭时既有 Captioner 测试全绿且调用次数不变 | 已完成（2026-12-20）：新增 `tests/unit/test_image_captioner_type_aware.py` 38 例，验收 6 文件合计 86 passed；开关关闭时既有 Captioner 测试全绿且调用次数不变；`classifications_deduped` 缓存命中分支经一轮修复后全绿 |
+| CTP3 | 分型 prompt：三个模板文件、按类型选择、兜底链、构造参数注入、D5 失败语义 | §4 CTP3 用例全绿；注入格式与 MRI4 用例不变 | 已完成（2026-12-20）：三个分型模板文件落地（无 `#` 注释行）、按类型选择与兜底链、`type_prompts=` / `classify_prompt=` 注入、D5 失败语义；`test_image_captioner_inject.py` 9 例 MRI4 回归全绿 |
+| CTP4 | 版本标签：`resolve_ingestion_versions` 追加 `/caption=typed` | §4 CTP4 用例全绿；开关关闭时 `chunk_version` 与基线一致 | 已完成（2026-12-20）：三开关全开追加 `/caption=typed`、缺任一不追加，`test_ingestion_config.py` 82 passed（原 76 + 新 6） |
 | CTP5 | 门控真实冒烟与检索指标（D7）：按 §4 执行；caption 人工抽检每类 ≥ 10 条 | 分型题集分型开的 hit_rate@5 与 MRR 均高于分型关；MRI0 题集不低于分型关同轮；抽检要素命中率高于 CTP0 ② 的基线；指标落盘绑定分析 | 未开始 |
 | CTP6 | 回写与收口：按 §7 回写；全量禁网 pytest + 红线 + 文档守卫 | 回写完成；全量回归全绿；进入冻结流程 | 未开始 |
 
 依赖顺序：CTP0（D8 通过）→ CTP1 → CTP2 → CTP3 → CTP4 → CTP5 → CTP6。CTP4 只依赖 CTP1，可与 CTP2 / CTP3 并行。
 
 > 进度备注：交付后在各任务行回填状态与关键实测数据；全部收口后本规格移入 `docs/frozen/` 并按当时 frozen/ 最大编号 +1 分配编号，同步 MOC。
+>
+> 2026-12-20 补记：CTP1–CTP4 完成（并行实现，文件边界互不相交）；由 CTP2 会话做集成验证——判型 → 分型选择 → 描述全链衔接无缺口，CI 等价禁网全量 pytest 全绿（裸命令不禁网时 `test_chat_auto_mode.py` 2 例因真实 socket 行为差异失败，属运行方式差异非代码缺陷）。D1–D8 已按 §1.5 起草建议裁决回填。
 
 ## 6. 验收清单
 
