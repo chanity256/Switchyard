@@ -13,6 +13,7 @@ from core.settings import (
     IngestionRetryConfig,
     IngestionSourceFiltersConfig,
     IngestionVersionPolicyConfig,
+    TypeAwarePromptsConfig,
     load_settings,
     resolve_ingestion_versions,
 )
@@ -292,6 +293,69 @@ def test_chunk_version_explicit_override_not_appended(tmp_path: Path):
 
 
 # ---------------------------------------------------------------------------
+# CTP4：type_aware_prompts.enabled 时 chunk_version 再追加 /caption=typed
+# ---------------------------------------------------------------------------
+
+
+def test_chunk_version_appends_caption_typed_when_all_switches_on(tmp_path: Path):
+    yaml_text = (
+        "splitter:\n  chunk_size: 800\n  chunk_overlap: 100\n"
+        "ingestion:\n"
+        "  image_captioner:\n"
+        "    enabled: true\n    inject_into_text: true\n"
+        "    type_aware_prompts:\n      enabled: true\n"
+    )
+    settings = load_settings(_write(tmp_path, yaml_text))
+    assert resolve_ingestion_versions(settings)["chunk_version"] == (
+        "recursive/800/100/refine=rule/caption=inject/caption=typed"
+    )
+
+
+@pytest.mark.parametrize(
+    "captioner_yaml,expected",
+    [
+        # Captioner 整节缺失
+        ("", "recursive/800/100/refine=rule"),
+        # Captioner 关闭但分型开关打开
+        (
+            "ingestion:\n  image_captioner:\n    enabled: false\n"
+            "    type_aware_prompts:\n      enabled: true\n",
+            "recursive/800/100/refine=rule",
+        ),
+        # 注入关闭但 Captioner 与分型开关打开
+        (
+            "ingestion:\n  image_captioner:\n    enabled: true\n    inject_into_text: false\n"
+            "    type_aware_prompts:\n      enabled: true\n",
+            "recursive/800/100/refine=rule",
+        ),
+        # 分型开关关闭：与既有 /caption=inject 行为兼容
+        (
+            "ingestion:\n  image_captioner:\n    enabled: true\n    inject_into_text: true\n",
+            "recursive/800/100/refine=rule/caption=inject",
+        ),
+    ],
+)
+def test_chunk_version_no_typed_when_any_switch_off(
+    tmp_path: Path, captioner_yaml: str, expected: str
+):
+    yaml_text = "splitter:\n  chunk_size: 800\n  chunk_overlap: 100\n" + captioner_yaml
+    settings = load_settings(_write(tmp_path, yaml_text))
+    assert resolve_ingestion_versions(settings)["chunk_version"] == expected
+
+
+def test_chunk_version_explicit_override_not_appended_with_type_aware(tmp_path: Path):
+    yaml_text = (
+        "ingestion:\n"
+        "  image_captioner:\n"
+        "    enabled: true\n    inject_into_text: true\n"
+        "    type_aware_prompts:\n      enabled: true\n"
+        "  version_policy:\n    chunk_version: c1\n"
+    )
+    settings = load_settings(_write(tmp_path, yaml_text))
+    assert resolve_ingestion_versions(settings)["chunk_version"] == "c1"
+
+
+# ---------------------------------------------------------------------------
 # MRI1/MRI5：ingestion.markdown.remote_images 配置解析
 # ---------------------------------------------------------------------------
 
@@ -376,3 +440,136 @@ def test_repo_settings_yaml_remote_images_enabled_per_d2():
     repo_root = Path(__file__).resolve().parents[2]
     ri = load_settings(repo_root / "config" / "settings.yaml").ingestion.markdown.remote_images
     assert ri.enabled is True
+
+
+# ---------------------------------------------------------------------------
+# CTP1：ingestion.image_captioner.type_aware_prompts 配置解析
+# （IMAGE_CAPTION_TYPE_PROMPTS_SPEC §3.6 / §4）
+# ---------------------------------------------------------------------------
+
+
+_TAP_DEFAULT_PROMPTS = {
+    "table": "config/prompts/image_captioning_table.txt",
+    "chart": "config/prompts/image_captioning_chart.txt",
+    "diagram": "config/prompts/image_captioning_diagram.txt",
+}
+
+
+def test_type_aware_prompts_section_missing_uses_defaults(tmp_path: Path):
+    captioner = load_settings(_write(tmp_path, "")).ingestion.image_captioner
+    assert captioner.type_aware_prompts == TypeAwarePromptsConfig()
+    tap = captioner.type_aware_prompts
+    assert tap.enabled is False
+    assert tap.classify_prompt_path == "config/prompts/image_type_classify.txt"
+    assert tap.classify_max_tokens == 16
+    assert tap.prompts == _TAP_DEFAULT_PROMPTS
+    assert tap.extra == {}
+    assert captioner.extra == {}
+
+
+def test_type_aware_prompts_parse_explicit_values(tmp_path: Path):
+    yaml_text = (
+        "ingestion:\n"
+        "  image_captioner:\n"
+        "    type_aware_prompts:\n"
+        "      enabled: true\n"
+        "      classify_prompt_path: prompts/classify.txt\n"
+        "      classify_max_tokens: 32\n"
+        "      prompts:\n"
+        "        table: prompts/table.txt\n"
+        "        chart: prompts/chart.txt\n"
+        "        diagram: prompts/diagram.txt\n"
+    )
+    tap = load_settings(_write(tmp_path, yaml_text)).ingestion.image_captioner.type_aware_prompts
+    assert tap == TypeAwarePromptsConfig(
+        enabled=True,
+        classify_prompt_path="prompts/classify.txt",
+        classify_max_tokens=32,
+        prompts={
+            "table": "prompts/table.txt",
+            "chart": "prompts/chart.txt",
+            "diagram": "prompts/diagram.txt",
+        },
+        extra={},
+    )
+
+
+def test_type_aware_prompts_partial_prompts_fill_defaults(tmp_path: Path):
+    yaml_text = (
+        "ingestion:\n"
+        "  image_captioner:\n"
+        "    type_aware_prompts:\n"
+        "      enabled: true\n"
+        "      prompts:\n"
+        "        table: prompts/table.txt\n"
+    )
+    tap = load_settings(_write(tmp_path, yaml_text)).ingestion.image_captioner.type_aware_prompts
+    assert tap.prompts == {**_TAP_DEFAULT_PROMPTS, "table": "prompts/table.txt"}
+
+
+def test_type_aware_prompts_disabled_matches_baseline(tmp_path: Path):
+    """整节缺失与 enabled: false 时 Settings 对象与基线一致（§5 CTP1 验收）。"""
+    baseline = load_settings(_write(tmp_path, "")).ingestion.image_captioner
+    yaml_text = (
+        "ingestion:\n"
+        "  image_captioner:\n"
+        "    type_aware_prompts:\n"
+        "      enabled: false\n"
+    )
+    disabled = load_settings(_write(tmp_path, yaml_text)).ingestion.image_captioner
+    assert disabled == baseline
+
+
+def test_repo_settings_yaml_type_aware_stays_baseline():
+    repo_root = Path(__file__).resolve().parents[2]
+    captioner = load_settings(repo_root / "config" / "settings.yaml").ingestion.image_captioner
+    assert captioner.type_aware_prompts == TypeAwarePromptsConfig()
+    assert captioner.type_aware_prompts.enabled is False
+
+
+@pytest.mark.parametrize(
+    "section,fragment",
+    [
+        ("ingestion:\n  image_captioner:\n    type_aware_prompts: 3\n", "must be a mapping"),
+        ("ingestion:\n  image_captioner:\n    type_aware_prompts:\n      foo: 1\n", "unknown keys"),
+        (
+            "ingestion:\n  image_captioner:\n    type_aware_prompts:\n      prompts: 'x'\n",
+            "prompts' must be a mapping",
+        ),
+        (
+            "ingestion:\n  image_captioner:\n    type_aware_prompts:\n      prompts:\n        other: p.txt\n",
+            "unknown types",
+        ),
+        (
+            "ingestion:\n  image_captioner:\n    type_aware_prompts:\n      prompts:\n        foo: p.txt\n",
+            "unknown types",
+        ),
+        (
+            "ingestion:\n  image_captioner:\n    type_aware_prompts:\n      prompts:\n        table: 3\n",
+            "prompts.table",
+        ),
+        (
+            "ingestion:\n  image_captioner:\n    type_aware_prompts:\n      prompts:\n        chart: ''\n",
+            "prompts.chart",
+        ),
+        (
+            "ingestion:\n  image_captioner:\n    type_aware_prompts:\n      classify_max_tokens: 0\n",
+            "classify_max_tokens",
+        ),
+        (
+            "ingestion:\n  image_captioner:\n    type_aware_prompts:\n      classify_max_tokens: -1\n",
+            "classify_max_tokens",
+        ),
+        (
+            "ingestion:\n  image_captioner:\n    type_aware_prompts:\n      classify_max_tokens: 1.5\n",
+            "classify_max_tokens",
+        ),
+        (
+            "ingestion:\n  image_captioner:\n    type_aware_prompts:\n      classify_max_tokens: true\n",
+            "classify_max_tokens",
+        ),
+    ],
+)
+def test_type_aware_prompts_invalid_values_fail_fast(tmp_path: Path, section: str, fragment: str):
+    with pytest.raises(ConfigError, match=fragment):
+        load_settings(_write(tmp_path, section))
