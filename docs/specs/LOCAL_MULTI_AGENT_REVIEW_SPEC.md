@@ -231,7 +231,7 @@ rex run -s "$sess" -c "$REPO" --label "<任务ID>" --focus=false --json \
 | LMR1 | 归因引擎实现 + 离线单测 | 先写 `.agents/plans/LMR1.md`；§4 归因用例全绿；`--dry-run` 分区输出含归因依据与实例数估计；基线缺失 fail-fast | 已完成（2026-12-19，`scripts/review_commits.py plan` + 27 例单测全绿，全量禁网回归 4117 passed / 0 failed，实现细化见 plan Deviations 与 §3.2 括注） |
 | LMR2 | 编排器 + worker（rex / subprocess runner） | 先写 `.agents/plans/LMR2.md`；fake runner 单测全绿；真实 rex 起 1 个单位 → worker 运行 → `exit.json` 判完成 → 快照清理，人工冒烟通过 | 代码完成（2026-12-19，worker/run/模型解析交付；`test_review_commits.py` 56 例全绿，全量禁网回归 4143 passed / 44 skipped / 1 xfailed，红线检查 0 违规；真实 rex/droid 冒烟为门控项未执行，待人工触发，步骤见 `.agents/plans/LMR2.md` Verification 同源交接记录） |
 | LMR3 | 验证遍 + 报告聚合器 | 先写 `.agents/plans/LMR3.md`；§4 聚合与验证合并单测全绿；report.md 含运行信息 / 总览表（含失败类状态）/ 稳定 ID / rule_source / 验证状态 / 附录 | 已完成（2026-12-19，`report` 子命令 + 17 例新增单测全绿，全量禁网回归 4131 passed / 0 failed，实现细化见 plan Deviations） |
-| LMR4 | OF 实例端到端试运行（花 token，人工触发） | dry-run 与 LMR0 推演一致并经人确认 → ≤4 并发实跑 5 个单位（含 P0/P1 验证）→ report.md 产出 → 裁决逐条写入第 9 章，需修复项另开 backlog 提案（D10）；不写回已冻结的 34 号 | 待开始 |
+| LMR4 | OF 实例端到端试运行（花 token，人工触发） | dry-run 与 LMR0 推演一致并经人确认 → ≤4 并发实跑 5 个单位（含 P0/P1 验证）→ report.md 产出 → 裁决逐条写入第 9 章，需修复项另开 backlog 提案（D10）；不写回已冻结的 34 号 | 已完成（2026-12-20，记录见 §9；执行层勘误两轮见 §10 v0.4/v0.5） |
 | LMR5 | 回写与收口准备 | §7 回写清单逐项核对；全量禁网 pytest 全绿；`check_redlines.py` 0 违规；`git worktree list` 无残留 | 待开始 |
 
 依赖顺序：LMR0 → LMR1 → LMR2 → LMR3 → LMR4 → LMR5（LMR2/LMR3 可在 LMR1 后并行）。LMR4 的范围参数：OF 尚未合入时 `--range fork/main..fork/feat/of-ocr-followups`；已合入时 `--range <OF 合并 commit>^1..<OF 合并 commit>^2`。
@@ -276,7 +276,22 @@ rex run -s "$sess" -c "$REPO" --label "<任务ID>" --focus=false --json \
 
 ## 9. LMR4 试运行记录与裁决
 
-（LMR4 执行后填写：运行 run_id、范围与 base/head sha、模型与参数、各单位状态与用时、发现清单摘要（稳定 ID、级别、验证状态）、逐条裁决 `fix-now / fix-later / won't-fix(理由)`、需修复项对应的 backlog 提案链接。报告原文不复制到本章，只记裁决结论与必要摘要。）
+**试运行（2026-12-20 收口，人工触发并确认额度）**
+
+| 项 | 值 |
+|----|----|
+| 范围 | `dc7c535^1..dc7c535^2`（base `e461977` → head `c3312a8`，OF 系列 6 个代码 commit） |
+| 审查单位 | 5（OF1 `82c0215`、OF2 `404ad09`、OF3 `8caa525`、OF4 `aaab5b9`、OF6 `43a0dc7`+`5460a4a`），与 LMR0 推演逐项一致 |
+| 模型 | `oc-deepseek-v4.1-flash` → `custom:oc-deepseek-v4.1-flash-2`（D2 运行时解析首次端到端生效），`-r high`，`--auto medium`（勘误后，见 §10） |
+| 运行 | run `20261220-093120-feat-lmr-integration`（runner=rex，≤4 槽位并发）；OF1/OF2/OF3 首轮 pass 1 完成，OF4 真实超时（1200 s 上限，558 diff 行，经 `--retry-failed --timeout 2400` 重跑完成），OF6 因复合只读命令权限中止（勘误后重跑完成）；终态 **5/5 pass 1 完成**。首跑 run `20261219-225323`（无 `--auto`）5 单位全部权限中止，产物留档作勘误证据 |
+| 用量参考 | 单单位 pass 1 约 10–15 min（OF1 实测 877 s：输入 103,902 / 输出 69,969 / 缓存读 1.14M / thinking 65,407 / 21 次模型调用） |
+| 验证遍 | 未触发（D9：仅 P0/P1 进入验证；本次 P0/P1 为零） |
+
+**聚合结果**：5 单位全部 **LGTM**（无 P0/P1）；发现 **14 条 = 0 P0 / 0 P1 / 6 P2 / 8 P3**，全部带稳定 ID（`R-OF*-NN`）与 rule_source；总览表与附录（rejected 候选、未归属、待指派均为空）符合 §3.5。报告原文 `logs/reviews/20261220-093120-feat-lmr-integration/report.md`（gitignored，不入库）。
+
+**裁决（2026-12-20，使用者批量裁决）**：14 条全部 `fix-now`；承载方式为「只记台账、修复另行排期」（使用者决定，LMR4 收口不阻塞）。发现主题集中两类：① OF6 门控 e2e 的 skip 路径掩盖回归（R-OF6-01/02/03，与「全部 skip 不算通过」验收意图相悖）；② 测试落点 / 断言口径与规格任务表不一致（R-OF1-01、R-OF2-01）。单条真缺陷嫌疑：R-OF3-03（`scripts/ingest.py` 降级明细与 degraded 计数口径不一致，P3）。
+
+**回写落点（D10）**：裁决与修复排期状态落派生台账 [ocr-review-followups_backlog.md](../backlog/ocr-review-followups_backlog.md)；34 号冻结规格不回写。SD2 纪律核对：P0/P1 为零，无「必须修复或书面说明」项。
 
 ## 10. 变更记录
 
