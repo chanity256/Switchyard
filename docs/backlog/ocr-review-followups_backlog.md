@@ -3,7 +3,7 @@
 
 # OCR Review 遗留台账（ocr-review-followups）
 
-**起源**：[LMR4 试运行](../specs/LOCAL_MULTI_AGENT_REVIEW_SPEC.md)（run `20261220-093120-feat-lmr-integration`，报告 `logs/reviews/20261220-093120-feat-lmr-integration/report.md`，gitignored 不入库）——本地多 Agent 并行 Review 管线对 OF 系列 5 个审查单位（OF1–OF4、OF6，共 6 commit，范围 `dc7c535^1..dc7c535^2`）的首实例实跑产出。发现全文（含描述与建议修复）以报告原文为准，本台账只记裁决与排期状态。
+**起源**：[LMR4 试运行](../frozen/35_LOCAL_MULTI_AGENT_REVIEW_SPEC_frozen.md)（run `20261220-093120-feat-lmr-integration`，报告 `logs/reviews/20261220-093120-feat-lmr-integration/report.md`，gitignored 不入库）——本地多 Agent 并行 Review 管线对 OF 系列 5 个审查单位（OF1–OF4、OF6，共 6 commit，范围 `dc7c535^1..dc7c535^2`）的首实例实跑产出。发现全文（含描述与建议修复）以报告原文为准，本台账只记裁决与排期状态。
 
 ## 1. 它解决什么问题
 
