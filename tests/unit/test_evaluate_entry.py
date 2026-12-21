@@ -187,7 +187,10 @@ class TestDefaults:
         from core.settings import load_settings
         from libs.evaluator.custom_evaluator import CustomEvaluator
 
+        # RA3 后相对 persist_path 按 resolve_project_root() 锚定，仅 chdir 已失效；
+        # 补设 RAG_PROJECT_ROOT 使仓库配置中的 data/db/chroma 落到 tmp_path。
         monkeypatch.chdir(tmp_path)
+        monkeypatch.setenv("RAG_PROJECT_ROOT", str(tmp_path))
         settings = load_settings(str(_REPO_ROOT / "config" / "settings.yaml"))
         runner = entry.build_runner(settings, "custom")
         assert isinstance(runner.evaluator, CustomEvaluator)
