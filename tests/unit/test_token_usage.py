@@ -186,6 +186,59 @@ def test_accumulator_multithreaded_accumulation_deterministic():
 
 
 # ---------------------------------------------------------------------------
+# UsageAccumulator.add 的输入归一（TUS-INT 缺陷 3）
+# ---------------------------------------------------------------------------
+
+
+def test_accumulator_add_normalizes_alias_forms():
+    """provider 原始别名形态直接 add：token 不再丢失（调用点无需先归一）。"""
+    acc = UsageAccumulator()
+    acc.add({"input_tokens": 200, "output_tokens": 30, "total_tokens": 230})
+    acc.add({"prompt_eval_count": 7, "eval_count": 3})
+    assert acc.to_details() == {
+        "calls": 2,
+        "calls_with_usage": 2,
+        "prompt_tokens": 207,
+        "completion_tokens": 33,
+        "total_tokens": 240,
+    }
+
+
+def test_accumulator_add_normalization_idempotent_for_normalized_input():
+    """已归一输入再归一结果不变；total 缺失且只有单侧时不派生 total。"""
+    acc = UsageAccumulator()
+    acc.add({"prompt_tokens": 100, "completion_tokens": 20, "total_tokens": 120})
+    acc.add({"prompt_tokens": 5})
+    assert acc.to_details() == {
+        "calls": 2,
+        "calls_with_usage": 2,
+        "prompt_tokens": 105,
+        "completion_tokens": 20,
+        "total_tokens": 120,
+    }
+
+
+def test_accumulator_add_unrecognized_keys_not_counted_as_usage():
+    """有 usage 包但无可识别键：计调用、不计 calls_with_usage、不累加。"""
+    acc = UsageAccumulator()
+    acc.add({"foo": 5, "reasoning_tokens": 2})
+    acc.add({"input_tokens": "many", "output_tokens": None})
+    assert acc.to_details() == {"calls": 2, "calls_with_usage": 0}
+    assert list(acc.to_details()) == ["calls", "calls_with_usage"]
+
+
+def test_accumulator_add_alias_invalid_falls_back_to_canonical():
+    """别名值非法时沿优先级回退到规范键取值。"""
+    acc = UsageAccumulator()
+    acc.add({"input_tokens": "10", "prompt_tokens": 4})
+    assert acc.to_details() == {
+        "calls": 1,
+        "calls_with_usage": 1,
+        "prompt_tokens": 4,
+    }
+
+
+# ---------------------------------------------------------------------------
 # BaseEmbedding.embed_with_usage 缺省实现（fake 零改动兼容）
 # ---------------------------------------------------------------------------
 

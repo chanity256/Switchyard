@@ -118,18 +118,24 @@ class UsageAccumulator:
 
         每次调用 ``calls`` 加一（无论是否拿到 usage）；``usage`` 非空时
         ``calls_with_usage`` 加一并逐键累加（D6：未返回 usage 的调用不补 0，
-        token 数只累加有 usage 的调用）。非 int（含 bool）的键值丢弃。
+        token 数只累加有 usage 的调用）。
+
+        输入先经 :func:`normalize_usage` 归一：provider 原始 usage 的别名形态
+        （``input_tokens`` / ``output_tokens`` / ``prompt_eval_count`` /
+        ``eval_count``）不再丢 token；对已归一的输入幂等；有 usage 包但无可识别
+        键（归一后为 ``None``）不计 ``calls_with_usage``。
         """
         with self._lock:
             self._calls += 1
-            if not usage:
+            normalized = normalize_usage(usage) if isinstance(usage, Mapping) else None
+            if normalized is None:
                 return
             self._calls_with_usage += 1
-            for key, value in usage.items():
-                amount = _int_or_none(value)
-                if amount is None:
+            for key in _TOKEN_KEYS:
+                value = normalized.get(key)
+                if value is None:
                     continue
-                self._totals[key] = self._totals.get(key, 0) + amount
+                self._totals[key] = self._totals.get(key, 0) + value
 
     def to_details(self) -> dict[str, int] | None:
         """产出阶段 details 的 ``token_usage`` 字典；未发生任何调用时 ``None``。

@@ -472,10 +472,11 @@ class ChatEngine:
             if not isinstance(exc, ModeRouterError):
                 logger.warning("mode router raised unexpectedly: %s", exc)
         routing["input_tokens"] = getattr(router, "last_input_tokens", None)
-        # TUS2：后端返回 usage 时写归一 token_usage（仅此时；既有 input_tokens 键不变）。
+        # 后端返回 usage 时写 token_usage（UsageAccumulator 形态，单次调用
+        # calls=1，对齐 §3.2 阶段字段契约；既有 input_tokens 键不变）。
         router_usage = getattr(router, "last_usage", None)
         if router_usage:
-            routing["token_usage"] = dict(router_usage)
+            routing["token_usage"] = _token_usage_details(True, router_usage)
         routing["elapsed_ms"] = round((time.perf_counter() - started) * 1000, 3)
         state.trace.record_stage("mode_routing", **routing)
         if routing["fallback_reason"] is not None:

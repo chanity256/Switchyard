@@ -238,8 +238,13 @@ def test_mode_routing_stage_records_token_usage(store):
     )
     trace = _auto_harness(store, router)
     stage = next(s for s in trace.stages if s["stage"] == "mode_routing")
+    # TUS-INT：token_usage 为 UsageAccumulator 形态（单次调用 calls=1，§3.2 契约）
     assert stage["token_usage"] == {
-        "prompt_tokens": 200, "completion_tokens": 30, "total_tokens": 230,
+        "calls": 1,
+        "calls_with_usage": 1,
+        "prompt_tokens": 200,
+        "completion_tokens": 30,
+        "total_tokens": 230,
     }
     assert stage["input_tokens"] == 200  # 既有键不变
     assert stage["decided"] == "hybrid" and stage["fallback_reason"] is None
