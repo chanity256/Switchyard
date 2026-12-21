@@ -23,7 +23,7 @@ import pytest
 from core.settings import Settings, load_settings
 from core.trace.trace_context import TraceContext
 from core.types import RetrievalResult
-from libs.embedding.base_embedding import BaseEmbedding
+from libs.embedding.base_embedding import BaseEmbedding, EmbeddingResult
 from libs.vector_store.base_vector_store import BaseVectorStore, QueryResult
 from core.query_engine.dense_retriever import DenseRetrievalError, DenseRetriever
 
@@ -344,3 +344,64 @@ def test_default_construction_uses_factories(tmp_path):
         EmbeddingFactory._registry.update(saved_emb)
         VectorStoreFactory._registry.clear()
         VectorStoreFactory._registry.update(saved_vs)
+
+
+# ---------------------------------------------------------------------------
+# token_usage 打点（TUS2）
+# ---------------------------------------------------------------------------
+
+
+class _UsageEmbedding(_FakeEmbedding):
+    """覆盖 ``embed_with_usage`` 返回带 usage 的结果（模拟真实 provider，TUS1 契约）。"""
+
+    def __init__(self, usage=None, vectors=None):
+        super().__init__(vectors)
+        self._usage = usage
+
+    def embed_with_usage(self, texts, *, trace=None, **kwargs):
+        self.calls.append(list(texts))
+        return EmbeddingResult(vectors=[list(v) for v in self._vectors], usage=self._usage)
+
+
+def test_dense_retrieval_records_token_usage_when_usage_present(tmp_path):
+    hits = [QueryResult(id="c1", score=0.5, text="t", metadata={"k": "v"})]
+    embedding = _UsageEmbedding(usage={"prompt_tokens": 12, "total_tokens": 12})
+    retriever = DenseRetriever(
+        _settings(tmp_path), embedding_client=embedding, vector_store=_FakeStore(hits)
+    )
+    trace = TraceContext()
+    retriever.retrieve("q", 4, trace=trace)
+    stage = trace.get_stage("dense_retrieval")
+    assert stage["details"]["token_usage"] == {
+        "calls": 1,
+        "calls_with_usage": 1,
+        "prompt_tokens": 12,
+        "total_tokens": 12,
+    }
+    assert embedding.calls == [["q"]]
+
+
+def test_dense_retrieval_token_usage_counts_call_without_usage(tmp_path):
+    """fake 无 usage（缺省 embed_with_usage 返回 usage=None）：D6 只出 calls 两键。"""
+    hits = [QueryResult(id="c1", score=0.5, text="t", metadata={"k": "v"})]
+    embedding = _FakeEmbedding()
+    retriever = DenseRetriever(
+        _settings(tmp_path), embedding_client=embedding, vector_store=_FakeStore(hits)
+    )
+    trace = TraceContext()
+    retriever.retrieve("q", 4, filters={"collection": "x"}, trace=trace)
+    details = trace.get_stage("dense_retrieval")["details"]
+    assert details["token_usage"] == {"calls": 1, "calls_with_usage": 0}
+    # 既有键与键序逐字节不变，token_usage 只追加在末尾
+    assert list(details) == ["top_k", "filter_keys", "hits", "elapsed_ms", "preview", "token_usage"]
+    assert embedding.calls == [["q"]]
+
+
+def test_dense_retrieval_without_trace_has_no_token_usage(tmp_path):
+    retriever = DenseRetriever(
+        _settings(tmp_path),
+        embedding_client=_UsageEmbedding(usage={"prompt_tokens": 3, "total_tokens": 3}),
+        vector_store=_FakeStore(),
+    )
+    results = retriever.retrieve("q", 4)
+    assert len(results) == 0  # 无 trace 时照常返回，无任何打点副作用

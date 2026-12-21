@@ -349,3 +349,95 @@ def test_non_list_candidates_raises():
     reranker = LLMReranker(rc, _MockLLM(), prompt_template=_PROMPT_TEMPLATE)
     with pytest.raises(ValueError):
         reranker.rerank("query", "not a list")  # type: ignore[arg-type]
+
+
+# ---------------------------------------------------------------------------
+# last_token_usage（TUS2 / G1）
+# ---------------------------------------------------------------------------
+
+
+class _UsageMockLLM(BaseLLM):
+    """返回预设响应与 usage 的 mock，并记录收到的 messages / trace。"""
+
+    def __init__(self, response: str = "[1, 0]", *, usage=None, raise_exc: Exception | None = None):
+        self._response = response
+        self._usage = usage
+        self._raise = raise_exc
+        self.traces: list = []
+        self.messages_seen: list[list[str]] = []
+
+    def chat(self, messages, *, trace=None, **kwargs):
+        self.traces.append(trace)
+        self.messages_seen.append([m.content for m in messages])
+        if self._raise is not None:
+            raise self._raise
+        return ChatResponse(content=self._response, model="mock", usage=self._usage)
+
+
+def _usage_candidates():
+    return [
+        RerankCandidate(id="a", text="alpha", score=0.9, metadata={}),
+        RerankCandidate(id="b", text="beta", score=0.8, metadata={}),
+    ]
+
+
+def test_rerank_records_last_token_usage():
+    from core.settings import RerankConfig
+
+    llm = _UsageMockLLM(usage={"prompt_tokens": 100, "completion_tokens": 20, "total_tokens": 120})
+    reranker = LLMReranker(RerankConfig(backend="llm"), llm, prompt_template=_PROMPT_TEMPLATE)
+    result = reranker.rerank("q", _usage_candidates())
+    assert [c.id for c in result] == ["b", "a"]
+    assert reranker.last_fallback is False
+    assert reranker.last_token_usage == {
+        "prompt_tokens": 100, "completion_tokens": 20, "total_tokens": 120,
+    }
+    # 与 chat_text 行为一致：单条 user 消息 + trace 透传
+    assert llm.traces == [None]
+    assert len(llm.messages_seen[0]) == 1
+    assert llm.messages_seen[0][0].startswith("Query: q")
+
+
+def test_rerank_passes_trace_to_chat():
+    from core.settings import RerankConfig
+
+    trace = object()
+    llm = _UsageMockLLM()
+    reranker = LLMReranker(RerankConfig(backend="llm"), llm, prompt_template=_PROMPT_TEMPLATE)
+    reranker.rerank("q", _usage_candidates(), trace=trace)
+    assert llm.traces == [trace]
+
+
+def test_rerank_last_token_usage_none_when_no_usage():
+    from core.settings import RerankConfig
+
+    reranker = LLMReranker(RerankConfig(backend="llm"), _UsageMockLLM(), prompt_template=_PROMPT_TEMPLATE)
+    reranker.rerank("q", _usage_candidates())
+    assert reranker.last_token_usage is None
+    assert reranker.last_fallback is False  # 无 usage 不影响排序结果
+
+
+def test_rerank_last_token_usage_none_on_llm_exception():
+    from core.settings import RerankConfig
+
+    reranker = LLMReranker(
+        RerankConfig(backend="llm"),
+        _UsageMockLLM(raise_exc=RuntimeError("boom")),
+        prompt_template=_PROMPT_TEMPLATE,
+    )
+    result = reranker.rerank("q", _usage_candidates())
+    assert reranker.last_fallback is True
+    assert reranker.last_token_usage is None  # 失败的调用不计入用量
+    assert [c.id for c in result] == ["a", "b"]  # 回退原序
+
+
+def test_rerank_last_token_usage_reset_between_calls():
+    from core.settings import RerankConfig
+
+    llm = _UsageMockLLM(usage={"prompt_tokens": 5})
+    reranker = LLMReranker(RerankConfig(backend="llm"), llm, prompt_template=_PROMPT_TEMPLATE)
+    reranker.rerank("q1", _usage_candidates())
+    assert reranker.last_token_usage == {"prompt_tokens": 5}  # 无 completion 时不出 total
+    llm._usage = None
+    reranker.rerank("q2", _usage_candidates())
+    assert reranker.last_token_usage is None
