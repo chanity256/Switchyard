@@ -56,7 +56,8 @@ ingestion:
     inject_into_text: true   # MRI4：启用且产出描述时把 caption 注入 chunk 正文（[图片描述: ...]），可被检索；false 时正文与基线一致
     max_caption_chars: 500   # 注入正文的单条描述长度上限（超出截断加省略号；metadata 存原文）
     skip_ocr_pages: true     # OF2：与 OCR 同开时，跳过位于 OCR 已回填页（metadata.ocr_pages）上的图片，不再调用 Vision；需要两路都描述时设 false
-    # 图表分型提示词（CTP1，设计见 docs/specs/IMAGE_CAPTION_TYPE_PROMPTS_SPEC.md §3.6）。
+    # 图表分型提示词（CTP1，设计见 docs/frozen/37_IMAGE_CAPTION_TYPE_PROMPTS_SPEC_frozen.md §3.6；
+    # 立项门实测 D8 不通过、止于分析，保持关闭，见 docs/frozen/image-caption-type-ctp0_frozen.md）。
     # 整节缺失或 enabled=false 时 Captioner 行为与基线一致（单条通用 prompt，不判型）。
     # 启用时每张需描述的图先判型（table/chart/diagram/other，固定四类不可扩展，D2），
     # 再按类型选专用 prompt 描述；每图多一次 Vision 调用，判型失败回落 other（通用 prompt）。

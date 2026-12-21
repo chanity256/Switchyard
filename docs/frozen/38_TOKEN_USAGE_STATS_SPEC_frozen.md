@@ -16,7 +16,7 @@
 >
 > 日期：2026-12-21
 >
-> 关联：[07_LOGGING_SPEC_frozen.md](../frozen/07_LOGGING_SPEC_frozen.md)（trace 落盘与按日切分，不改）、[03_SIRCHMUNK_INTEGRATION_SPEC_frozen.md](../frozen/03_SIRCHMUNK_INTEGRATION_SPEC_frozen.md) 与 [19_PAGEINDEX_TREE_RETRIEVAL_SPEC_frozen.md](../frozen/19_PAGEINDEX_TREE_RETRIEVAL_SPEC_frozen.md)（sidecar 进程隔离红线）、[30_EVALUATION_RAGAS_SPEC_frozen.md](../frozen/30_EVALUATION_RAGAS_SPEC_frozen.md)（评估链路与 Judge 装配）、[IMAGE_CAPTION_TYPE_PROMPTS_SPEC.md](../specs/IMAGE_CAPTION_TYPE_PROMPTS_SPEC.md)（CTP，同改 `image_captioner.py`）、[team-multiuser-readiness_backlog.md](../backlog/team-multiuser-readiness_backlog.md) T2「用量账本」（多用户计费，本规格是其单机前置）、[retrieval-trace-mining_backlog.md](../backlog/retrieval-trace-mining_backlog.md)（同一 trace 数据源，正交）
+> 关联：[07_LOGGING_SPEC_frozen.md](../frozen/07_LOGGING_SPEC_frozen.md)（trace 落盘与按日切分，不改）、[03_SIRCHMUNK_INTEGRATION_SPEC_frozen.md](../frozen/03_SIRCHMUNK_INTEGRATION_SPEC_frozen.md) 与 [19_PAGEINDEX_TREE_RETRIEVAL_SPEC_frozen.md](../frozen/19_PAGEINDEX_TREE_RETRIEVAL_SPEC_frozen.md)（sidecar 进程隔离红线）、[30_EVALUATION_RAGAS_SPEC_frozen.md](../frozen/30_EVALUATION_RAGAS_SPEC_frozen.md)（评估链路与 Judge 装配）、[IMAGE_CAPTION_TYPE_PROMPTS_SPEC.md](../frozen/37_IMAGE_CAPTION_TYPE_PROMPTS_SPEC_frozen.md)（CTP，同改 `image_captioner.py`，已冻结 37 号）、[team-multiuser-readiness_backlog.md](../backlog/team-multiuser-readiness_backlog.md) T2「用量账本」（多用户计费，本规格是其单机前置）、[retrieval-trace-mining_backlog.md](../backlog/retrieval-trace-mining_backlog.md)（同一 trace 数据源，正交）
 
 ## 目录
 
