@@ -552,3 +552,70 @@ class TestEvaluationNestedShape:
                 "prompt_tokens": 110, "completion_tokens": 51, "total_tokens": 161,
             },
         ]
+
+
+class TestHybridAgenticUsage:
+    """TUF1：``hybrid`` 阶段 ``agentic_usage`` 子字典 → ``sidecar_llm`` 行。
+
+    对应 TOKEN_USAGE_FOLLOWUPS_SPEC §3.2 汇总规则（D1）：details 存在
+    ``agentic_usage`` 时按 sidecar 原生键（``llm_call_count`` /
+    ``total_llm_tokens``）出一行，method 沿用阶段 method；无该键时与基线一致
+    不产生行。
+    """
+
+    def test_hybrid_agentic_usage_maps_to_sidecar_llm(self):
+        stages = [
+            _stage(
+                "hybrid", "hybrid_search",
+                routes={"dense": 2, "sparse": 2, "agentic": 2},
+                agentic_usage={"llm_call_count": 2, "total_llm_tokens": 1536},
+            ),
+        ]
+        body = _tokens_of(TraceService(), stages)
+        assert body["rows"] == [
+            {
+                "stage": "hybrid", "method": "hybrid_search", "category": "sidecar_llm", "calls": 2,
+                "total_tokens": 1536,
+            },
+        ]
+        assert body["totals"] == {"sidecar_llm": {"calls": 2, "total_tokens": 1536}}
+
+    def test_hybrid_without_agentic_usage_has_no_row(self):
+        # 未触发第三路 / 降级时 details 无 agentic_usage 键：不出行（基线一致）。
+        stages = [
+            _stage("hybrid", "hybrid_search", routes={"dense": 2, "sparse": 2}, degraded=[], fused=4),
+        ]
+        assert _tokens_of(TraceService(), stages) is None
+
+    def test_hybrid_agentic_usage_without_call_count_has_no_row(self):
+        # 缺 llm_call_count 时不出行（与既有 sidecar 阶段「calls 为准」口径一致）。
+        stages = [
+            _stage("hybrid", "hybrid_search", agentic_usage={"total_llm_tokens": 100}),
+        ]
+        assert _tokens_of(TraceService(), stages) is None
+
+    def test_hybrid_agentic_usage_calls_only_omits_total(self):
+        stages = [
+            _stage("hybrid", "hybrid_search", agentic_usage={"llm_call_count": 1}),
+        ]
+        body = _tokens_of(TraceService(), stages)
+        assert body["rows"] == [
+            {"stage": "hybrid", "method": "hybrid_search", "category": "sidecar_llm", "calls": 1},
+        ]
+        assert body["totals"] == {"sidecar_llm": {"calls": 1}}
+
+    def test_hybrid_agentic_usage_merges_with_sidecar_stages_by_first_occurrence(self):
+        stages = [
+            _stage("hybrid", "hybrid_search", agentic_usage={"llm_call_count": 2, "total_llm_tokens": 100}),
+            _stage("agentic_search", "fast", llm_call_count=3, total_llm_tokens=200),
+        ]
+        body = _tokens_of(TraceService(), stages)
+        assert [row["stage"] for row in body["rows"]] == ["hybrid", "agentic_search"]
+        assert body["totals"] == {"sidecar_llm": {"calls": 5, "total_tokens": 300}}
+
+    def test_hybrid_agentic_usage_invalid_values_ignored(self):
+        # 非 int（含 bool）值丢弃：无有效 calls 时不出行。
+        stages = [
+            _stage("hybrid", "hybrid_search", agentic_usage={"llm_call_count": "3", "total_llm_tokens": True}),
+        ]
+        assert _tokens_of(TraceService(), stages) is None

@@ -241,6 +241,7 @@ class HybridSearch:
         # 执行一次，不因二次融合翻倍）。
         agentic_results: list[RetrievalResult] = []
         trigger_decision: TriggerDecision | None = None
+        agentic_usage: dict[str, int] | None = None
         if self._agentic_active:
             assert self._trigger is not None
             if self._trigger.strategy == TRIGGER_FALLBACK:
@@ -258,6 +259,11 @@ class HybridSearch:
                     "agentic route triggered (strategy=%s): %s",
                     self._trigger.strategy, trigger_decision.reason,
                 )
+                # TUF1：取值走 adapter 的 last_response 实例状态（adapter 每个
+                # HybridSearch 一份，CLI 单线程）。retrieve 前记下旧引用，调用后
+                # 比对身份——上一次请求的残留不串入本次（R1）；fake 检索器无该
+                # 属性时两侧同为 None，同样不写。
+                stale_response = getattr(self._agentic_retriever, "last_response", None)
                 try:
                     collection_filter = processed.filters.get("collection")
                     if collection_filter:
@@ -283,6 +289,12 @@ class HybridSearch:
                         2 - sum(1 for r in ("dense", "sparse") if r in failures),
                         failures["agentic"],
                     )
+                else:
+                    # 仅本次 retrieve 确实产生了新响应（正常返回）时读 sidecar
+                    # 汇总；失败降级与未产生新响应（如 AC4 空定界集短路）不写。
+                    response = getattr(self._agentic_retriever, "last_response", None)
+                    if response is not stale_response:
+                        agentic_usage = self._agentic_usage_from_response(response)
                 self.last_agentic_results = list(agentic_results)
 
         triggered = trigger_decision is not None and trigger_decision.triggered
@@ -342,6 +354,10 @@ class HybridSearch:
                 "triggered": True,
                 "reason": trigger_decision.reason if trigger_decision is not None else None,
             }
+            if agentic_usage is not None:
+                # TUF1（D1）：sidecar 原生键子字典；单键值缺失不出该键，
+                # 两键都缺时整键不写。
+                details["agentic_usage"] = agentic_usage
         trace.record_stage("hybrid", method="hybrid_search", details=details)
         self._logger.info(
             "hybrid search %r: dense=%d sparse=%d fused=%d -> %d results (%.1fms%s)",
@@ -354,6 +370,21 @@ class HybridSearch:
     # ------------------------------------------------------------------
     # 后置过滤
     # ------------------------------------------------------------------
+
+    @staticmethod
+    def _agentic_usage_from_response(response: Any) -> dict[str, int] | None:
+        """从本次第三路响应读 sidecar 汇总（TUF1，D1）。
+
+        沿用 sidecar 原生键 ``llm_call_count`` / ``total_llm_tokens``；非
+        ``int``（含 ``bool``）与缺失值丢弃，两键都无有效值时返回 ``None``
+        （调用方不写 ``agentic_usage`` 键）。
+        """
+        usage: dict[str, int] = {}
+        for key in ("llm_call_count", "total_llm_tokens"):
+            value = getattr(response, key, None)
+            if isinstance(value, int) and not isinstance(value, bool):
+                usage[key] = value
+        return usage or None
 
     @staticmethod
     def _apply_metadata_filters(

@@ -227,6 +227,8 @@ class TraceService:
           ``embedding`` → ``embedding``（读 ``token_usage`` 字典）
         - ``agentic_search`` / ``tree_search`` → ``sidecar_llm``（``llm_call_count``
           → ``calls``，``total_llm_tokens`` → ``total_tokens``）
+        - ``hybrid`` → ``sidecar_llm``（仅 details 带有 TUF1 ``agentic_usage``
+          子字典时：按 sidecar 原生键出一行，method 沿用阶段 method）
 
         同阶段 + 同 method + 同类别的多条记录合并为一行，行顺序按首次出现；
         ``totals`` 按类别小计（token 键只在实际累加到时出现）。没有任何行时返回
@@ -313,6 +315,20 @@ class TraceService:
                 if total is not None:
                     tokens["total_tokens"] = total
                 _add_token_row(rows, name, method, "sidecar_llm", calls, tokens)
+            return
+        if name == "hybrid":
+            # TUF1：第三路触发且拿到响应时 details 里带 ``agentic_usage``
+            # 子字典（sidecar 原生键）；未触发 / 降级 / 无响应时不写键，
+            # 该阶段不产生行（与基线一致）。
+            agentic_usage = _source_value(item, details, "agentic_usage")
+            if isinstance(agentic_usage, dict):
+                calls = token_int(agentic_usage.get("llm_call_count"))
+                if calls:
+                    tokens = {}
+                    total = token_int(agentic_usage.get("total_llm_tokens"))
+                    if total is not None:
+                        tokens["total_tokens"] = total
+                    _add_token_row(rows, name, method, "sidecar_llm", calls, tokens)
 
     def _trace_files(self) -> list[Path]:
         if is_single_file(self._path):

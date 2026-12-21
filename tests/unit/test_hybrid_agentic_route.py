@@ -21,6 +21,7 @@ from __future__ import annotations
 from dataclasses import replace
 from pathlib import Path
 from textwrap import dedent
+from types import SimpleNamespace
 
 import pytest
 
@@ -354,3 +355,126 @@ def test_both_main_routes_fail_raise_even_with_always(settings):
         hybrid.search("query", 5)
     # 主路全失败在触发判定之前即抛错：第三路不发起调用。
     assert agentic.calls == 0
+
+
+# ---------------------------------------------------------------------------
+# TUF1：hybrid 阶段 agentic_usage 落位（TOKEN_USAGE_FOLLOWUPS_SPEC §3.2，D1）
+# ---------------------------------------------------------------------------
+
+
+class _FakeAgenticAdapter:
+    """模拟 ``AgenticRouteAdapter`` 的鸭子形态（TUF1 用）。
+
+    与注入契约一致：``retrieve(query, top_k, trace=...)``；retrieve 成功后把
+    本次响应写入 ``last_response``（sidecar 原生键承载在 namespace 上），
+    ``update_last_response=False`` 时只返回结果不更新（模拟残留 / 短路路径）。
+    """
+
+    def __init__(
+        self,
+        results: list[RetrievalResult] | None = None,
+        *,
+        error: Exception | None = None,
+        response: dict | None = None,
+        update_last_response: bool = True,
+    ) -> None:
+        self._results = results if results is not None else [_r("agentic_1", 0.7), _r("agentic_2", 0.6)]
+        self._error = error
+        self._response = dict(response) if response else {}
+        self.update_last_response = update_last_response
+        self.calls = 0
+        self.last_response: object | None = None
+
+    def retrieve(self, query, top_k, trace=None, collection=None):
+        self.calls += 1
+        if self._error is not None:
+            raise self._error
+        if self.update_last_response:
+            self.last_response = SimpleNamespace(**self._response)
+        return list(self._results)[:top_k]
+
+
+def test_triggered_agentic_usage_written_with_both_keys(settings):
+    agentic = _FakeAgenticAdapter(response={"llm_call_count": 2, "total_llm_tokens": 1234})
+    hybrid = _make(_enabled(settings, trigger=TRIGGER_ALWAYS), agentic=agentic)
+    trace = TraceContext()
+    hybrid.search("query", 10, trace=trace)
+    stage = trace.get_stage("hybrid")
+    assert stage["details"]["agentic_usage"] == {"llm_call_count": 2, "total_llm_tokens": 1234}
+    # 既有 agentic 字段不受影响。
+    assert stage["details"]["routes"]["agentic"] == 2
+    assert stage["details"]["agentic_trigger"]["triggered"] is True
+
+
+def test_triggered_agentic_usage_partial_key_only(settings):
+    agentic = _FakeAgenticAdapter(response={"llm_call_count": 3})
+    hybrid = _make(_enabled(settings, trigger=TRIGGER_ALWAYS), agentic=agentic)
+    trace = TraceContext()
+    hybrid.search("query", 10, trace=trace)
+    # D1：单键值缺失不出该键。
+    assert trace.get_stage("hybrid")["details"]["agentic_usage"] == {"llm_call_count": 3}
+
+
+def test_triggered_agentic_usage_absent_when_response_has_no_keys(settings):
+    agentic = _FakeAgenticAdapter(response={"llm_call_count": None, "total_llm_tokens": None})
+    hybrid = _make(_enabled(settings, trigger=TRIGGER_ALWAYS), agentic=agentic)
+    trace = TraceContext()
+    hybrid.search("query", 10, trace=trace)
+    # D1：两键都缺时整键不写（其余 agentic 字段照常）。
+    details = trace.get_stage("hybrid")["details"]
+    assert "agentic_usage" not in details
+    assert details["routes"]["agentic"] == 2
+
+
+def test_agentic_failure_degradation_writes_no_usage(settings):
+    agentic = _FakeAgenticAdapter(error=RuntimeError("sidecar down"))
+    agentic.last_response = SimpleNamespace(llm_call_count=7, total_llm_tokens=700)  # 残留
+    hybrid = _make(_enabled(settings, trigger=TRIGGER_ALWAYS), agentic=agentic)
+    trace = TraceContext()
+    hybrid.search("query", 10, trace=trace)
+    # 第三路失败降级：不写 agentic_usage（sidecar 无本次响应，无从得知用量）。
+    details = trace.get_stage("hybrid")["details"]
+    assert "agentic_usage" not in details
+    assert "agentic" in details["degraded"]
+    assert details["agentic_trigger"]["triggered"] is True
+
+
+def test_stale_last_response_does_not_leak_into_details(settings):
+    # R1：retrieve 前记旧引用、调用后比对身份——上一次请求的残留不串入。
+    agentic = _FakeAgenticAdapter(update_last_response=False)  # 返回结果但不更新
+    agentic.last_response = SimpleNamespace(llm_call_count=9, total_llm_tokens=999)
+    hybrid = _make(_enabled(settings, trigger=TRIGGER_ALWAYS), agentic=agentic)
+    trace = TraceContext()
+    hybrid.search("query", 10, trace=trace)
+    assert agentic.calls == 1
+    assert "agentic_usage" not in trace.get_stage("hybrid")["details"]
+
+
+def test_consecutive_searches_only_capture_current_response(settings):
+    # 同一实例两次检索：第二次取的是第二次响应的用量，不串第一次的残留。
+    agentic = _FakeAgenticAdapter(response={"llm_call_count": 1, "total_llm_tokens": 100})
+    hybrid = _make(_enabled(settings, trigger=TRIGGER_ALWAYS), agentic=agentic)
+    trace1, trace2 = TraceContext(), TraceContext()
+    hybrid.search("query", 10, trace=trace1)
+    agentic._response = {"llm_call_count": 4, "total_llm_tokens": 400}
+    hybrid.search("query", 10, trace=trace2)
+    assert trace1.get_stage("hybrid")["details"]["agentic_usage"] == {
+        "llm_call_count": 1, "total_llm_tokens": 100,
+    }
+    assert trace2.get_stage("hybrid")["details"]["agentic_usage"] == {
+        "llm_call_count": 4, "total_llm_tokens": 400,
+    }
+
+
+def test_untriggered_details_byte_identical_with_stale_adapter_state(settings):
+    # 回归红线：未触发第三路时（即使 adapter 带残留 last_response），hybrid
+    # details 与基线（无第三路实现）逐字节一致。
+    agentic = _FakeAgenticAdapter()
+    agentic.last_response = SimpleNamespace(llm_call_count=9, total_llm_tokens=999)
+    hybrid = _make(_enabled(settings, trigger=TRIGGER_TOOL_ONLY), agentic=agentic)
+    baseline = _make(settings)
+    t1, t2 = TraceContext(), TraceContext()
+    r1 = baseline.search("query", 5, trace=t1)
+    r2 = hybrid.search("query", 5, trace=t2)
+    assert r1 == r2
+    assert _trace_stages_normalized(t1) == _trace_stages_normalized(t2)
