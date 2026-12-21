@@ -43,6 +43,7 @@
 - `docs/frozen/35_LOCAL_MULTI_AGENT_REVIEW_SPEC_frozen.md` — LMR 系列本地多 Agent 并行 Review（归因引擎按任务 ID 聚合 commit → detached worktree 快照中 `droid exec` 只读实例审查 → P0/P1 二次验证 → report 落 `logs/reviews/` 供裁决）；改动 `scripts/review_commits.py`、review 产物 / 裁决流或 `logs/reviews/` 消费方前先读。
 - `docs/frozen/37_IMAGE_CAPTION_TYPE_PROMPTS_SPEC_frozen.md` — CTP 系列图表分型提示词（判型 + 分型 prompt，CTP0 立项门实测不通过止于分析、功能默认关闭）；改动 `src/ingestion/transform/image_captioner.py` 分型链路、`type_aware_prompts` 配置或重开该规格前先读。
 - `docs/frozen/38_TOKEN_USAGE_STATS_SPEC_frozen.md` — TUS 系列 LLM Token 用量 Trace 统计（调用方把 provider usage 归一为 `token_usage` 写进既有阶段 details + `TraceService.stage_tokens()` / `token_summary` 服务端汇总 + Trace 详情页汇总区块）；改 trace token 字段、`stage_tokens` 汇总口径、`core/trace/token_usage.py` 或任一 `token_usage` 写入点（查询 / 摄取 / 评估链路）前先读。review 修复与统计口径勘误见 39 号 TUR 规格。
+- `docs/frozen/40_TEST_WORKSPACE_ISOLATION_SPEC_frozen.md` — TWI 系列测试工作区写隔离（7 处测试写污染点修 + `tests/_workspace_guard.py` 仓库 `data/` 与 `cache/` 写污染守卫，CI 离线测试默认开启）；改动 `tests/conftest.py`、`tests/_workspace_guard.py`、守卫单测、CI 离线测试步骤或新增写临时目录的测试前先读。
 
 **[docs/MOC.md](docs/MOC.md) 是 docs/ 目录的索引文档（MOC, Map of Content）**：在 docs/ 下增删文档后，必须同步更新 MOC.md 的对应条目；根目录 README 只按子目录粒度说明 docs/ 各目录的职责并指向 MOC（见 docs-governance skill §4.1），不逐文档列举，增删文档无需同步 README。
 
@@ -58,7 +59,7 @@ pytest tests/unit/test_xxx.py::test_name   # 单用例
 pytest tests/e2e_web -q              # Web UI 假后端启动冒烟（frontend/out 未构建则 skip）
 
 # CI 等价命令（.github/workflows/ci.yml 逐字同源；pytest-socket 禁网只放行 loopback，NO_PROXY 防经本地系统代理绕出）
-NO_PROXY='*' pytest tests -q --disable-socket --allow-unix-socket --allow-hosts=127.0.0.1,localhost,::1
+NO_PROXY='*' pytest tests -q --disable-socket --allow-unix-socket --allow-hosts=127.0.0.1,localhost,::1 --forbid-repo-writes
 python scripts/check_redlines.py     # 红线静态检查（sirchmunk import / llm_fallback / MCP stdout）
 python scripts/sync_skills.py        # skill 镜像同步：改 .factory/skills/ 后运行（--check 只校验；drift guard 见 test_skill_mirrors.py）
 python evals/run.py --case <id> --repeat 1   # agent evals：真实模型、花 token（全套 5 × 3 由 CI agent-evals.yml 跑，不进 pytest tests）

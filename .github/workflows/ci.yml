@@ -28,8 +28,10 @@ jobs:
         run: pip install -e ".[dev,ingest-formats]"
       # SD1.5：pytest-socket 只放行 loopback（e2e_web 假后端在本机起服务）；
       # NO_PROXY 防止经系统级本地代理（127.0.0.1）绕出外网。
+      # TWI4（D2 方案 A）：CI 默认开启仓库 data/ 与 cache/ 写污染守卫；
+      # 本地主工作树默认不开启（避免误伤并发服务写入）。
       - name: Offline tests (network disabled)
-        run: NO_PROXY='*' pytest tests -q --disable-socket --allow-unix-socket --allow-hosts=127.0.0.1,localhost,::1
+        run: NO_PROXY='*' pytest tests -q --disable-socket --allow-unix-socket --allow-hosts=127.0.0.1,localhost,::1 --forbid-repo-writes
       - name: Red-line checks
         run: python scripts/check_redlines.py
 

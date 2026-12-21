@@ -28,17 +28,24 @@ class FakeProc:
 
 
 @pytest.fixture
-def run_calls(monkeypatch):
+def run_calls(monkeypatch, tmp_path):
     calls = []
     monkeypatch.setattr(uvicorn, "run", lambda app, **kwargs: calls.append(kwargs))
     monkeypatch.delenv("RAG_API_TOKEN", raising=False)
+    # TWI3：数据目录按 RAG_PROJECT_ROOT 锚定 tmp_path，ensure_local_roots
+    # 不再在仓库根建 data/documents、data/uploads。
+    monkeypatch.setenv("RAG_PROJECT_ROOT", str(tmp_path))
     return calls
 
 
 @pytest.fixture
-def inject_settings(monkeypatch):
+def inject_settings(monkeypatch, tmp_path):
     """注入指定 ``agentic_search.enabled`` 的 Settings（默认配置 agentic 为 true，须显式覆盖）。"""
     from core.settings import load_settings
+
+    # TWI3：与 run_calls 同口径设置（test_manage_sidecar_ensures_before_uvicorn_and_stops_after
+    # 等只依赖本 fixture 而不依赖 run_calls，两处均须保证隔离）。
+    monkeypatch.setenv("RAG_PROJECT_ROOT", str(tmp_path))
 
     def _inject(enabled: bool):
         settings = load_settings(start_api.DEFAULT_CONFIG_PATH)
@@ -163,10 +170,13 @@ def test_sidecars_parsing_rules():
         assert exc.value.code == 2
 
 
-def test_all_enabled_ensure_order_and_reverse_stop(monkeypatch):
+def test_all_enabled_ensure_order_and_reverse_stop(monkeypatch, tmp_path):
     """三者都启用：拉起顺序 sirchmunk → pageindex → ocr（uvicorn 前），回收逆序（uvicorn 后）。"""
     import sidecar_manager
 
+    # TWI3：本用例不依赖 run_calls / inject_settings 两个夹具，须自设隔离
+    # （实测单跑即在仓库根建 data/documents、data/uploads）。
+    monkeypatch.setenv("RAG_PROJECT_ROOT", str(tmp_path))
     _inject_enabled(monkeypatch, agentic=True, pageindex=True, ocr=True)
     order: list[str] = []
     procs = {name: NamedProc(name) for name in ("sirchmunk", "pageindex", "ocr")}

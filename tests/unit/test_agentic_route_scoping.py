@@ -162,7 +162,9 @@ class TestCollectionScoping:
 
     def test_empty_scope_short_circuits_without_backend_call(self, env):
         backend = FakeAgenticSearch()
-        adapter, _ = _equipped(env["settings"], [str(env["docs"])], backend=backend)
+        # TWI1：显式注入空历史，避免 AgenticRouteAdapter 缺省构造
+        # SQLiteIntegrityChecker() 时锚定仓库根，写出 data/db/ingestion_history.db。
+        adapter, _ = _equipped(env["settings"], [str(env["docs"])], history=FakeHistory([]), backend=backend)
         results = adapter.retrieve("q", collection="EMPTY")
         assert results == []
         assert backend.last_request is None  # D3：未调用 sidecar
