@@ -31,6 +31,7 @@ rex events -s <SESSION> --json                  # 跟踪会话事件
 blk=$(rex split -b "$parent" --split=below --ratio 50 --label ORF1 -c "$wt" --json | jq -er '.block_ids[0]')
 sleep 2
 run=/tmp/spec-fleet/<run>   # run 目录
+mkdir -p "$run"/{prompts,reports,logs}   # 先建目录:console redirect、tee、报告写入都依赖,缺了 droid exec 启动即失败
 rex send -b "$blk" "droid exec --auto medium -f $run/prompts/ORF1.txt > $run/logs/ORF1.console.log 2>&1"
 rex send-key -b "$blk" enter
 ```
@@ -44,6 +45,25 @@ rex send-key -b "$blk" enter
 rex send -b "$blk" 'droid "$(cat /tmp/spec-fleet/<run>/prompts/ORF1.txt)"'
 rex send-key -b "$blk" enter
 ```
+
+## droid exec 可选参数速查
+
+默认启动命令不带、按需追加的参数(SKILL.md §5.1 引用本表):
+
+| 参数 | 作用 | 编排场景 |
+|---|---|---|
+| `-r/--reasoning-effort <level>` | 推理力度(取值随模型) | 大改任务可不设,走模型默认 |
+| `--output-format <fmt>` | text/json/stream-json/stream-jsonrpc/acp | 要机器解析 worker 输出时用 stream-json |
+| `--cwd <path>` | 工作目录 | 指向 worktree,替代 pane 内 cd |
+| `-s/--session-id <id>` / `--fork <id>` | 续会话 / 分叉会话 | 任务受阻重跑时带上下文续跑 |
+| `--only-tools` / `--add-tools` / `--remove-tools` | 工具白名单 / 增删 | 如 `--remove-tools Task` 禁 worker 再派生 agent |
+| `--append-system-prompt[-file]` | 追加系统提示词 | 纪律段从用户提示词挪到系统层 |
+| `--tag <spec>` | 会话打标(可多个) | 按 run-id 打标,事后 `droid search` 过滤 |
+| `--no-telemetry` / `--no-cloud-sync` | 关遥测 / 关云端会话同步 | 敏感语料 run 可加 |
+| `--settings <path>` | 本次运行合并的设置文件 | 临时改配置不动全局 |
+| `--use-spec` / `--spec-model` | spec 模式及专用模型 | worker 一般不用 |
+
+不用/慎用:`-w/--worktree`(skill 自建 worktree,无需 droid 托管)、`--mission`(与 Rex 编排互斥的替代路线)、`--skip-permissions-unsafe`(危险,不引入)。
 
 ## 布局惯例(一次多规格多波次)
 

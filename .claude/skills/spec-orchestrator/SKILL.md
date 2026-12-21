@@ -37,7 +37,7 @@ license: 同仓库许可
 
 ## 4. Worker 提示词
 
-- 按 `assets/worker-prompt-template.md` 实例化,存 `/tmp/spec-fleet/<run-id>/prompts/<TASK_ID>.txt`。
+- 按 `assets/worker-prompt-template.md` 实例化,存 `/tmp/spec-fleet/<run-id>/prompts/<TASK_ID>.txt`;run 目录三件套由 parent 先建好:`mkdir -p /tmp/spec-fleet/<run-id>/{prompts,reports,logs}`(console redirect、tee、报告写入与 fleet_report.sh 都依赖,缺了 worker 启动即失败)。
 - 必含:spec `@docs/specs/...` 相对路径、worktree 绝对路径与分支、「只执行 X」的任务范围、文件所有权、环境卡片(venv 测试命令)、报告文件路径、纪律段。
 - 显式注入要激活的 skill 名(如 `/auto-builder /docs-governance`)。
 - 提示词里的 `运行模式:WORKER_MODE` 行是 auto-builder Worker mode 的触发标记,不可删;它使 auto-builder 自己跳过 Find Task / 规格回填 / commit / 门控询问,而不是靠纪律段压制。
@@ -57,10 +57,10 @@ worker 统一经 `droid exec` 非交互启动,默认参数(改这里即可全局
 
 ```sh
 droid exec --auto medium \
-  -f /tmp/spec-fleet/<run>/prompts/<TASK>.txt > <run>/logs/<TASK>.console.log 2>&1
+  -f /tmp/spec-fleet/<run>/prompts/<TASK>.txt > /tmp/spec-fleet/<run>/logs/<TASK>.console.log 2>&1
 ```
 
-- 其他可按需追加的 exec 参数(默认不加,见 rex-playbook 的参数表):`-r/--reasoning-effort`、`--output-format`、`--cwd`、`--session-id` 续会话、`--only-tools/--remove-tools` 工具裁剪、`--no-telemetry`/`--no-cloud-sync`、`--append-system-prompt`。
+- 其他可按需追加的 exec 参数(默认不加,见 rex-playbook 的「droid exec 可选参数速查」表):`-r/--reasoning-effort`、`--output-format`、`--cwd`、`--session-id` 续会话、`--only-tools/--remove-tools` 工具裁剪、`--no-telemetry`/`--no-cloud-sync`、`--append-system-prompt`。
 - exec 为非交互:无审批门、用户不能插话;需要人盯审批或中途介入的任务才退回交互式 `droid "$(cat <prompt>)"` 启动,并事先告知用户差异。
 
 ## 6. 监控
