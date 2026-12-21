@@ -70,11 +70,41 @@ export interface StageTiming {
   elapsed_ms: number;
 }
 
+/** Token usage categories (TUS5 D3): three metering scales, never summed across. */
+export type TokenCategory = "llm" | "embedding" | "sidecar_llm";
+
+/** One merged stage row of the token summary (`TokenSummaryRow` in `src/api/schemas/traces.py`). */
+export interface TokenSummaryRow {
+  stage: string;
+  method: string | null;
+  category: TokenCategory;
+  calls: number;
+  /** `null` when the category/row never accumulated this key (sidecar rows carry only totals). */
+  prompt_tokens: number | null;
+  completion_tokens: number | null;
+  total_tokens: number | null;
+}
+
+/** Per-category subtotal; token keys are absent when that category never accumulated them. */
+export interface TokenCategoryTotals {
+  calls: number;
+  prompt_tokens?: number;
+  completion_tokens?: number;
+  total_tokens?: number;
+}
+
+export interface TokenSummary {
+  rows: TokenSummaryRow[];
+  totals: Partial<Record<TokenCategory, TokenCategoryTotals>>;
+}
+
 export interface TraceDetail extends TraceSummary {
   stages: StageRecord[];
   returned_stage_count: number;
   omitted_stage_count: number;
   timings: StageTiming[];
+  /** Computed from the full record before stage truncation; `null` when the trace has no token data. */
+  token_summary: TokenSummary | null;
 }
 
 export interface Overview {
