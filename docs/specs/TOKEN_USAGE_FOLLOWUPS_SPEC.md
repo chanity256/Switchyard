@@ -81,12 +81,12 @@
 
 | 编号 | 决策 | 当前状态 | 起草建议 |
 |------|------|----------|----------|
-| D1 | FU1 的字段形态与取值方式 | 待裁决 | 第三路触发且拿到响应时，在 `hybrid` 阶段 details 追加 `agentic_usage: {"llm_call_count": int, "total_llm_tokens": int}`（沿用 sidecar 原生键，值缺失不出键，两键都缺时整键不写）；`stage_tokens()` 对 `hybrid` 阶段读该子字典，归入 `sidecar_llm` 类，行的 stage 记 `hybrid`。取值读 `self._agentic_retriever.last_response`（adapter 每个 `HybridSearch` 一份，CLI 单线程），每次 `search` 前不清空会串到上一次，须在触发前记下旧引用并比对，或改为 retrieve 前置空。替代方案：写成 `token_usage` 形态（`calls` / `total_tokens`）——会被归入 llm 类，与 D3（38 号）三类口径冲突 |
-| D2 | FU2 `llm_usages` 明细是否进 trace | 待裁决 | **不做**，移入 Out of Scope。sidecar 类已有调用次数与总量；fixture 显示的逐调用形态只有 `total_tokens`，透传不增加信息却按调用次数增大 JSONL。重开条件：TUF5 门控顺带抓取一次真实响应，若逐调用含 prompt / completion 拆分且用户需要，再按章节追加任务。替代方案：做，默认关闭的 `agentic_search.trace_llm_usages` 开关 |
-| D3 | FU3 扩展键命名、口径与展示 | 待裁决 | 归一结构增两个**可选**键：`cached_prompt_tokens` ← `prompt_tokens_details.cached_tokens` / `prompt_cache_hit_tokens`；`reasoning_tokens` ← `completion_tokens_details.reasoning_tokens`。两者分别是 prompt / completion 的子集，**不计入** `total_tokens`、不改既有三键的值；provider 不返回时不出键。`TOKEN_KEYS` 保持三项（TUR8 同源断言与既有输出不变），另立 `EXTENSION_TOKEN_KEYS`。API 两字段可选；前端只在 `token_summary` 中任一行出现扩展键时追加两列，否则表格与现状一致 |
-| D4 | FU4 失败条目带哪些用量、是否计入整批合计 | 待裁决 | 评估阶段失败的条目带已在手的 generation 用量与 judge 已计部分（`RagasEvaluator` 在 `finally` 中取出累加器结果写 `_last_judge_usage`）；`QueryEvalResult.to_dict()` 仍只在有值时出 `token_usage` 键（H3 五键 + EV3 先例不变）。整批合计 `EvalReport.token_usage` 计入失败条目（花掉的就是花掉的），在 USAGE_GUIDE 注明。`evaluation` 阶段异常时仍不写（评估 trace 不落盘，补写不可见） |
-| D5 | FU6 / FU7 的处置 | 待裁决 | FU6 不建任务，保留为用户待办（§10.2）；FU7 不改代码，作为风险 R1 保留观察，出现实际串线再按章节追加任务改返回值传递 |
-| D6 | TUF5 门控范围与预算 | 待裁决 | 重跑 TUS7 四场景（Hybrid Chat / Agentic FAST / Longdoc / 带判型 Captioner 摄取）+ 一次 `scripts/query.py --agentic`（强制触发第三路）；预算与 TUS7 同量级（TUS7 四场景合计约 15K token），上限 3 万 token。顺带记录一次 sidecar 原始响应的 `llm_usages` 形态（供 D2 重开判断，不入库原文） |
+| D1 | FU1 的字段形态与取值方式 | 已裁决（2026-12-21）：采纳起草建议（`agentic_usage` 子字典 + 残留比对） | 第三路触发且拿到响应时，在 `hybrid` 阶段 details 追加 `agentic_usage: {"llm_call_count": int, "total_llm_tokens": int}`（沿用 sidecar 原生键，值缺失不出键，两键都缺时整键不写）；`stage_tokens()` 对 `hybrid` 阶段读该子字典，归入 `sidecar_llm` 类，行的 stage 记 `hybrid`。取值读 `self._agentic_retriever.last_response`（adapter 每个 `HybridSearch` 一份，CLI 单线程），每次 `search` 前不清空会串到上一次，须在触发前记下旧引用并比对，或改为 retrieve 前置空。替代方案：写成 `token_usage` 形态（`calls` / `total_tokens`）——会被归入 llm 类，与 D3（38 号）三类口径冲突 |
+| D2 | FU2 `llm_usages` 明细是否进 trace | 已裁决（2026-12-21）：确认不做 | **不做**，移入 Out of Scope。sidecar 类已有调用次数与总量；fixture 显示的逐调用形态只有 `total_tokens`，透传不增加信息却按调用次数增大 JSONL。重开条件：TUF5 门控顺带抓取一次真实响应，若逐调用含 prompt / completion 拆分且用户需要，再按章节追加任务。替代方案：做，默认关闭的 `agentic_search.trace_llm_usages` 开关 |
+| D3 | FU3 扩展键命名、口径与展示 | 已裁决（2026-12-21）：采纳起草建议（两个可选扩展键，不计入 total） | 归一结构增两个**可选**键：`cached_prompt_tokens` ← `prompt_tokens_details.cached_tokens` / `prompt_cache_hit_tokens`；`reasoning_tokens` ← `completion_tokens_details.reasoning_tokens`。两者分别是 prompt / completion 的子集，**不计入** `total_tokens`、不改既有三键的值；provider 不返回时不出键。`TOKEN_KEYS` 保持三项（TUR8 同源断言与既有输出不变），另立 `EXTENSION_TOKEN_KEYS`。API 两字段可选；前端只在 `token_summary` 中任一行出现扩展键时追加两列，否则表格与现状一致 |
+| D4 | FU4 失败条目带哪些用量、是否计入整批合计 | 已裁决（2026-12-21）：采纳起草建议（带 generation + judge 已计部分，计入整批合计） | 评估阶段失败的条目带已在手的 generation 用量与 judge 已计部分（`RagasEvaluator` 在 `finally` 中取出累加器结果写 `_last_judge_usage`）；`QueryEvalResult.to_dict()` 仍只在有值时出 `token_usage` 键（H3 五键 + EV3 先例不变）。整批合计 `EvalReport.token_usage` 计入失败条目（花掉的就是花掉的），在 USAGE_GUIDE 注明。`evaluation` 阶段异常时仍不写（评估 trace 不落盘，补写不可见） |
+| D5 | FU6 / FU7 的处置 | 已裁决（2026-12-21）：确认不建任务、不改代码（FU6 用户待办、FU7 留 R1 观察） | FU6 不建任务，保留为用户待办（§10.2）；FU7 不改代码，作为风险 R1 保留观察，出现实际串线再按章节追加任务改返回值传递 |
+| D6 | TUF5 门控范围与预算 | 已裁决（2026-12-21）：TUF5 本轮执行，用户已授权（预算上限 3 万 token） | 重跑 TUS7 四场景（Hybrid Chat / Agentic FAST / Longdoc / 带判型 Captioner 摄取）+ 一次 `scripts/query.py --agentic`（强制触发第三路）；预算与 TUS7 同量级（TUS7 四场景合计约 15K token），上限 3 万 token。顺带记录一次 sidecar 原始响应的 `llm_usages` 形态（供 D2 重开判断，不入库原文） |
 
 ## 2. 核心目标与范围
 
@@ -191,11 +191,11 @@ GET /traces/{id}
 | 编号 | 任务 | 验收标准 | 状态 |
 |------|------|----------|------|
 | TUF0 | 规格流转：台账 `git mv` 为本文件（先纯移动提交，再改写提交）；MOC backlog/ 分区移除、specs/ 登记、谱系表新增 TUF 行并更新 TUS / TUR 行「后续」链接；backlog README「当前候选」移除；38 / 39 号冻结规格指向台账的链接改指本规格 | `test_docs_links.py`、`test_spec_structure.py` 全绿；backlog/ 下不再有该台账 | 已完成（2026-12-21）：纯移动 `c4c6382` + 改写提交；MOC / backlog README / 冻结规格引用同步 |
-| TUF1 | Hybrid 第三路 sidecar token（按 D1） | §4 TUF1 用例全绿；未触发时 `hybrid` details 逐字节不变 | 未开始（待 D1） |
+| TUF1 | Hybrid 第三路 sidecar token（按 D1） | §4 TUF1 用例全绿；未触发时 `hybrid` details 逐字节不变 | 未开始（D1 已裁决：`agentic_usage` 子字典） |
 | TUF2 | 归一扩展口径后端（按 D3） | §4 TUF2 用例全绿；无扩展键时 `token_usage` 与 `token_summary` 输出逐字节不变 | 未开始（待 D3） |
 | TUF3 | 扩展口径前端（按 D3） | vitest / Playwright / typecheck / lint / build 全绿；无扩展键 trace 表格与现状一致 | 未开始（依赖 TUF2） |
 | TUF4 | 评估失败条目用量（按 D4） | §4 TUF4 用例全绿；无用量时报告 JSON 与基线一致 | 未开始（待 D4） |
-| TUF5 | 门控真实冒烟（需用户授权花 token，按 D6） | 冒烟用例非 skip 通过；TUR 口径修正与 TUF1 / TUF2 新字段在真实 trace 中出现；实测数据回填本行 | 未开始（待 D6 与授权） |
+| TUF5 | 门控真实冒烟（需用户授权花 token，按 D6） | 冒烟用例非 skip 通过；TUR 口径修正与 TUF1 / TUF2 新字段在真实 trace 中出现；实测数据回填本行 | 未开始（D6 已裁决，2026-12-21 用户已授权本轮执行） |
 | TUF6 | 回写与收口：按 §7 回写；全量禁网 pytest + 红线 + 文档守卫 + 前端全套 | 回写完成；全量回归全绿；进入冻结流程 | 未开始 |
 
 依赖顺序：TUF0 → {TUF1, TUF2, TUF4}（文件边界不相交，可并行；TUF2 与 TUF4 都改 `ragas_evaluator.py`，TUF2 只改导入，合入顺序以先完成者为准）→ TUF3（依赖 TUF2 的 API 字段）→ TUF5 → TUF6。
