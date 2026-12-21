@@ -14,6 +14,7 @@ import {
   StageWaterfall,
 } from "@/components/dashboard/StageViews";
 import TraceDetailLoader from "@/components/dashboard/TraceDetailLoader";
+import TokenUsageSection from "@/components/dashboard/TokenUsageSection";
 import Pagination from "@/components/documents/Pagination";
 import { useAsyncData } from "@/hooks/useAsyncData";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
@@ -131,6 +132,8 @@ function QueryDetail({ trace }: { trace: TraceDetail }) {
           {sourceNotes.length > 0 && ` · source=${source} · ${sourceNotes.join(" · ")}`}
         </p>
       </div>
+
+      <TokenUsageSection summary={trace.token_summary} />
 
       <Section title="Stage timing">
         <StageWaterfall rows={rows} />
