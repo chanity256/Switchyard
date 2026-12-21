@@ -405,3 +405,149 @@ class TestIsRagasAvailable:
 
         monkeypatch.setattr(importlib.util, "find_spec", lambda name: object())
         assert ragas_evaluator.is_ragas_available() is True
+
+
+# ---------------------------------------------------------------------------
+# TUS4（TOKEN_USAGE_STATS_SPEC G4/D8）：judge 用量累加与 details 只增键
+# ---------------------------------------------------------------------------
+
+
+class TestJudgeTokenUsage:
+    def _adapters(self, monkeypatch):
+        """经真实桥接工厂构造 judge 适配器（ragas 基类用 stub 替身）。"""
+        from observability.evaluation.ragas_adapters import (
+            build_ragas_embeddings,
+            build_ragas_llm,
+        )
+        from tests.unit.test_ragas_adapters import (
+            FakePromptValue,
+            _UsageEmbedding,
+            _UsageLLM,
+            _install_ragas_stubs,
+        )
+
+        _install_ragas_stubs(monkeypatch)
+        llm_adapter = build_ragas_llm(
+            _UsageLLM(usage={"prompt_tokens": 3, "completion_tokens": 1, "total_tokens": 4})
+        )
+        emb_adapter = build_ragas_embeddings(_UsageEmbedding(usage={"total_tokens": 2}))
+        return llm_adapter, emb_adapter, FakePromptValue
+
+    def test_judge_usage_accumulated_into_trace_details(self, monkeypatch):
+        llm_adapter, emb_adapter, prompt_value = self._adapters(monkeypatch)
+
+        def evaluate_fn(**kwargs):
+            llm_adapter.generate_text(prompt_value("judge prompt"), n=2)
+            emb_adapter.embed_documents(["a", "bb"])
+            return {"faithfulness": 0.5}
+
+        evaluator = _make_evaluator(evaluate_fn, llm=llm_adapter, embeddings=emb_adapter)
+        trace = TraceContext()
+        metrics = evaluator.evaluate("q", ["c1"], ["c1"], answer="a", trace=trace)
+        assert metrics == {"faithfulness": 0.5}
+        stage = trace.get_stage("evaluation")
+        # judge LLM 2 次（3/1/4 each）+ embedding 1 次（total 2）合并（D6 缺失语义）。
+        assert stage["details"]["token_usage"] == {
+            "judge": {
+                "calls": 3,
+                "calls_with_usage": 3,
+                "prompt_tokens": 6,
+                "completion_tokens": 2,
+                "total_tokens": 10,
+            }
+        }
+        assert evaluator.last_judge_usage == {
+            "prompt_tokens": 6,
+            "completion_tokens": 2,
+            "total_tokens": 10,
+        }
+
+    def test_generation_token_usage_written_to_details_and_not_forwarded(self):
+        captured: dict[str, Any] = {}
+
+        def evaluate_fn(**kwargs):
+            captured.update(kwargs)
+            return {"faithfulness": 0.5}
+
+        evaluator = _make_evaluator(evaluate_fn)
+        trace = TraceContext()
+        evaluator.evaluate(
+            "q",
+            ["c1"],
+            ["c1"],
+            answer="a",
+            trace=trace,
+            generation_token_usage={"prompt_tokens": 5, "completion_tokens": 1, "total_tokens": 6},
+        )
+        stage = trace.get_stage("evaluation")
+        assert stage["details"]["token_usage"] == {
+            "generation": {"prompt_tokens": 5, "completion_tokens": 1, "total_tokens": 6}
+        }
+        # generation_token_usage 仅供 details，不流入 evaluate_fn。
+        assert "generation_token_usage" not in captured
+        assert evaluator.last_judge_usage is None  # 无 judge 钩子 → 无 judge 用量
+
+    def test_details_without_usage_matches_baseline_keys(self):
+        """无任何用量：evaluation 阶段 details 与基线四键逐键一致（D6 不出键）。"""
+        evaluator = _make_evaluator(_ok_evaluate)
+        trace = TraceContext()
+        evaluator.evaluate("q", ["c1"], ["c1"], answer="a", trace=trace)
+        stage = trace.get_stage("evaluation")
+        assert set(stage["details"].keys()) == {"metrics", "contexts", "has_llm", "has_reference"}
+
+    def test_concurrent_judge_accumulation_deterministic(self, monkeypatch):
+        """evaluate_fn 驱动适配器并发（asyncio.to_thread）调用，累加结果确定。"""
+        import asyncio
+
+        llm_adapter, emb_adapter, prompt_value = self._adapters(monkeypatch)
+
+        def evaluate_fn(**kwargs):
+            async def drive():
+                await asyncio.gather(
+                    *(llm_adapter.agenerate_text(prompt_value(f"p{i}"), n=2) for i in range(10)),
+                    *(emb_adapter.aembed_documents(["x"]) for _ in range(10)),
+                )
+
+            asyncio.run(drive())
+            return {"faithfulness": 1.0}
+
+        evaluator = _make_evaluator(evaluate_fn, llm=llm_adapter, embeddings=emb_adapter)
+        evaluator.evaluate("q", ["c1"], ["c1"], answer="a")
+        # llm 20 次 ×(3,1,4) + embedding 10 次 ×(total 2)。
+        assert evaluator.last_judge_usage == {
+            "prompt_tokens": 60,
+            "completion_tokens": 20,
+            "total_tokens": 100,
+        }
+
+    def test_accumulators_detached_after_evaluate(self, monkeypatch):
+        llm_adapter, emb_adapter, prompt_value = self._adapters(monkeypatch)
+        evaluator = _make_evaluator(
+            lambda **kw: {"faithfulness": 0.5}, llm=llm_adapter, embeddings=emb_adapter
+        )
+        evaluator.evaluate("q", ["c1"], ["c1"], answer="a")
+        assert llm_adapter._usage_accumulator is None
+        assert emb_adapter._usage_accumulator is None
+        # 复位后适配器外呼不再落入本题累加器（无残留串题）。
+        llm_adapter.generate_text(prompt_value("after"))
+        assert llm_adapter._usage_accumulator is None
+
+    def test_last_judge_usage_none_after_failure(self, monkeypatch):
+        llm_adapter, _, prompt_value = self._adapters(monkeypatch)
+
+        def evaluate_fn(**kwargs):
+            llm_adapter.generate_text(prompt_value("p"))
+            raise RuntimeError("judge exploded")
+
+        evaluator = _make_evaluator(evaluate_fn, llm=llm_adapter)
+        with pytest.raises(RuntimeError, match="judge exploded"):
+            evaluator.evaluate("q", ["c1"], ["c1"], answer="a")
+        assert evaluator.last_judge_usage is None
+        assert llm_adapter._usage_accumulator is None  # finally 复位
+
+    def test_no_accumulator_hook_zero_impact(self):
+        """无 set_usage_accumulator 钩子的注入对象（fake judge）：行为零变化。"""
+        evaluator = _make_evaluator(_ok_evaluate, llm=object(), embeddings=object())
+        metrics = evaluator.evaluate("q", ["c1"], ["c1"], answer="a")
+        assert metrics["faithfulness"] == 0.9
+        assert evaluator.last_judge_usage is None

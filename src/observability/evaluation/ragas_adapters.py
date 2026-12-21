@@ -26,6 +26,7 @@ from __future__ import annotations
 import asyncio
 from typing import Any, Sequence
 
+from core.trace.token_usage import UsageAccumulator, normalize_usage
 from libs.embedding.base_embedding import BaseEmbedding
 from libs.llm.base_llm import BaseLLM, ChatMessage
 
@@ -71,12 +72,16 @@ def _import_ragas_bases() -> tuple[type, type]:
     return BaseRagasLLM, BaseRagasEmbeddings
 
 
-def build_ragas_llm(llm: BaseLLM) -> Any:
+def build_ragas_llm(llm: BaseLLM, usage_accumulator: UsageAccumulator | None = None) -> Any:
     """把项目 ``BaseLLM``（或任何满足 ``chat(messages, **kw) -> ChatResponse``
     契约的后端，含测试替身）桥接为 ragas ``BaseRagasLLM`` Judge。
 
     Args:
         llm: 项目 LLM 后端（经 ``LLMFactory`` 构造，携带 provider 配置）。
+        usage_accumulator: 可选 token 用量累加器（TUS4，G4）：每次 ``chat()``
+            后取 ``ChatResponse.usage`` 经 :func:`normalize_usage` 归一并
+            ``add``（线程安全，供 ``agenerate_text`` 的 ``asyncio.to_thread``
+            并发下累加）。缺省 ``None`` 时行为与基线完全一致。
 
     Returns:
         实现 ragas ``BaseRagasLLM`` 抽象方法的适配器实例。
@@ -110,6 +115,9 @@ def build_ragas_llm(llm: BaseLLM) -> Any:
             generations = []
             for _ in range(count):
                 response = llm.chat([ChatMessage("user", text)], temperature=temperature)
+                accumulator = self._usage_accumulator
+                if accumulator is not None:
+                    accumulator.add(normalize_usage(getattr(response, "usage", None)))
                 generations.append(Generation(text=response.content))
             return LLMResult(generations=[generations])
 
@@ -128,17 +136,29 @@ def build_ragas_llm(llm: BaseLLM) -> Any:
         def is_finished(self, response: Any) -> bool:
             return True
 
+        def set_usage_accumulator(self, accumulator: UsageAccumulator | None) -> None:
+            """挂载/卸载用量累加器（TUS4；RagasEvaluator 每题新建后挂载）。"""
+            self._usage_accumulator = accumulator
+
     adapter = _LLMAdapter()
     adapter._llm = llm  # type: ignore[attr-defined]  # 保留引用便于调试与测试断言。
+    adapter._usage_accumulator = usage_accumulator  # type: ignore[attr-defined]
     return adapter
 
 
-def build_ragas_embeddings(embedding: BaseEmbedding) -> Any:
+def build_ragas_embeddings(
+    embedding: BaseEmbedding, usage_accumulator: UsageAccumulator | None = None
+) -> Any:
     """把项目 ``BaseEmbedding``（或任何满足 ``embed(texts) -> list[list[float]]``
     契约的后端，含测试替身）桥接为 ragas ``BaseRagasEmbeddings``。
 
     Args:
         embedding: 项目 Embedding 后端（经 ``EmbeddingFactory`` 构造）。
+        usage_accumulator: 可选 token 用量累加器（TUS4，G4）：优先走
+            ``embed_with_usage`` 取 provider usage（TUS1 取值路径），归一后
+            ``add``；后端未提供 ``embed_with_usage``（鸭子类型测试替身）时
+            回退 ``embed`` / ``embed_one``，调用次数照常计数（D6）、无用量。
+            缺省 ``None`` 时行为与基线完全一致。
 
     Returns:
         实现 ragas ``BaseRagasEmbeddings`` 四个抽象方法的适配器实例。
@@ -155,13 +175,34 @@ def build_ragas_embeddings(embedding: BaseEmbedding) -> Any:
 
     BaseRagasEmbeddingsBase = _import_ragas_bases()[1]
 
+    def _embed_with_usage(texts: list[str]) -> tuple[list[list[float]], Any]:
+        """批量向量化并取归一 usage；替身回退 ``embed``（调用计数不丢，D6）。"""
+        embed_with_usage = getattr(embedding, "embed_with_usage", None)
+        if callable(embed_with_usage):
+            result = embed_with_usage(list(texts))
+            return result.vectors, result.usage
+        return embedding.embed(list(texts)), None
+
     class _EmbeddingsAdapter(BaseRagasEmbeddingsBase):  # type: ignore[misc, valid-type]
         """把 ``BaseEmbedding.embed()`` 适配为 ragas 同步/异步向量接口。"""
 
         def embed_documents(self, texts: Sequence[str]) -> list[list[float]]:
-            return embedding.embed(list(texts))
+            vectors, usage = _embed_with_usage(list(texts))
+            accumulator = self._usage_accumulator
+            if accumulator is not None:
+                accumulator.add(normalize_usage(usage))
+            return vectors
 
         def embed_query(self, text: str) -> list[float]:
+            embed_with_usage = getattr(embedding, "embed_with_usage", None)
+            if callable(embed_with_usage):
+                result = embed_with_usage([text])
+                if self._usage_accumulator is not None:
+                    self._usage_accumulator.add(normalize_usage(result.usage))
+                return result.vectors[0]
+            # 鸭子类型替身回退：沿用既有 embed_one 调用路径（既有断言锁定）。
+            if self._usage_accumulator is not None:
+                self._usage_accumulator.add(None)
             return embedding.embed_one(text)
 
         async def aembed_documents(self, texts: list[str]) -> list[list[float]]:
@@ -170,6 +211,11 @@ def build_ragas_embeddings(embedding: BaseEmbedding) -> Any:
         async def aembed_query(self, text: str) -> list[float]:
             return await asyncio.to_thread(self.embed_query, text)
 
+        def set_usage_accumulator(self, accumulator: UsageAccumulator | None) -> None:
+            """挂载/卸载用量累加器（TUS4；RagasEvaluator 每题新建后挂载）。"""
+            self._usage_accumulator = accumulator
+
     adapter = _EmbeddingsAdapter()
     adapter._embedding = embedding  # type: ignore[attr-defined]  # 保留引用便于调试与测试断言。
+    adapter._usage_accumulator = usage_accumulator  # type: ignore[attr-defined]
     return adapter

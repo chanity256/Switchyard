@@ -236,3 +236,202 @@ def test_build_embeddings_rejects_non_base_embedding() -> None:
     """非 ``BaseEmbedding`` 实例直接 ``TypeError``，不触发 ragas 导入。"""
     with pytest.raises(TypeError, match="BaseEmbedding"):
         build_ragas_embeddings(object())  # type: ignore[arg-type]
+
+
+# ---------------------------------------------------------------------------
+# TUS4（TOKEN_USAGE_STATS_SPEC）：可选 UsageAccumulator（G4，D6 缺失语义）
+# ---------------------------------------------------------------------------
+
+
+class _UsageLLM:
+    """每次 chat 返回带归一形态 usage 的假 LLM。"""
+
+    def __init__(self, usage: dict | None = None) -> None:
+        self.usage = usage
+        self.calls = 0
+
+    def chat(self, messages, *, trace=None, **kwargs):
+        self.calls += 1
+        return ChatResponse(content="judge answer", model="fake", usage=dict(self.usage) if self.usage else None)
+
+
+class _UsageEmbedding(BaseEmbedding):
+    """覆盖 ``embed_with_usage`` 的假 Embedding（模拟 TUS1 后的真实 provider）。"""
+
+    def __init__(self, usage: dict | None = None) -> None:
+        self.usage = usage
+        self.ewu_calls: list[list[str]] = []
+
+    def embed(self, texts, *, trace=None, **kwargs):
+        return [[float(len(t)), 1.0] for t in texts]
+
+    def embed_with_usage(self, texts, *, trace=None, **kwargs):
+        from libs.embedding.base_embedding import EmbeddingResult  # noqa: PLC0415
+
+        texts = list(texts)
+        self.ewu_calls.append(texts)
+        return EmbeddingResult(
+            vectors=[[float(len(t)), 1.0] for t in texts],
+            usage=dict(self.usage) if self.usage else None,
+        )
+
+
+def _llm_usage(usage: dict | None):
+    return _UsageLLM(usage)
+
+
+def test_build_llm_accumulator_accumulates_usage(monkeypatch: pytest.MonkeyPatch) -> None:
+    _install_ragas_stubs(monkeypatch)
+    from core.trace.token_usage import UsageAccumulator
+
+    acc = UsageAccumulator()
+    fake = _llm_usage({"prompt_tokens": 10, "completion_tokens": 2, "total_tokens": 12})
+    adapter = build_ragas_llm(fake, acc)  # type: ignore[arg-type]
+    adapter.generate_text(FakePromptValue("q"), n=3)
+    assert acc.to_details() == {
+        "calls": 3,
+        "calls_with_usage": 3,
+        "prompt_tokens": 30,
+        "completion_tokens": 6,
+        "total_tokens": 36,
+    }
+
+
+def test_build_llm_accumulator_none_matches_baseline(monkeypatch: pytest.MonkeyPatch) -> None:
+    """缺省 None：调用行为与基线逐字节一致（响应内容与调用次数不变）。"""
+    _install_ragas_stubs(monkeypatch)
+    fake = _llm_usage({"prompt_tokens": 10, "completion_tokens": 2, "total_tokens": 12})
+    adapter = build_ragas_llm(fake)  # type: ignore[arg-type]
+    result = adapter.generate_text(FakePromptValue("q"), n=2)
+    assert [g.text for g in result.generations[0]] == ["judge answer", "judge answer"]
+    assert fake.calls == 2
+
+
+def test_build_llm_counts_calls_without_usage(monkeypatch: pytest.MonkeyPatch) -> None:
+    """provider 未返回 usage：calls 照计、无 token 键（D6）。"""
+    _install_ragas_stubs(monkeypatch)
+    from core.trace.token_usage import UsageAccumulator
+
+    acc = UsageAccumulator()
+    adapter = build_ragas_llm(_llm_usage(None), acc)  # type: ignore[arg-type]
+    adapter.generate_text(FakePromptValue("q"), n=2)
+    assert acc.to_details() == {"calls": 2, "calls_with_usage": 0}
+
+
+def test_build_llm_concurrent_accumulation_deterministic(monkeypatch: pytest.MonkeyPatch) -> None:
+    """并发（asyncio.to_thread 路径）下累加结果确定：20 任务 × 每任务 n=5。"""
+    _install_ragas_stubs(monkeypatch)
+    from core.trace.token_usage import UsageAccumulator
+
+    acc = UsageAccumulator()
+    adapter = build_ragas_llm(
+        _llm_usage({"prompt_tokens": 2, "completion_tokens": 1, "total_tokens": 3}), acc
+    )  # type: ignore[arg-type]
+
+    async def drive() -> None:
+        import asyncio
+
+        await asyncio.gather(*(adapter.agenerate_text(FakePromptValue(f"q{i}"), n=5) for i in range(20)))
+
+    asyncio.run(drive())
+    assert acc.to_details() == {
+        "calls": 100,
+        "calls_with_usage": 100,
+        "prompt_tokens": 200,
+        "completion_tokens": 100,
+        "total_tokens": 300,
+    }
+
+
+def test_build_llm_set_usage_accumulator_swaps(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``set_usage_accumulator`` 每题换新累加器并复位为 None（RagasEvaluator 挂载协议）。"""
+    _install_ragas_stubs(monkeypatch)
+    from core.trace.token_usage import UsageAccumulator
+
+    acc_a, acc_b = UsageAccumulator(), UsageAccumulator()
+    adapter = build_ragas_llm(_llm_usage({"prompt_tokens": 1, "total_tokens": 1}))  # type: ignore[arg-type]
+    adapter.set_usage_accumulator(acc_a)
+    adapter.generate_text(FakePromptValue("q"))
+    adapter.set_usage_accumulator(acc_b)
+    adapter.generate_text(FakePromptValue("q"))
+    assert acc_a.to_details() == {
+        "calls": 1,
+        "calls_with_usage": 1,
+        "prompt_tokens": 1,
+        "total_tokens": 1,
+    }
+    assert acc_b.to_details() == {
+        "calls": 1,
+        "calls_with_usage": 1,
+        "prompt_tokens": 1,
+        "total_tokens": 1,
+    }
+    adapter.set_usage_accumulator(None)
+    adapter.generate_text(FakePromptValue("q"))
+    assert acc_b.to_details()["calls"] == 1  # 卸载后不再累加
+
+
+def test_build_embeddings_accumulator_uses_embed_with_usage(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """真实路径（embed_with_usage）：usage 归一累加，batch 与 query 两入口都计。"""
+    _install_ragas_stubs(monkeypatch)
+    from core.trace.token_usage import UsageAccumulator
+
+    acc = UsageAccumulator()
+    fake = _UsageEmbedding(usage={"prompt_tokens": 4, "total_tokens": 4})
+    adapter = build_ragas_embeddings(fake, acc)  # type: ignore[arg-type]
+    assert adapter.embed_documents(["a", "bb"]) == [[1.0, 1.0], [2.0, 1.0]]
+    assert adapter.embed_query("ccc") == [3.0, 1.0]
+    assert fake.ewu_calls == [["a", "bb"], ["ccc"]]  # 走 TUS1 取值路径
+    assert acc.to_details() == {
+        "calls": 2,
+        "calls_with_usage": 2,
+        "prompt_tokens": 8,
+        "total_tokens": 8,
+    }
+
+
+def test_build_embeddings_fallback_counts_calls_without_usage(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """鸭子类型替身（无 embed_with_usage）：沿用 embed / embed_one，调用照计、无用量。"""
+    _install_ragas_stubs(monkeypatch)
+    from core.trace.token_usage import UsageAccumulator
+
+    acc = UsageAccumulator()
+    fake = FakeEmbedding()
+    adapter = build_ragas_embeddings(fake, acc)  # type: ignore[arg-type]
+    adapter.embed_documents(["a"])
+    adapter.embed_query("bb")
+    assert fake.batch_calls == [["a"]]  # 既有调用路径不变
+    assert fake.single_calls == ["bb"]
+    assert acc.to_details() == {"calls": 2, "calls_with_usage": 0}
+
+
+def test_build_embeddings_concurrent_accumulation_deterministic(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """aembed_* 并发（asyncio.to_thread）下累加结果确定。"""
+    _install_ragas_stubs(monkeypatch)
+    from core.trace.token_usage import UsageAccumulator
+
+    acc = UsageAccumulator()
+    adapter = build_ragas_embeddings(
+        _UsageEmbedding(usage={"total_tokens": 2}), acc
+    )  # type: ignore[arg-type]
+
+    async def drive() -> None:
+        import asyncio
+
+        await asyncio.gather(
+            *(adapter.aembed_documents(["x", "y"]) for _ in range(10)),
+            *(adapter.aembed_query("z") for _ in range(10)),
+        )
+
+    asyncio.run(drive())
+    assert acc.to_details() == {
+        "calls": 20,
+        "calls_with_usage": 20,
+        "total_tokens": 40,
+    }
