@@ -386,7 +386,7 @@ def test_agent_command_pins_d5_executor_flags(tmp_path):
     assert cmd[:2] == ["droid", "exec"]
     assert cmd[cmd.index("--auto") + 1] == "medium"
     assert cmd[cmd.index("-o") + 1] == "stream-json"
-    assert cmd[cmd.index("-m") + 1] == "custom:glm-5.3-Flash-2"
+    assert cmd[cmd.index("-m") + 1] == "custom:deepseek-v4.1-flash-0"
     assert cmd[cmd.index("--cwd") + 1] == str(tmp_path / "fx")
 
 
