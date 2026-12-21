@@ -16,6 +16,7 @@ import pytest
 
 from observability.log_files import LOG_ROOT_ENV
 from observability.logger import DailyFileHandler
+from tests import _workspace_guard as _workspace_guard_module
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -47,3 +48,37 @@ def restore_root_logger() -> Iterator[None]:
             root.removeHandler(handler)
             handler.close()
     root.setLevel(level)
+
+
+# ---------------------------------------------------------------------------
+# 仓库工作区写污染守卫（TWI4，TEST_WORKSPACE_ISOLATION_SPEC §3.2，D2 方案 A）
+#
+# 默认关闭、零行为变化；由 ``--forbid-repo-writes`` 或
+# ``RAG_FORBID_REPO_WRITES=1`` 启用会话级快照守卫，
+# ``RAG_FORBID_REPO_WRITES=per-test`` 启用逐用例归因诊断。
+# 检测逻辑全部在 ``tests/_workspace_guard.py``（纯只读快照 + 差集）。
+# ---------------------------------------------------------------------------
+
+_REPO_ROOT = Path(__file__).resolve().parent.parent
+_guard = _workspace_guard_module.WorkspaceGuard(_REPO_ROOT)
+
+
+def pytest_addoption(parser: pytest.Parser) -> None:
+    """注册 ``--forbid-repo-writes``（CI 侧亦可只用 ``RAG_FORBID_REPO_WRITES=1``）。"""
+    _workspace_guard_module.WorkspaceGuard.addoption(parser)
+
+
+def pytest_sessionstart(session: pytest.Session) -> None:
+    _guard.sessionstart(session.config)
+
+
+def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
+    _guard.sessionfinish(session, exitstatus)
+
+
+def pytest_runtest_setup(item: pytest.Item) -> None:
+    _guard.runtest_setup(item)
+
+
+def pytest_runtest_teardown(item: pytest.Item) -> None:
+    _guard.runtest_teardown(item)
