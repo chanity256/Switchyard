@@ -75,6 +75,12 @@ Additional task flags (from the schedule's 备注/notes column):
 
 Search **all schedule files** (all synced specs). Pick the first `IN_PROGRESS` task, then the first `NOT_STARTED`. If user specified a task ID, use that directly.
 
+**Branch gate — run BEFORE any code edit, for every task.** D1 is in effect (since 2026-11-13, `main` on `fork` has branch protection — AI_NATIVE_SDLC_SPEC §1.3). Committing directly on `main`, on a previous task's leftover branch, or on any other pre-existing branch is forbidden: a task starts on a fresh branch cut from the latest `fork/main`.
+
+1. Determine the target branch name: a large task → `feat/<series>-<task>`; a run of small tasks in one series → `feat/<series>`.
+2. If the current branch already equals the target branch, continue on it (this is how "next" chains tasks in the same series).
+3. Otherwise run `git status --porcelain`. Dirty working tree → STOP and ask the user what to do with the uncommitted changes. Clean → `git fetch fork && git switch -c <target> fork/main`. Never branch off a stale local `main` or off the old branch's HEAD.
+
 Task-selection constraints:
 
 - **Gated tasks are not auto-selectable.** Skip any task flagged `门控`, and any task blocked by an unrecorded gate verdict. If the only remaining tasks are gated/blocked → STOP and hand the list to the user.
@@ -173,9 +179,10 @@ Round 3 still failing → STOP, show failure report to user
 
 Commit message format: `<type>(<scope>): [<SERIES-N>] <summary>` — scope and type follow the change (e.g. `feat(agentic)`, `docs(spec)`, `chore(scripts)`), series prefix matches the task ID. Every task commit carries the trailer `Fix-Rounds: N` (see Test & Auto-Fix) on its own line in the trailer block.
 
-**Branch & PR flow** (AI_NATIVE_SDLC_SPEC D1 / SD6.5). Check the D1 row of `docs/specs/AI_NATIVE_SDLC_SPEC.md` §1.3 (or its frozen successor):
-- **D1 not yet in effect** (no branch protection on `main`): commit on the current branch and **do not push**.
-- **D1 in effect**: start each series (or each large task) from `main` on a branch named `feat/<series>-<task>`. Persist = commit → push to the remote chosen in D2 → open a PR whose description cites the task ID, its acceptance criteria and the plan path (if any) → wait for CI and review. P0 / P1 review findings must be fixed or answered in a PR comment before merge. On "next", continue only with tasks that do **not** depend on an unmerged PR; dependent tasks wait for the merge.
+**Branch & PR flow** (AI_NATIVE_SDLC_SPEC D1 / SD6.5). D1 has been in effect since 2026-11-13 (`main` on `fork` has branch protection; `python` / `frontend` CI jobs are required). The old "commit on the current branch and do not push" fallback is obsolete and must NOT be used. The correct branch was already ensured by the Branch gate in step 2; never commit on `main` or an unrelated branch, and never force-push or rewrite a pushed branch.
+
+- Persist = commit → push to `fork` via SSH (`git@github.com:chanity256/Switchyard.git`; the `gh` token has no `workflow` scope, so HTTPS cannot push workflow changes) → open a PR whose description cites the task ID, its acceptance criteria and the plan path (if any) → wait for CI and review. P0 / P1 review findings must be fixed or answered in a PR comment before merge.
+- On "next", continue only with tasks that do **not** depend on an unmerged PR; dependent tasks wait for the merge. After a PR merges, the next task (a new series or a new large task) starts on a fresh branch cut from the updated `fork/main` (Branch gate, step 2).
 - PRs that touch steering files (`.claude/skills/` or its mirrors, `AGENTS.md`, `.factory/hooks*`) also trigger `agent-evals.yml`, a paid real-model run (~20 min). Batch steering edits into as few pushes as possible, and read its summary before merge: a case listed as passing in `evals/baseline.json` that now fails must be fixed or explained in the PR.
 
 On "next", loop back to step 1 and start the next task.
