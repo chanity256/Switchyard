@@ -195,8 +195,8 @@ GET /traces/{id}
 | TUF2 | 归一扩展口径后端（按 D3） | §4 TUF2 用例全绿；无扩展键时 `token_usage` 与 `token_summary` 输出逐字节不变 | 已完成（2026-12-21）：嵌套优先 → 原生别名兜底保证幂等；`EXTENSION_TOKEN_KEYS` 入 `__all__`，trace_service / evaluation 三处统一导入（TUR8 断言零改动全绿）；新增 20 例，合并态 240 passed、红线 0；Fix-Rounds 1（API schema 可选字段致三处契约断言补 None 占位，规格 §4 明文允许，报告单独列明）；报告 `/tmp/spec-fleet/tuf1/reports/TUF2.md` |
 | TUF3 | 扩展口径前端（按 D3） | vitest / Playwright / typecheck / lint / build 全绿；无扩展键 trace 表格与现状一致 | 已完成（2026-12-21）：条件两列 Cached / Reasoning（缺失显 `-`，不参与 Total）；假后端新增 `seed-query-chat-ext`（token_usage 直写 + 嵌套原始 usage 两路径覆盖）；vitest 302 passed、Playwright 35 passed（33 既有 + 2 新）、typecheck / lint / build 全绿、`tests/e2e_web` 3 passed（out 已构建非 skip）；Fix-Rounds 0；计划外 `frontend/lib/types.ts` 纯类型层可选字段（报告声明）；报告 `/tmp/spec-fleet/tuf1/reports/TUF3.md` |
 | TUF4 | 评估失败条目用量（按 D4） | §4 TUF4 用例全绿；无用量时报告 JSON 与基线一致 | 已完成（2026-12-21）：`_merge_judge_details` / `_last_judge_usage` 移入 finally；composite 失败成员已计部分照常聚合（TUR2 三条既有断言按 D4 变更，报告单独列明）；目标 111 + 相邻 86 passed、红线 0；报告 `/tmp/spec-fleet/tuf1/reports/TUF4.md` |
-| TUF5 | 门控真实冒烟（需用户授权花 token，按 D6） | 冒烟用例非 skip 通过；TUR 口径修正与 TUF1 / TUF2 新字段在真实 trace 中出现；实测数据回填本行 | 未开始（D6 已裁决，2026-12-21 用户已授权本轮执行） |
-| TUF6 | 回写与收口：按 §7 回写；全量禁网 pytest + 红线 + 文档守卫 + 前端全套 | 回写完成；全量回归全绿；进入冻结流程 | 未开始 |
+| TUF5 | 门控真实冒烟（需用户授权花 token，按 D6） | 冒烟用例非 skip 通过；TUR 口径修正与 TUF1 / TUF2 新字段在真实 trace 中出现；实测数据回填本行 | 已完成（2026-12-21）：5/5 场景非 skip 通过（场景 ⑤ 重跑 1 次，`RAG_LOG_ROOT` 叠加为测试自身 bug，断言未削弱）；实测约 18.5K token（上限 3 万）；TUF1 `hybrid.agentic_usage`（llm_call_count=2 / total_llm_tokens=2605，汇总 sidecar_llm 行逐值一致）与 TUF2 扩展键（嵌套 + DeepSeek 原生别名双形态，如 chat_generation cached 512 / reasoning 47，不计入 total）真实 trace 证据落位；TUR1 / TUR3 / TUR5 专项路径不在本套件场景集（rerank=none / mode_router 关 / 无评估场景），由 39 号离线单测锁定，如实记录；`llm_usages` 逐调用形态证实含 prompt / completion 拆分（D2 重开前提成立，待用户裁决）；sidecar 已回收、8584/8585 端口释放；报告 `/tmp/spec-fleet/tuf1/reports/TUF5.md` |
+| TUF6 | 回写与收口：按 §7 回写；全量禁网 pytest + 红线 + 文档守卫 + 前端全套 | 回写完成；全量回归全绿；进入冻结流程 | 已完成（2026-12-21）：USAGE_GUIDE §2.8 回写（第三路计入口径 G3 / 原始 usage 限定两阶段 E6 / 扩展键与失败条目合计口径）；`token_usage.py` 模块 docstring 已随 TUF2 同步；干净 worktree 全量禁网 **4536 passed / 46 skipped / 1 xfailed / 1 warning（192.9s）** 零写污染（首跑 1 条 `-shm` 违规经逐用例归因排查：系先前无守卫局部运行在 worktree 残留的 `data/db` 状态，清空后干净复跑零违规、无任何用例写 `data/`；首跑计数行缺失系命令 `-q` 与 `addopts` 叠成 `-qq` 的运行方式失误，非代码问题）；红线 0；文档守卫 44 passed；前端 typecheck / lint / vitest 302 passed / Playwright 35 passed；冻结流程待用户指令 |
 
 依赖顺序：TUF0 → {TUF1, TUF2, TUF4}（文件边界不相交，可并行；TUF2 与 TUF4 都改 `ragas_evaluator.py`，TUF2 只改导入，合入顺序以先完成者为准）→ TUF3（依赖 TUF2 的 API 字段）→ TUF5 → TUF6。
 
@@ -204,12 +204,12 @@ GET /traces/{id}
 
 ## 6. 验收清单
 
-- [ ] `scripts/query.py --agentic` 触发第三路的落盘 trace，Token usage 区块出现 `hybrid` 的 `sidecar_llm` 行；未触发时 `hybrid` details 与基线逐字节一致
-- [ ] provider 回传缓存命中或推理 token 时，对应阶段 `token_usage` 与汇总表出现 `cached_prompt_tokens` / `reasoning_tokens`，`total_tokens` 不变；不回传时输出与基线逐字节一致
-- [ ] 评估阶段失败的条目在 generation 或 judge 发生过调用时带 `token_usage`，整批合计口径与 USAGE_GUIDE 一致；无用量时报告 JSON 与基线一致
-- [ ] TUF5 门控冒烟通过并回填实测（含 TUR 口径修正的真实端点证据）
-- [ ] CI 等价禁网全量 pytest 全绿、`check_redlines.py` 0 违规、文档守卫两项测试全绿；前端 typecheck / lint / vitest / build / Playwright 全绿
-- [ ] 回写完成（§7）
+- [x] `scripts/query.py --agentic` 触发第三路的落盘 trace，Token usage 区块出现 `hybrid` 的 `sidecar_llm` 行；未触发时 `hybrid` details 与基线逐字节一致（TUF5 场景 ⑤ 实测 + TUF1 用例）
+- [x] provider 回传缓存命中或推理 token 时，对应阶段 `token_usage` 与汇总表出现 `cached_prompt_tokens` / `reasoning_tokens`，`total_tokens` 不变；不回传时输出与基线逐字节一致（TUF5 场景 ①③④ 实测 + TUF2 用例）
+- [x] 评估阶段失败的条目在 generation 或 judge 发生过调用时带 `token_usage`，整批合计口径与 USAGE_GUIDE 一致；无用量时报告 JSON 与基线一致（TUF4 用例）
+- [x] TUF5 门控冒烟通过并回填实测（5/5 场景非 skip，约 18.5K token；TUR1 / TUR3 / TUR5 专项路径不在本套件场景集，由 39 号离线单测锁定，任务表已如实记录）
+- [x] CI 等价禁网全量 pytest 全绿、`check_redlines.py` 0 违规、文档守卫两项测试全绿；前端 typecheck / lint / vitest / build / Playwright 全绿（4536 passed / 46 skipped / 1 xfailed 零写污染；前端 302 + 35 passed）
+- [x] 回写完成（§7）
 
 ## 7. 实现合入后的回写清单
 
