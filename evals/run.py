@@ -38,8 +38,12 @@ CASES_DIR = REPO_ROOT / "evals" / "cases"
 RUNS_DIR = REPO_ROOT / "evals" / "runs"
 BASELINE_PATH = REPO_ROOT / "evals" / "baseline.json"
 
-#: D5 (§1.3): BYOK GLM via the user's Zhipu endpoint; Factory-hosted glm-5.3-flash returned 404.
-DEFAULT_MODEL = "custom:glm-5.3-Flash-2"
+#: D5 (§1.3): BYOK model. Originally Zhipu GLM (Factory-hosted glm-5.3-flash returned 404);
+#: the Zhipu subscription was retired on 2026-12-21, so the local default now matches the CI
+#: entry (evals/ci/factory-settings.json, OpenCode Go deepseek-v4.1-flash). Go requires an
+#: x-opencode-session header, so the local ~/.factory/settings.json needs the OpenCode entry
+#: with a session id and the API key (see evals/README.md, "Local runs").
+DEFAULT_MODEL = "custom:deepseek-v4.1-flash-0"
 DEFAULT_REPEAT = 3
 DEFAULT_NEED = 2
 # 15 min was 2.4x the SD3.4 measured session (379.6 s); after the ERD read_guard baseline the

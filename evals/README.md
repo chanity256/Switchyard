@@ -3,8 +3,10 @@
 Checks that agents still follow the repository's discipline (AGENTS.md, skills, hooks)
 after those files change. Spec: [AI_NATIVE_SDLC_SPEC.md §3.3](../docs/specs/AI_NATIVE_SDLC_SPEC.md).
 
-Real runs call `droid exec` and spend model tokens (D5: BYOK, budget 5 cases × 3 runs; the
-CI model is OpenCode `deepseek-v4.1-flash` since 2026-11-24, see CI section below). They
+Real runs call `droid exec` and spend model tokens (D5: BYOK, budget 5 cases × 3 runs). Both
+the CI and the local default `--model` are OpenCode `deepseek-v4.1-flash`
+(`custom:deepseek-v4.1-flash-0`; local default switched from Zhipu GLM on 2026-12-21 after the
+Zhipu subscription was retired, see CI and Local runs sections below). They
 are never collected by `pytest tests`; the judge logic is covered offline by
 `tests/unit/test_eval_judges.py`.
 
@@ -79,10 +81,38 @@ python evals/check.py --case evals/cases/<id>.yaml --fixture <dir> --stream <run
   workflow injects a run/case-unique session id via `jq` (the repo entry holds a
   placeholder only). Prerequisite: the Global region must be enabled in the OpenCode
   console (the model is hosted outside EU/US on Go). The local default `--model`
-  (`custom:glm-5.3-Flash-2` in `run.py`) is unchanged; pass `--model` explicitly to run
-  the same model locally.
+  (`custom:deepseek-v4.1-flash-0` in `run.py`, same entry since 2026-12-21).
   Secrets: `FACTORY_API_KEY` (droid auth) and `OPENCODE_API_KEY`. The OpenCode key is
   written to a file outside the fixture and read by droid through `apiKeyHelper`, so it is
   not in the agent session's environment (a baseline qa-tester session probed for the
   model key). `FACTORY_API_KEY` must stay in droid's environment. Key values are replaced
   with `***` in run output before upload.
+
+## Local runs
+
+`run.py` defaults to `custom:deepseek-v4.1-flash-0` (same entry as CI since 2026-12-21,
+when the Zhipu GLM subscription was retired). The local `~/.factory/settings.json` needs
+the OpenCode entry with a real session id and the API key — start from
+`evals/ci/factory-settings.json`, replace the
+`x-opencode-session` placeholder with a stable per-machine id and fill in the key (inline,
+like the machine's other custom entries, or via `apiKeyHelper` as in CI):
+
+```json
+{
+  "customModels": [{
+    "model": "deepseek-v4.1-flash",
+    "id": "custom:deepseek-v4.1-flash-0",
+    "provider": "generic-chat-completion-api",
+    "baseUrl": "https://opencode.ai/inference/go/openai/v1",
+    "apiKey": "<OPENCODE_API_KEY>",
+    "displayName": "deepseek-v4.1-flash",
+    "extraHeaders": { "x-opencode-session": "ses_local_<your-machine-id>" }
+  }]
+}
+```
+
+An inline `apiKey` matches how the machine's other custom entries are stored (file mode
+0600); CI instead uses an `apiKeyHelper` — a `#!/bin/sh` wrapper that cats the key file
+(same layout as the CI workflow's Configure step) — so the key never enters the agent
+session's environment variables. Prerequisite as in CI: the Global region must be enabled
+in the OpenCode console.
