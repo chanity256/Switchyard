@@ -319,7 +319,8 @@ class EvalRunner:
                 )
                 metrics = {k: float(v) for k, v in metrics.items()}
                 # judge 用量（TUS4，D8）：RagasEvaluator.evaluate 每题覆盖写
-                # last_judge_usage；其他评估器（custom/composite）无此属性 → None。
+                # last_judge_usage；CompositeEvaluator 聚合成员同名属性（TUR2）；
+                # 其余评估器（custom）无此属性 → None。
                 judge_usage = getattr(self._evaluator, "last_judge_usage", None)
                 per_query.append(
                     QueryEvalResult(

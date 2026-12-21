@@ -173,3 +173,112 @@ class TestContract:
         metrics = composite.evaluate("q", ["c1", "c2"], ["c2"])
         assert metrics["hit_rate"] == 1.0
         assert metrics["mrr"] == 0.5
+
+
+# ---------------------------------------------------------------------------
+# TUR2（TOKEN_USAGE_REVIEW_SPEC）：judge 用量聚合（D8 承诺路径）
+# ---------------------------------------------------------------------------
+
+
+class _JudgeUsageEvaluator(FakeEvaluator):
+    """FakeEvaluator + last_judge_usage 置位（模拟 RagasEvaluator TUS4 行为）。"""
+
+    def __init__(self, name, metrics=None, error=None, judge_usage=None):
+        super().__init__(name, metrics, error)
+        self._judge_usage = judge_usage
+        self.last_judge_usage: dict[str, int] | None = None
+
+    def evaluate(self, query, retrieved_ids, golden_ids, *, top_k=None, trace=None, **kwargs):
+        self.last_judge_usage = dict(self._judge_usage) if self._judge_usage else None
+        return super().evaluate(query, retrieved_ids, golden_ids, top_k=top_k, trace=trace, **kwargs)
+
+
+class TestJudgeUsageAggregation:
+    def test_property_none_before_first_evaluate(self):
+        assert CompositeEvaluator([FakeEvaluator("e", {"x": 1.0})]).last_judge_usage is None
+
+    def test_aggregates_judge_usage_from_members(self):
+        e1 = _JudgeUsageEvaluator(
+            "ragas", {"faithfulness": 0.9}, judge_usage={"prompt_tokens": 3, "completion_tokens": 1, "total_tokens": 4}
+        )
+        e2 = _JudgeUsageEvaluator("ragas2", {"score": 1.0}, judge_usage={"total_tokens": 2})
+        composite = CompositeEvaluator([e1, e2])
+        composite.evaluate("q", ["c1"], ["c1"])
+        assert composite.last_judge_usage == {
+            "prompt_tokens": 3,
+            "completion_tokens": 1,
+            "total_tokens": 6,
+        }
+
+    def test_members_without_attribute_ignored(self):
+        e1 = CustomEvaluator()  # 无 last_judge_usage 属性
+        e2 = _JudgeUsageEvaluator("ragas", {}, judge_usage={"prompt_tokens": 6})
+        composite = CompositeEvaluator([e1, e2])
+        composite.evaluate("q", ["c1"], ["c1"])
+        assert composite.last_judge_usage == {"prompt_tokens": 6}
+
+    def test_no_member_reports_usage_is_none(self):
+        composite = CompositeEvaluator(
+            [_JudgeUsageEvaluator("ragas", {}, judge_usage=None), CustomEvaluator()]
+        )
+        composite.evaluate("q", ["c1"], ["c1"])
+        assert composite.last_judge_usage is None
+
+    def test_reset_each_call(self):
+        evaluator = _JudgeUsageEvaluator("ragas", {}, judge_usage={"total_tokens": 4})
+        composite = CompositeEvaluator([evaluator])
+        composite.evaluate("q", ["c1"], ["c1"])
+        assert composite.last_judge_usage == {"total_tokens": 4}
+        evaluator._judge_usage = None  # 下一轮成员不再上报
+        composite.evaluate("q", ["c1"], ["c1"])
+        assert composite.last_judge_usage is None
+
+    def test_failing_member_contributes_nothing(self):
+        # 失败成员残留上一轮的 last_judge_usage 也不得计入本轮。
+        bad = _JudgeUsageEvaluator(
+            "bad", error=RuntimeError("boom"), judge_usage={"total_tokens": 99}
+        )
+        good = _JudgeUsageEvaluator("ragas", {"x": 1.0}, judge_usage={"total_tokens": 4})
+        composite = CompositeEvaluator([bad, good])
+        composite.evaluate("q", ["c1"], ["c1"])
+        assert composite.last_errors == {"bad": "boom"}
+        assert composite.last_judge_usage == {"total_tokens": 4}
+
+    def test_real_ragas_member_judge_usage_reaches_composite(self):
+        """真实 RagasEvaluator（注入 evaluate_fn + 鸭子类型 judge 适配器）经组合层
+        上报 judge 用量——D8 承诺路径的聚合端。"""
+        from observability.evaluation.ragas_evaluator import RagasEvaluator
+
+        class _HookJudgeAdapter:
+            """鸭子类型 judge：挂载累加器（set_usage_accumulator 协议）并记账。"""
+
+            def __init__(self, usage):
+                self._usage = usage
+                self._accumulator = None
+
+            def set_usage_accumulator(self, accumulator):
+                self._accumulator = accumulator
+
+            def call_judge(self):
+                if self._accumulator is not None and self._usage:
+                    self._accumulator.add(dict(self._usage))
+
+        adapter = _HookJudgeAdapter({"prompt_tokens": 3, "completion_tokens": 1, "total_tokens": 4})
+
+        def evaluate_fn(**kwargs):
+            adapter.call_judge()
+            adapter.call_judge()
+            return {"faithfulness": 0.9}
+
+        ragas = RagasEvaluator(
+            llm=adapter,
+            metrics_fn=lambda: ["faithfulness"],
+            evaluate_fn=evaluate_fn,
+        )
+        composite = CompositeEvaluator([ragas, CustomEvaluator()])
+        composite.evaluate("q", ["c1"], ["c1"], answer="a")
+        assert composite.last_judge_usage == {
+            "prompt_tokens": 6,
+            "completion_tokens": 2,
+            "total_tokens": 8,
+        }
