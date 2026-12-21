@@ -441,3 +441,50 @@ def test_rerank_last_token_usage_reset_between_calls():
     llm._usage = None
     reranker.rerank("q2", _usage_candidates())
     assert reranker.last_token_usage is None
+
+
+def test_rerank_parse_failure_keeps_usage_and_responded_flag():
+    """已收到响应但解析失败：usage 已取出，last_llm_responded 保持 True（TUR1）。"""
+    from core.settings import RerankConfig
+
+    llm = _UsageMockLLM(
+        response="no json array here",
+        usage={"prompt_tokens": 7, "completion_tokens": 3, "total_tokens": 10},
+    )
+    reranker = LLMReranker(RerankConfig(backend="llm"), llm, prompt_template=_PROMPT_TEMPLATE)
+    result = reranker.rerank("q", _usage_candidates())
+    assert reranker.last_fallback is True
+    assert reranker.last_llm_responded is True  # 已收到响应，供 Reranker 照常计数
+    assert reranker.last_token_usage == {
+        "prompt_tokens": 7, "completion_tokens": 3, "total_tokens": 10,
+    }
+    assert [c.id for c in result] == ["a", "b"]  # 回退原序
+
+
+def test_rerank_llm_exception_responded_flag_false():
+    """LLM 调用失败（无响应）：last_llm_responded 保持 False（TUR1）。"""
+    from core.settings import RerankConfig
+
+    reranker = LLMReranker(
+        RerankConfig(backend="llm"),
+        _UsageMockLLM(raise_exc=RuntimeError("boom")),
+        prompt_template=_PROMPT_TEMPLATE,
+    )
+    reranker.rerank("q", _usage_candidates())
+    assert reranker.last_fallback is True
+    assert reranker.last_llm_responded is False
+    assert reranker.last_token_usage is None
+
+
+def test_rerank_responded_flag_reset_between_calls():
+    from core.settings import RerankConfig
+
+    llm = _UsageMockLLM(raise_exc=RuntimeError("boom"))
+    reranker = LLMReranker(RerankConfig(backend="llm"), llm, prompt_template=_PROMPT_TEMPLATE)
+    reranker.rerank("q1", _usage_candidates())
+    assert reranker.last_llm_responded is False
+    llm._raise = None
+    llm._response = "no array"
+    reranker.rerank("q2", _usage_candidates())
+    assert reranker.last_llm_responded is True
+    assert reranker.last_fallback is True
