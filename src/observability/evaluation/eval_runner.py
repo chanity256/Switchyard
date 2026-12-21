@@ -35,6 +35,7 @@ golden test set 格式（spec H3；EV3 增补可选 ``expected_answer``）::
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Sequence
@@ -73,6 +74,10 @@ class QueryEvalResult:
 
     ``answer``（EV3，可选）：装配答案生成时本条生成的答案文本；未装配时为
     ``None`` 且 ``to_dict()`` 不产出该键（保持 H3 既有 5 键契约）。
+
+    ``token_usage``（TUS4，D8，可选）：``{"generation": TokenUsage, "judge":
+    TokenUsage}``，只含实际有值的子键；无任何用量时为 ``None`` 且
+    ``to_dict()`` 不产出该键（沿用 ``answer`` 条件键先例）。
     """
 
     query: str
@@ -81,6 +86,7 @@ class QueryEvalResult:
     metrics: dict[str, float]
     error: str | None = None
     answer: str | None = None
+    token_usage: dict[str, dict[str, int]] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         data: dict[str, Any] = {
@@ -92,27 +98,84 @@ class QueryEvalResult:
         }
         if self.answer is not None:
             data["answer"] = self.answer
+        if self.token_usage is not None:
+            data["token_usage"] = {k: dict(v) for k, v in self.token_usage.items()}
         return data
 
 
 @dataclass
 class EvalReport:
-    """整批评估报告：聚合指标 + 逐 query 明细。"""
+    """整批评估报告：聚合指标 + 逐 query 明细。
+
+    ``token_usage``（TUS4，D8，可选）：逐条 ``token_usage`` 的整批合计
+    （generation 与 judge 分列求和）；全部条目均无用量时为 ``None`` 且
+    ``to_dict()`` 不产出该键。
+    """
 
     total: int
     evaluated: int
     failed: int
     metrics: dict[str, float]
     per_query: list[QueryEvalResult]
+    token_usage: dict[str, dict[str, int]] | None = None
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        data: dict[str, Any] = {
             "total": self.total,
             "evaluated": self.evaluated,
             "failed": self.failed,
             "metrics": dict(self.metrics),
             "per_query": [q.to_dict() for q in self.per_query],
         }
+        if self.token_usage is not None:
+            data["token_usage"] = {k: dict(v) for k, v in self.token_usage.items()}
+        return data
+
+
+def _aggregate_token_usage(
+    per_query: list[QueryEvalResult],
+) -> dict[str, dict[str, int]] | None:
+    """整批 token 用量合计（TUS4，D8）：generation / judge 分列逐键求和。
+
+    键序按归一契约固定（prompt / completion / total）；全部条目无用量时
+    返回 ``None``。
+    """
+    sums: dict[str, dict[str, int]] = {}
+    for result in per_query:
+        if not result.token_usage:
+            continue
+        for kind, usage in result.token_usage.items():
+            bucket = sums.setdefault(kind, {})
+            for key, value in usage.items():
+                bucket[key] = bucket.get(key, 0) + int(value)
+    if not sums:
+        return None
+    ordered: dict[str, dict[str, int]] = {}
+    for kind in ("generation", "judge"):
+        if kind in sums:
+            ordered[kind] = {
+                key: sums[kind][key]
+                for key in ("prompt_tokens", "completion_tokens", "total_tokens")
+                if key in sums[kind]
+            }
+    # 防御：未来新增 kind 不丢数据（按首现顺序追加在固定两类之后）。
+    for kind, bucket in sums.items():
+        if kind not in ordered:
+            ordered[kind] = dict(bucket)
+    return ordered
+
+
+def _case_token_usage(
+    generation_usage: Mapping[str, int] | None,
+    judge_usage: Mapping[str, int] | None,
+) -> dict[str, dict[str, int]] | None:
+    """单条 query 的 token_usage（TUS4，D8）：只含有值的子键，全空返回 ``None``。"""
+    token_usage: dict[str, dict[str, int]] = {}
+    if generation_usage:
+        token_usage["generation"] = dict(generation_usage)
+    if judge_usage:
+        token_usage["judge"] = dict(judge_usage)
+    return token_usage or None
 
 
 def load_golden_test_set(path: str | Path) -> list[GoldenTestCase]:
@@ -224,6 +287,7 @@ class EvalRunner:
             # 答案生成阶段（EV3）：装配了 answer_generator 才生成；空检索短路不调 LLM。
             answer: str | None = None
             eval_kwargs: dict[str, Any] = {}
+            generation_usage: Mapping[str, int] | None = None
             if self._answer_generator is not None:
                 selected = self._answer_generator.select(results)
                 if not selected:
@@ -232,9 +296,16 @@ class EvalRunner:
                 else:
                     answer = self._answer_generator.generate(case.query, selected, trace=trace)
                     eval_kwargs["contexts"] = [r.text for r in selected]
+                    # 只在真实调用了 generate 后读取（短路分支不读）：
+                    # 共享生成器上一题残留的 last_usage 不得串到本条（TUS4）。
+                    generation_usage = getattr(self._answer_generator, "last_usage", None)
                 eval_kwargs["answer"] = answer
                 if case.expected_answer is not None:
                     eval_kwargs["expected_answer"] = case.expected_answer
+                if generation_usage:
+                    # 传给评估器仅用于 evaluation 阶段 details（RagasEvaluator 消费，
+                    # CustomEvaluator 经 **kwargs 忽略）；不改变任何请求行为。
+                    eval_kwargs["generation_token_usage"] = dict(generation_usage)
 
             # 评估阶段：失败保留已检索到的 retrieved_ids 与已生成的 answer（EV3 容错修正）。
             try:
@@ -247,6 +318,9 @@ class EvalRunner:
                     **eval_kwargs,
                 )
                 metrics = {k: float(v) for k, v in metrics.items()}
+                # judge 用量（TUS4，D8）：RagasEvaluator.evaluate 每题覆盖写
+                # last_judge_usage；其他评估器（custom/composite）无此属性 → None。
+                judge_usage = getattr(self._evaluator, "last_judge_usage", None)
                 per_query.append(
                     QueryEvalResult(
                         query=case.query,
@@ -254,6 +328,7 @@ class EvalRunner:
                         expected_chunk_ids=case.expected_chunk_ids,
                         metrics=metrics,
                         answer=answer,
+                        token_usage=_case_token_usage(generation_usage, judge_usage),
                     )
                 )
                 evaluated += 1
@@ -283,6 +358,7 @@ class EvalRunner:
             failed=len(cases) - evaluated,
             metrics=aggregate,
             per_query=per_query,
+            token_usage=_aggregate_token_usage(per_query),
         )
 
 
