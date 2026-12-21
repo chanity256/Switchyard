@@ -175,3 +175,85 @@ class TestParseCache:
         for thread in threads:
             thread.join()
         assert results == [30] * 8
+
+
+class TestTokenSummary:
+    """TUS5：详情响应含 token_summary；无 token 数据为 null；列表 API 不变。"""
+
+    @staticmethod
+    def _token_trace(trace_id: str, started: str):
+        stages = [
+            {
+                "stage": "chat_generation",
+                "elapsed_ms": 900.0,
+                "method": None,
+                "details": {"chars": 12, "usage": {"prompt_tokens": 210, "completion_tokens": 12, "total_tokens": 222}},
+            },
+            {
+                "stage": "dense_retrieval",
+                "elapsed_ms": 12.0,
+                "method": "test",
+                "details": {"token_usage": {"calls": 1, "calls_with_usage": 1, "prompt_tokens": 30, "total_tokens": 30}},
+            },
+            {
+                "stage": "agentic_search",
+                "elapsed_ms": 500.0,
+                "method": "fast",
+                "details": {"llm_call_count": 2, "total_llm_tokens": 1024},
+            },
+        ]
+        return _trace(trace_id, started, stages)
+
+    def test_detail_contains_token_summary_by_category(self, tmp_path):
+        client = _client(_write(tmp_path / "t.jsonl", [self._token_trace("t-tok", "2026-10-01T00:00:01")]))
+
+        body = client.get("/api/v1/traces/t-tok").json()
+
+        assert body["token_summary"] == {
+            "rows": [
+                {
+                    "stage": "chat_generation", "method": None, "category": "llm", "calls": 1,
+                    "prompt_tokens": 210, "completion_tokens": 12, "total_tokens": 222,
+                },
+                {
+                    "stage": "dense_retrieval", "method": "test", "category": "embedding", "calls": 1,
+                    "prompt_tokens": 30, "completion_tokens": None, "total_tokens": 30,
+                },
+                {
+                    "stage": "agentic_search", "method": "fast", "category": "sidecar_llm", "calls": 2,
+                    "prompt_tokens": None, "completion_tokens": None, "total_tokens": 1024,
+                },
+            ],
+            "totals": {
+                "llm": {"calls": 1, "prompt_tokens": 210, "completion_tokens": 12, "total_tokens": 222},
+                "embedding": {"calls": 1, "prompt_tokens": 30, "total_tokens": 30},
+                "sidecar_llm": {"calls": 2, "total_tokens": 1024},
+            },
+        }
+
+    def test_detail_without_token_data_is_null(self, tmp_path):
+        trace = _trace(
+            "t-plain",
+            "2026-10-01T00:00:01",
+            [_stage("dense_retrieval", 1.0), _stage("chat_generation", 2.0)],
+        )
+        client = _client(_write(tmp_path / "t.jsonl", [trace]))
+
+        body = client.get("/api/v1/traces/t-plain").json()
+
+        assert body["token_summary"] is None
+
+    def test_list_api_unchanged_without_token_summary(self, tmp_path):
+        records = [
+            self._token_trace("t-tok", "2026-10-01T00:00:01"),
+            _trace("t-plain", "2026-10-01T00:00:02", [_stage("dense_retrieval", 1.0)]),
+        ]
+        client = _client(_write(tmp_path / "t.jsonl", records))
+
+        items = client.get("/api/v1/traces").json()["items"]
+
+        assert [item["trace_id"] for item in items] == ["t-plain", "t-tok"]
+        for item in items:
+            assert "token_summary" not in item
+        # 详情仍可拿到 token_summary（列表与详情契约各自独立）。
+        assert client.get("/api/v1/traces/t-tok").json()["token_summary"] is not None

@@ -114,3 +114,43 @@ def test_small_detail_stage_content_is_unchanged(tmp_path: Path) -> None:
     assert body["returned_stage_count"] == 2
     assert body["omitted_stage_count"] == 0
     assert body["stages"] == stages
+
+
+def test_token_summary_computed_from_full_record_before_truncation(tmp_path: Path) -> None:
+    """TUS5：token_summary 与 timings 同口径，在截取前 200 个 stage 之前基于完整记录计算。"""
+
+    def token_stage(name: str, method: str, calls: int, prompt: int):
+        return {
+            "stage": name,
+            "elapsed_ms": 1.0,
+            "method": method,
+            "details": {
+                "token_usage": {
+                    "calls": calls,
+                    "calls_with_usage": calls,
+                    "prompt_tokens": prompt,
+                    "total_tokens": prompt,
+                }
+            },
+        }
+
+    stages = [token_stage("dense_retrieval", "test", 1, 10)]
+    stages.extend(token_stage("transform", "chunk_refiner", 2, 5) for _ in range(204))
+    service = _service(tmp_path / "traces.jsonl", [_trace("tokens", stages)])
+    client = _client(service)
+
+    body = client.get("/api/v1/traces/tokens").json()
+
+    assert body["stage_count"] == 205
+    assert body["returned_stage_count"] == 200
+    assert body["omitted_stage_count"] == 5
+    # 截断窗口外的 204 个 transform 全部计入：与完整记录计算结果一致。
+    full_summary = service.stage_tokens(service.get_trace("tokens"))
+    assert full_summary is not None
+    keys = ("stage", "method", "category", "calls", "prompt_tokens", "completion_tokens", "total_tokens")
+    expected_rows = [{key: row.get(key) for key in keys} for row in full_summary["rows"]]
+    assert body["token_summary"] == {"rows": expected_rows, "totals": full_summary["totals"]}
+    assert body["token_summary"]["totals"] == {
+        "embedding": {"calls": 1, "prompt_tokens": 10, "total_tokens": 10},
+        "llm": {"calls": 408, "prompt_tokens": 1020, "total_tokens": 1020},
+    }

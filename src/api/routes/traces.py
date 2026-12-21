@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, Query
 from api.deps import get_trace_service
 from api.errors import ApiError
 from api.schemas.common import ErrorResponse, Page
-from api.schemas.traces import StageRecord, StageTiming, TraceDetail, TraceSummary
+from api.schemas.traces import StageRecord, StageTiming, TokenSummary, TraceDetail, TraceSummary
 from observability.dashboard.services.trace_service import TraceService
 
 router = APIRouter(prefix="/traces", tags=["traces"])
@@ -87,6 +87,8 @@ def get_trace(trace_id: str, traces: TraceService = Depends(get_trace_service)) 
         timings = _query_timings(traces, record)
     summary = TraceSummary.from_record(record)
     stages = record.get("stages") or []
+    # token 汇总与 timings 同口径：在截取前 200 个 stage 之前基于完整记录计算（28 号 D2）。
+    token_usage = traces.stage_tokens(record)
     returned_stages = stages[:_DETAIL_STAGE_LIMIT]
     return TraceDetail(
         **summary.model_dump(),
@@ -94,4 +96,5 @@ def get_trace(trace_id: str, traces: TraceService = Depends(get_trace_service)) 
         returned_stage_count=len(returned_stages),
         omitted_stage_count=len(stages) - len(returned_stages),
         timings=[StageTiming(stage=item["stage"], elapsed_ms=item["elapsed_ms"]) for item in timings],
+        token_summary=TokenSummary(**token_usage) if token_usage is not None else None,
     )
