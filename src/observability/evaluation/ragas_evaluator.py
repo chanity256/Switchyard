@@ -32,7 +32,7 @@ import math
 from collections.abc import Mapping
 from typing import Any, Callable, Sequence
 
-from core.trace.token_usage import TokenUsage, UsageAccumulator
+from core.trace.token_usage import TOKEN_KEYS, TokenUsage, UsageAccumulator
 from core.trace.trace_context import TraceContext
 from libs.evaluator.base_evaluator import BaseEvaluator
 
@@ -48,8 +48,6 @@ _USAGE_DETAILS_KEY_ORDER = (
     "completion_tokens",
     "total_tokens",
 )
-#: 归一 TokenUsage 的三个 token 键（judge 汇总交运行器时只保留这些键）。
-_TOKEN_USAGE_KEYS = ("prompt_tokens", "completion_tokens", "total_tokens")
 
 
 def _merge_judge_details(accumulators: list[UsageAccumulator]) -> dict[str, int] | None:
@@ -273,7 +271,7 @@ class RagasEvaluator(BaseEvaluator):
             judge_details = _merge_judge_details(judge_accumulators)
             if judge_details is not None:
                 self._last_judge_usage = {
-                    key: judge_details[key] for key in _TOKEN_USAGE_KEYS if key in judge_details
+                    key: judge_details[key] for key in TOKEN_KEYS if key in judge_details
                 }
         finally:
             for adapter in tracked_adapters:

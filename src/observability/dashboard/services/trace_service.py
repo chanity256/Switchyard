@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from core.settings import Settings
-from core.trace.token_usage import normalize_usage
+from core.trace.token_usage import TOKEN_KEYS, normalize_usage, token_int
 from observability.log_files import TRACE_FILE_PREFIX, TRACE_FILE_SUFFIX, is_single_file, resolve_log_path
 
 __all__ = ["KNOWN_SOURCES", "SOURCE_DEFAULT", "TraceService"]
@@ -35,23 +35,14 @@ _TOKEN_USAGE_CATEGORIES: dict[str, str] = {
 }
 #: sidecar 回传汇总字段的阶段（``llm_call_count`` / ``total_llm_tokens``）。
 _SIDECAR_TOKEN_STAGES = frozenset({"agentic_search", "tree_search"})
-#: 归一 token 键及其固定输出顺序（对齐 core.trace.token_usage）。
-_TOKEN_KEYS = ("prompt_tokens", "completion_tokens", "total_tokens")
-
-
-def _token_int(value: Any) -> int | None:
-    """合法 token 计数取值：``int`` 且非 ``bool``；其余一律视为缺失。"""
-    if isinstance(value, int) and not isinstance(value, bool):
-        return value
-    return None
 
 
 def _token_usage_tokens(token_usage: Any) -> dict[str, int]:
     """从调用方写入的 ``token_usage`` 字典里读出实际出现的归一 token 键。"""
     tokens: dict[str, int] = {}
     if isinstance(token_usage, dict):
-        for key in _TOKEN_KEYS:
-            value = _token_int(token_usage.get(key))
+        for key in TOKEN_KEYS:
+            value = token_int(token_usage.get(key))
             if value is not None:
                 tokens[key] = value
     return tokens
@@ -78,7 +69,7 @@ def _flat_token_usage_parts(token_usage: dict[str, Any]) -> tuple[int, dict[str,
     中间形态：归一 usage 字典，无计数键）按 ``calls=1`` 兜底，兼容已落盘数据。
     """
     tokens = _token_usage_tokens(token_usage)
-    calls = _token_int(token_usage.get("calls"))
+    calls = token_int(token_usage.get("calls"))
     if calls is None:
         calls = 1 if tokens else 0
     return calls, tokens
@@ -105,7 +96,7 @@ def _token_usage_parts(token_usage: Any) -> tuple[int, dict[str, int]]:
             for sub in subs:
                 sub_calls, sub_tokens = _flat_token_usage_parts(sub)
                 calls += sub_calls
-                for token_key in _TOKEN_KEYS:
+                for token_key in TOKEN_KEYS:
                     value = sub_tokens.get(token_key)
                     if value is not None:
                         tokens[token_key] = tokens.get(token_key, 0) + value
@@ -128,7 +119,7 @@ def _add_token_row(
         row = {"stage": stage, "method": method, "category": category, "calls": 0}
         rows[key] = row
     row["calls"] += calls
-    for token_key in _TOKEN_KEYS:
+    for token_key in TOKEN_KEYS:
         value = tokens.get(token_key)
         if value is not None:
             row[token_key] = row.get(token_key, 0) + value
@@ -259,7 +250,7 @@ class TraceService:
         for row in rows.values():
             subtotal = totals.setdefault(row["category"], {"calls": 0})
             subtotal["calls"] += row["calls"]
-            for token_key in _TOKEN_KEYS:
+            for token_key in TOKEN_KEYS:
                 value = row.get(token_key)
                 if value is not None:
                     subtotal[token_key] = subtotal.get(token_key, 0) + value
@@ -300,7 +291,7 @@ class TraceService:
                 _add_token_row(rows, name, method, "llm", calls, tokens)
             else:
                 # 历史 trace 形态：只有 input_tokens（system-one 输入侧）。
-                input_tokens = _token_int(_source_value(item, details, "input_tokens"))
+                input_tokens = token_int(_source_value(item, details, "input_tokens"))
                 if input_tokens is not None:
                     usage = normalize_usage({"input_tokens": input_tokens})
                     if usage is not None:
@@ -315,10 +306,10 @@ class TraceService:
                 _add_token_row(rows, name, method, category or "llm", calls, tokens)
             return
         if name in _SIDECAR_TOKEN_STAGES:
-            calls = _token_int(_source_value(item, details, "llm_call_count"))
+            calls = token_int(_source_value(item, details, "llm_call_count"))
             if calls:
                 tokens: dict[str, int] = {}
-                total = _token_int(_source_value(item, details, "total_llm_tokens"))
+                total = token_int(_source_value(item, details, "total_llm_tokens"))
                 if total is not None:
                     tokens["total_tokens"] = total
                 _add_token_row(rows, name, method, "sidecar_llm", calls, tokens)

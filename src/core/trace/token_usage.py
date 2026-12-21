@@ -25,7 +25,13 @@ import threading
 from collections.abc import Mapping
 from typing import Any, TypedDict
 
-__all__ = ["TokenUsage", "UsageAccumulator", "normalize_usage"]
+__all__ = [
+    "TOKEN_KEYS",
+    "TokenUsage",
+    "UsageAccumulator",
+    "normalize_usage",
+    "token_int",
+]
 
 
 class TokenUsage(TypedDict, total=False):
@@ -40,11 +46,11 @@ class TokenUsage(TypedDict, total=False):
 _PROMPT_SOURCES = ("prompt_tokens", "input_tokens", "prompt_eval_count")
 #: ``completion_tokens`` 的候选来源键，按优先级排列。
 _COMPLETION_SOURCES = ("completion_tokens", "output_tokens", "eval_count")
-#: ``to_details`` 输出中 token 键的固定顺序（对齐规格示例）。
-_TOKEN_KEYS = ("prompt_tokens", "completion_tokens", "total_tokens")
+#: 归一 token 键及固定顺序（``to_details`` 输出与消费方取值共用，对齐规格示例）。
+TOKEN_KEYS = ("prompt_tokens", "completion_tokens", "total_tokens")
 
 
-def _int_or_none(value: Any) -> int | None:
+def token_int(value: Any) -> int | None:
     """合法 token 计数取值：``int`` 且非 ``bool``；其余一律视为缺失。"""
     if isinstance(value, int) and not isinstance(value, bool):
         return value
@@ -54,7 +60,7 @@ def _int_or_none(value: Any) -> int | None:
 def _first_int(raw: Mapping[str, Any], keys: tuple[str, ...]) -> int | None:
     """沿别名优先级取第一个合法 int；非法值丢弃，继续看下一个别名。"""
     for key in keys:
-        value = _int_or_none(raw.get(key))
+        value = token_int(raw.get(key))
         if value is not None:
             return value
     return None
@@ -83,7 +89,7 @@ def normalize_usage(raw: Mapping[str, Any] | None) -> TokenUsage | None:
         return None
     prompt = _first_int(raw, _PROMPT_SOURCES)
     completion = _first_int(raw, _COMPLETION_SOURCES)
-    total = _int_or_none(raw.get("total_tokens"))
+    total = token_int(raw.get("total_tokens"))
     usage: TokenUsage = {}
     if prompt is not None:
         usage["prompt_tokens"] = prompt
@@ -131,7 +137,7 @@ class UsageAccumulator:
             if normalized is None:
                 return
             self._calls_with_usage += 1
-            for key in _TOKEN_KEYS:
+            for key in TOKEN_KEYS:
                 value = normalized.get(key)
                 if value is None:
                     continue
@@ -151,7 +157,7 @@ class UsageAccumulator:
                 "calls": self._calls,
                 "calls_with_usage": self._calls_with_usage,
             }
-            for key in _TOKEN_KEYS:
+            for key in TOKEN_KEYS:
                 if key in self._totals:
                     details[key] = self._totals[key]
             return details
