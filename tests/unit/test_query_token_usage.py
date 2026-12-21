@@ -5,6 +5,7 @@
 - cross-encoder 等非 LLM 后端（无 ``last_token_usage``）不写键；
 - LLM 调用成功但 provider 未返回 usage → 只写 calls 两键（D6）；
 - 后端异常回退 / 空候选路径不写键（失败的调用不计入）；
+- TUR1：LLM 调用失败（无响应）的 internal fallback 不写键；已收到响应但解析失败照常计数；
 - ChatEngine auto 轮次 → ``mode_routing.token_usage``（仅后端返回 usage 时，
   既有 ``input_tokens`` 键不变）。
 """
@@ -59,11 +60,14 @@ _MINIMAL_YAML = dedent(
 class _UsageChatLLM(BaseLLM):
     """返回预设内容与 usage 的 mock（LLMReranker 直调 chat）。"""
 
-    def __init__(self, response: str = "[1, 0]", *, usage=None):
+    def __init__(self, response: str = "[1, 0]", *, usage=None, raise_exc: Exception | None = None):
         self._response = response
         self._usage = usage
+        self._raise = raise_exc
 
     def chat(self, messages, *, trace=None, **kwargs):
+        if self._raise is not None:
+            raise self._raise
         return ChatResponse(content=self._response, model="mock", usage=self._usage)
 
 
@@ -132,9 +136,11 @@ def _results():
     ]
 
 
-def _llm_reranker(usage=None, response: str = "[1, 0]") -> LLMReranker:
+def _llm_reranker(
+    usage=None, response: str = "[1, 0]", raise_exc: Exception | None = None
+) -> LLMReranker:
     return LLMReranker(
-        RerankConfig(backend="llm"), _UsageChatLLM(response, usage=usage),
+        RerankConfig(backend="llm"), _UsageChatLLM(response, usage=usage, raise_exc=raise_exc),
         prompt_template=_RERANK_PROMPT,
     )
 
@@ -206,6 +212,45 @@ def test_rerank_stage_empty_candidates_has_no_token_usage(tmp_path):
     details = trace.get_stage("rerank")["details"]
     assert "token_usage" not in details  # 空候选不发 LLM 调用，也不读残留状态
     assert details["candidates"] == 0 and details["returned"] == 0
+
+
+# --- TUR1：internal fallback 的两种口径区分（38 号 §3.2）---------------------
+
+
+def test_rerank_stage_llm_exception_internal_fallback_no_token_usage(tmp_path):
+    """LLM 调用失败（无响应）的 internal fallback：不计 calls，不写 token_usage。"""
+    reranker = _reranker(_llm_reranker(raise_exc=RuntimeError("llm down")), tmp_path)
+    trace = TraceContext()
+    out = reranker.rerank("q", _results(), trace=trace)
+    assert [r.chunk_id for r in out] == ["a", "b"]  # 降级返回截断列表（原序），行为不变
+    assert reranker.last_fallback is True
+    details = trace.get_stage("rerank")["details"]
+    assert "token_usage" not in details
+
+
+def test_rerank_stage_parse_failure_counts_call(tmp_path):
+    """已收到响应但解析失败：token 已花掉，calls 照常计数（38 号 §3.2）。"""
+    usage = {"prompt_tokens": 100, "completion_tokens": 20, "total_tokens": 120}
+    reranker = _reranker(_llm_reranker(usage=usage, response="not a json array"), tmp_path)
+    trace = TraceContext()
+    out = reranker.rerank("q", _results(), trace=trace)
+    assert [r.chunk_id for r in out] == ["a", "b"]  # 回退原序，行为不变
+    assert reranker.last_fallback is True
+    details = trace.get_stage("rerank")["details"]
+    assert details["token_usage"] == {
+        "calls": 1, "calls_with_usage": 1,
+        "prompt_tokens": 100, "completion_tokens": 20, "total_tokens": 120,
+    }
+
+
+def test_rerank_stage_parse_failure_without_usage_counts_call(tmp_path):
+    """解析失败且 provider 未返回 usage：仍计 calls，只出计数两键（D6）。"""
+    reranker = _reranker(_llm_reranker(usage=None, response="not a json array"), tmp_path)
+    trace = TraceContext()
+    reranker.rerank("q", _results(), trace=trace)
+    details = trace.get_stage("rerank")["details"]
+    assert details["fallback"] is True
+    assert details["token_usage"] == {"calls": 1, "calls_with_usage": 0}
 
 
 # --------------------------------------------------------------------------- mode_routing 阶段

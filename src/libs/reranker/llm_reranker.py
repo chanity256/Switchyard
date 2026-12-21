@@ -69,6 +69,10 @@ class LLMReranker(BaseReranker):
         # 最近一次 rerank 的归一 token 用量（chat 成功返回后赋值；与 last_fallback
         # 同时机重置，供 Reranker._record 写 rerank.details.token_usage，TUS2/G1）。
         self.last_token_usage: TokenUsage | None = None
+        # 最近一次 rerank 的 LLM 调用是否收到了响应（解析失败也保持 True）：
+        # 供 Reranker 区分「LLM 调用失败（无响应，不计 calls）」与「已收到响应但
+        # 解析失败（token 已花掉，照常计数）」两种 internal fallback（38 号 §3.2）。
+        self.last_llm_responded: bool = False
 
     # -- prompt 构建 ------------------------------------------------------
 
@@ -155,6 +159,7 @@ class LLMReranker(BaseReranker):
     ) -> list[RerankCandidate]:
         self.last_fallback = False
         self.last_token_usage = None
+        self.last_llm_responded = False
         if not isinstance(candidates, (list, tuple)):
             raise ValueError(f"candidates must be a list, got {type(candidates).__name__}")
         if len(candidates) == 0:
@@ -171,9 +176,13 @@ class LLMReranker(BaseReranker):
                 [ChatMessage("user", prompt)], trace=trace, **kwargs
             )
         except Exception as exc:
-            # LLM 调用失败 → 回退原序（失败的调用不计入用量，last_token_usage 保持 None）
+            # LLM 调用失败（无响应）→ 回退原序；失败的调用不计入用量，
+            # last_token_usage 保持 None、last_llm_responded 保持 False
             self.last_fallback = True
             return truncated
+        # 已收到响应：后续即使解析失败，token 也已花掉（last_llm_responded 保持
+        # True，供 Reranker 对该 internal fallback 照常计数，38 号 §3.2）。
+        self.last_llm_responded = True
         content = response.content
         self.last_token_usage = normalize_usage(response.usage)
 
