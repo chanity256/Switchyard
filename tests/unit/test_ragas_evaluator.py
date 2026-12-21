@@ -551,3 +551,50 @@ class TestJudgeTokenUsage:
         metrics = evaluator.evaluate("q", ["c1"], ["c1"], answer="a")
         assert metrics["faithfulness"] == 0.9
         assert evaluator.last_judge_usage is None
+
+    def test_embed_query_fallback_failure_not_counted(self, monkeypatch):
+        """TUR5：embed_query 鸭子类型回退路径中替身 embed_one 抛错时不计 calls。
+
+        38 号 §3.2「失败的调用（异常、无响应）不计入 calls」；计数必须发生在
+        embed_one 成功返回之后，与 embed_documents / embed_with_usage 路径同构。
+        """
+
+        class _ExplodingOneShotEmbedding:
+            def embed(self, texts, *, trace=None, **kwargs):
+                return [[0.0, 1.0] for _ in texts]
+
+            def embed_one(self, text, *, trace=None, **kwargs):
+                raise RuntimeError("embed backend exploded")
+
+        from core.trace.token_usage import UsageAccumulator
+        from observability.evaluation.ragas_adapters import build_ragas_embeddings
+        from tests.unit.test_ragas_adapters import _install_ragas_stubs
+
+        _install_ragas_stubs(monkeypatch)
+        acc = UsageAccumulator()
+        adapter = build_ragas_embeddings(_ExplodingOneShotEmbedding(), acc)  # type: ignore[arg-type]
+        with pytest.raises(RuntimeError, match="embed backend exploded"):
+            adapter.embed_query("q")
+        # 抛错调用未计数：无任何调用 → to_details 返回 None（D6 不出键）。
+        assert acc.to_details() is None
+
+    def test_embed_query_fallback_success_counts_calls(self, monkeypatch):
+        """TUR5：embed_query 鸭子类型回退路径中替身 embed_one 成功后照常计 calls（D6）。"""
+
+        class _OneShotEmbedding:
+            def embed(self, texts, *, trace=None, **kwargs):
+                return [[0.0, 1.0] for _ in texts]
+
+            def embed_one(self, text, *, trace=None, **kwargs):
+                return [float(len(text)), 1.0]
+
+        from core.trace.token_usage import UsageAccumulator
+        from observability.evaluation.ragas_adapters import build_ragas_embeddings
+        from tests.unit.test_ragas_adapters import _install_ragas_stubs
+
+        _install_ragas_stubs(monkeypatch)
+        acc = UsageAccumulator()
+        adapter = build_ragas_embeddings(_OneShotEmbedding(), acc)  # type: ignore[arg-type]
+        assert adapter.embed_query("abc") == [3.0, 1.0]
+        # 成功调用照常计数、无用量（D6：只写两个计数键）。
+        assert acc.to_details() == {"calls": 1, "calls_with_usage": 0}
