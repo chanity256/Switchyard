@@ -1,4 +1,4 @@
-<!-- 规格定位：修复全量离线测试套件污染仓库根目录（data/ 与 cache/）的 7 处隔离缺口，并建立可机器验证的仓库目录写污染守卫（TWI 系列）。由 orf-review-findings_backlog.md 单文件晋升（承接其唯一未处置的「规格外既有观察」；原台账 7 条已闭环 ORF LMR 复验处置摘要保留在 §1.2 供追溯）。基线：16 号 RA 规格、07 号 LG 规格与 36 号 ORF 规格均已收口冻结，不回写其正文契约；本规格按 D1 终裁不修改生产代码与配置默认值，只在测试层点修并加防回退守卫。2026-12-21 收口冻结（分支上曾编 38 号，合入 fork/main 时 38 号已被 TUS 规格占用，按 §7「下一个连续编号」规则改为 39 号）。 -->
+<!-- 规格定位：修复全量离线测试套件污染仓库根目录（data/ 与 cache/）的 7 处隔离缺口，并建立可机器验证的仓库目录写污染守卫（TWI 系列）。由 orf-review-findings_backlog.md 单文件晋升（承接其唯一未处置的「规格外既有观察」；原台账 7 条已闭环 ORF LMR 复验处置摘要保留在 §1.2 供追溯）。基线：16 号 RA 规格、07 号 LG 规格与 36 号 ORF 规格均已收口冻结，不回写其正文契约；本规格按 D1 终裁不修改生产代码与配置默认值，只在测试层点修并加防回退守卫。2026-12-21 收口冻结（分支上曾编 38 号；合入 fork/main 时 38 号已被 TUS 规格占用改 39，再次合入时 39 号已被 TUR 规格占用，按 §7「下一个连续编号」规则终编 40 号）。 -->
 
 # 测试工作区写隔离规格 (TEST_WORKSPACE_ISOLATION_SPEC)
 
@@ -8,7 +8,7 @@
 > - 完成概要：TWI0–TWI6 全部交付——TWI0 前置裁决（D2 / D3 均按起草建议采纳方案 A；波次补充裁决 TWI4 与 TWI1–3 同波并行）与 7 文件基线 135 例留档（§5.1）；TWI1 历史库隔离（`test_api_write.py` 注入 tmp `SQLiteIntegrityChecker`、`test_agentic_route_scoping.py` 注入 `FakeHistory([])`，65 例全绿）；TWI2 Chroma 与 cache 隔离（`RAG_PROJECT_ROOT=tmp` + `--config` / `--out-dir`，36 例全绿，串行无 Chroma 单例耦合）；TWI3 入口白名单隔离（mcp_server 按 D3 方案 A 复制仓库配置 + `RAG_PROJECT_ROOT=tmp`、`cwd=tmp`，start_api 两文件夹具 setenv，34 例全绿；规格外补充修复不经夹具的 `test_all_enabled_ensure_order_and_reverse_stop`）；TWI4 写污染守卫（`tests/_workspace_guard.py` 快照纯函数 + `tests/conftest.py` 5 hook 委托 + `tests/unit/test_workspace_isolation_guard.py` 24 例离线单测；正例 / 负例 / 默认关三组实证：负例对 7 个未修文件抓出 13 条违规路径并置非零退出码）；TWI5 CI 接入（Offline tests 追加 `--forbid-repo-writes`）+ 干净 worktree 全量禁网回归 **4315 passed / 44 skipped / 1 xfailed** 带守卫 0 失败零污染 + 红线 0 违规 + 文档守卫 41 passed；TWI6 回填与冻结；wave 1 合并后集成验证 159 例（7 修复文件 + 守卫单测）带守卫单次连跑全绿零污染；`git diff fork/main...HEAD -- src/ scripts/ config/` 为空（零生产代码改动）
 > - 遗留：无阻塞遗留；`AGENTS.md` CI 等价命令已随冻结同步（用户裁决接受触发付费 agent-evals）；守卫默认本地关 / CI 开（D2 方案 A），主工作树显式启用时注意 R1 并发服务写入误报
 
-> 版本：0.1 — 立项版（2026-12-21）：由 `orf-review-findings_backlog.md` 单文件晋升；立项时在干净 worktree 上完成全量离线套件逐用例写监控实测，原台账勘误 5 项并入 §1.4；总体技术路线 D1 已于 2026-12-21 由用户拍板（纯测试层点修 + 写污染守卫，§1.5）；TWI0–TWI6 全部交付，**2026-12-21 收口冻结 39 号**（38 号被 TUS 占用，合入时让位改 39）
+> 版本：0.1 — 立项版（2026-12-21）：由 `orf-review-findings_backlog.md` 单文件晋升；立项时在干净 worktree 上完成全量离线套件逐用例写监控实测，原台账勘误 5 项并入 §1.4；总体技术路线 D1 已于 2026-12-21 由用户拍板（纯测试层点修 + 写污染守卫，§1.5）；TWI0–TWI6 全部交付，**2026-12-21 收口冻结 40 号**（分支上曾编 38，38 被 TUS 占用改 39，39 又被 TUR 占用，合入时终编 40）
 >
 > 起源与决策依据：由 `backlog/orf-review-findings_backlog.md` 单文件晋升，原文见 git 历史。原台账起源为 [36_OCR_REVIEW_FOLLOWUPS_SPEC_frozen.md](../frozen/36_OCR_REVIEW_FOLLOWUPS_SPEC_frozen.md) §2.2 与 §5.1（2026-12-20 实测注记：全量回归在干净 worktree 写出 `data/db/`）。提案三问的答案并入 §1.3
 >

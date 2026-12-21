@@ -2,6 +2,12 @@
 
 # Token 用量 Review 修复规格（TUR）
 
+> **📌 冻结记录**
+>
+> - 冻结时间：2026-12-21
+> - 完成概要：TUR0–TUR10 全部交付——TUR0 补 TUS6 前端（`normalizeTokenSummary` / `TokenUsageSection` / 两详情页接入 / fake seed / vitest 297 passed 含新增 7 用例 / build 成功 / Playwright 33 passed 含新增 4 用例 / e2e_web 3 passed，汇总数字经真实 `stage_tokens()` 与 seed JSONL 一致性核对）；TUR1 rerank internal fallback 且 LLM 未响应不计 `calls`（`last_llm_responded` 区分两路径）；TUR2 `CompositeEvaluator` 聚合子级 `last_judge_usage`（judge 桶不再静默丢失）；TUR3 mode router 解析失败经 `ModeRouterError.usage` 保留记账；TUR4 TUS7 门控重试断言按成功 attempt `trace_id` 过滤（按 D4 未重跑门控）；TUR5 ragas `embed_query` 回退路径计数顺序修正；TUR6 台账编号 36→38 勘误；TUR7 38 号冻结记录头勘误行 + §6 九项按实测勾选；TUR8 token helper 单一事实源（`TOKEN_KEYS` / `token_int` 公开导出，三处副本收敛 + composite 第四份同源收敛）；TUR9 import 以修复后实际使用为准；TUR10 收口——全量禁网 **4469 passed / 48 skipped / 1 xfailed / 0 failed**、红线 0 违规、前端三件套全绿；PR #100 描述勘误与 10 条 review 线程逐条回执（2026-12-21 经用户授权）。交付经 PR [#102](https://github.com/chanity256/Switchyard/pull/102)（stacked on #100）合入 fork/main（`3c9bdc0`）。
+> - 遗留：见 [backlog/token-usage-stats-followups_backlog.md](../backlog/token-usage-stats-followups_backlog.md)（FU1–FU8 维持不动）；TUS7 类门控冒烟按 D4 由下次门控回归自然覆盖。
+
 > **版本 v0.1（2026-12-21）**
 >
 > - **起源与决策依据**：PR [#100](https://github.com/chanity256/Switchyard/pull/100) 的 droid review（Factory Joy，2026-12-21）提出 10 条发现（3 P1 / 7 P2）；本地 worktree `feat/tus-token-usage` @ `8185c5c` 上经三路并行核实**全部属实、无一误报**（核实证据与逐条裁决见 §4）。用户会话拍板（2026-12-21）：D1 补 TUS6 前端实现、D2 全部 10 条入本规格。**跳过提案**（决策依据即本章与 §4，未走 backlog 草案）。
