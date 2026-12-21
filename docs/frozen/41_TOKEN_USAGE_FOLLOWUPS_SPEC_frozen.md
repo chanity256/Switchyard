@@ -2,15 +2,21 @@
 
 # Token 用量统计遗留收口规格 (TOKEN_USAGE_FOLLOWUPS_SPEC)
 
+> **📌 冻结记录**
+>
+> - 冻结时间：2026-12-21
+> - 完成概要：TUF0–TUF6 全部交付（TUF1 Hybrid 第三路 `agentic_usage` 进 `hybrid` 阶段并归 `sidecar_llm` 汇总、TUF2/TUF3 扩展口径 `cached_prompt_tokens` / `reasoning_tokens` 后端与前端条件两列、TUF4 评估失败条目带 generation 与 judge 已计用量并计入整批合计、TUF5 门控冒烟 5/5 场景非 skip 通过约 18.5K token、TUF6 USAGE_GUIDE §2.8 回写与收口）；干净 worktree 全量禁网 4536 passed / 46 skipped / 1 xfailed 零写污染、红线 0、文档守卫 44 passed、前端 typecheck / lint / vitest 302 / Playwright 35 全绿；验收清单 6/6。
+> - 遗留：TUR1 / TUR3 / TUR5 专项路径的真实端点证据未覆盖（本套件场景集不含，由 39 号离线单测锁定，见任务表 TUF5 行）；FU2 重开候选见 [../backlog/agentic-llm-usages-detail_backlog.md](../backlog/agentic-llm-usages-detail_backlog.md)
+
 > 版本：0.1 — 立项版（2026-12-21）：由遗留台账审核后晋升；台账勘误 11 项与漏登事项 3 项并入 §1.4，前置决策 D1–D6 待裁决（§1.5）
 >
-> 起源与决策依据：由 backlog/token-usage-stats-followups_backlog.md 单文件晋升，原文见 git 历史（台账在晋升前一次提交 `33b7958` 中记录了 FU5 清理结果）。台账起源为 [38_TOKEN_USAGE_STATS_SPEC_frozen.md](../frozen/38_TOKEN_USAGE_STATS_SPEC_frozen.md) §1.4 G2 / §1.5 D4 / §9 R3–R5 与 TUS 交付报告遗留；立项审核另补 [39_TOKEN_USAGE_REVIEW_SPEC_frozen.md](../frozen/39_TOKEN_USAGE_REVIEW_SPEC_frozen.md) D4（门控冒烟未重跑）。台账三问的答案并入 §1.3
+> 起源与决策依据：由 backlog/token-usage-stats-followups_backlog.md 单文件晋升，原文见 git 历史（台账在晋升前一次提交 `33b7958` 中记录了 FU5 清理结果）。台账起源为 [38_TOKEN_USAGE_STATS_SPEC_frozen.md](38_TOKEN_USAGE_STATS_SPEC_frozen.md) §1.4 G2 / §1.5 D4 / §9 R3–R5 与 TUS 交付报告遗留；立项审核另补 [39_TOKEN_USAGE_REVIEW_SPEC_frozen.md](39_TOKEN_USAGE_REVIEW_SPEC_frozen.md) D4（门控冒烟未重跑）。台账三问的答案并入 §1.3
 >
 > 基线：TUS（38 号）与 TUR（39 号）已冻结，代码经 PR [#100](https://github.com/chanity256/Switchyard/pull/100) / [#102](https://github.com/chanity256/Switchyard/pull/102) 合入 fork/main（`45c91e8` / `3c9bdc0`）；行号以 fork/main `1692279` 为准（分支 `feat/tus-followups` 截至立项只有文档提交，代码与之一致）
 >
 > 日期：2026-12-21
 >
-> 关联：[03_SIRCHMUNK_INTEGRATION_SPEC_frozen.md](../frozen/03_SIRCHMUNK_INTEGRATION_SPEC_frozen.md)（S2.3 第三路、sidecar 进程隔离红线）、[05_SIRCHMUNK_EXTENSION_SPEC_frozen.md](../frozen/05_SIRCHMUNK_EXTENSION_SPEC_frozen.md)（SX1 telemetry 白名单）、[30_EVALUATION_RAGAS_SPEC_frozen.md](../frozen/30_EVALUATION_RAGAS_SPEC_frozen.md)（EV3 评估容错语义、H3 五键契约）、[28_TRACE_PERF_SPEC_frozen.md](../frozen/28_TRACE_PERF_SPEC_frozen.md)（汇总在截断前计算）、[USAGE_GUIDE.md](../reference/USAGE_GUIDE.md) §2.8（Token usage 汇总说明，本规格回写）
+> 关联：[03_SIRCHMUNK_INTEGRATION_SPEC_frozen.md](03_SIRCHMUNK_INTEGRATION_SPEC_frozen.md)（S2.3 第三路、sidecar 进程隔离红线）、[05_SIRCHMUNK_EXTENSION_SPEC_frozen.md](05_SIRCHMUNK_EXTENSION_SPEC_frozen.md)（SX1 telemetry 白名单）、[30_EVALUATION_RAGAS_SPEC_frozen.md](30_EVALUATION_RAGAS_SPEC_frozen.md)（EV3 评估容错语义、H3 五键契约）、[28_TRACE_PERF_SPEC_frozen.md](28_TRACE_PERF_SPEC_frozen.md)（汇总在截断前计算）、[USAGE_GUIDE.md](../reference/USAGE_GUIDE.md) §2.8（Token usage 汇总说明，本规格回写）
 
 ## 目录
 
@@ -50,7 +56,7 @@
 | FU6 同量级复核 | 仍待用户在 provider 后台核对，非代码事项 | — |
 | FU7 实例状态串线 | 台账列了三处，实际 `last_*` 诊断状态共六处：精排 `last_token_usage` 与 `last_llm_responded`（TUR1 新增）、路由 `last_usage`（含 TUR3 的 `ModeRouterError` 异常路径赋值）、`RagasEvaluator.last_judge_usage`、`CompositeEvaluator.last_judge_usage`（TUR2 聚合）、`AnswerGenerator.last_usage`。Chat 生产路径每轮新建 LLM 实例规避了 `llm.last_usage`；评估按题串行。截至立项未观察到实际串线 | `src/libs/reranker/llm_reranker.py:68-75`；`src/libs/mode_router/base_mode_router.py:64-101`；`src/observability/evaluation/ragas_evaluator.py:165`、`composite_evaluator.py:47-133`；`src/core/chat/answer_generator.py:63`、`160-165`；`src/api/chat_wiring.py:121` |
 | FU8 过程记录 | PR #100 / #102 已合入；`git worktree list` 无 TUS worktree，本地与远端均无 `feat/tus-*` 分支；`/tmp/spec-fleet/tus1/`（TUS 编排报告与 TUS7 workspace）仍在；Rex 面板状态无法从仓库核实 | §10.3 |
-| （漏登）TUR 后门控冒烟 | 39 号冻结记录「遗留」行写明 TUS7 类门控冒烟按 D4 未重跑、由下次门控回归覆盖，台账未登记。TUR1 / TUR3 / TUR5 改了计数口径，TUR4 改了门控用例自身的重试断言，这些修改都没有经过真实端点验证 | [39_TOKEN_USAGE_REVIEW_SPEC_frozen.md](../frozen/39_TOKEN_USAGE_REVIEW_SPEC_frozen.md) 冻结记录、§2 D4 |
+| （漏登）TUR 后门控冒烟 | 39 号冻结记录「遗留」行写明 TUS7 类门控冒烟按 D4 未重跑、由下次门控回归覆盖，台账未登记。TUR1 / TUR3 / TUR5 改了计数口径，TUR4 改了门控用例自身的重试断言，这些修改都没有经过真实端点验证 | [39_TOKEN_USAGE_REVIEW_SPEC_frozen.md](39_TOKEN_USAGE_REVIEW_SPEC_frozen.md) 冻结记录、§2 D4 |
 
 ### 1.3 决策依据（承接台账三问）
 
@@ -251,7 +257,7 @@ GET /traces/{id}
 
 ### 10.2 运维与对账记录
 
-- **FU5（已清理，2026-12-21）**：TUS7 门控冒烟经 `pageindex_sync --collection tus7-long` 建树，样本以 `chinese_technical_doc_1.pdf`（上游同名不去重）存入主仓库 pageindex storage，源文件路径指向 `/tmp/spec-fleet/tus1/tus7-workspace`。用户裁决清理：全量模式 `pageindex_sync.py --purge-orphans` 走 [33_PAGEINDEX_FOLLOWUPS_SPEC_frozen.md](../frozen/33_PAGEINDEX_FOLLOWUPS_SPEC_frozen.md) D3 / D4 正规入口——对账删除 `tus7-workspace` 树映射 `deleted=1`，孤儿 doc `pi-b2c6edff11f24cc18bb47d085c0bb053` trash 备份后回收 `removed_doc_ids=1 failed=0`，备份 `data/db/pageindex/trash/20261221-204557`；`added=0 rebuilt=0` 零 token，fixture 同 hash 正版树与共享派生 PDF 未动，清理后 docs = records = 28。trash 备份不自动清理，确认无需恢复后由用户手动删除。
+- **FU5（已清理，2026-12-21）**：TUS7 门控冒烟经 `pageindex_sync --collection tus7-long` 建树，样本以 `chinese_technical_doc_1.pdf`（上游同名不去重）存入主仓库 pageindex storage，源文件路径指向 `/tmp/spec-fleet/tus1/tus7-workspace`。用户裁决清理：全量模式 `pageindex_sync.py --purge-orphans` 走 [33_PAGEINDEX_FOLLOWUPS_SPEC_frozen.md](33_PAGEINDEX_FOLLOWUPS_SPEC_frozen.md) D3 / D4 正规入口——对账删除 `tus7-workspace` 树映射 `deleted=1`，孤儿 doc `pi-b2c6edff11f24cc18bb47d085c0bb053` trash 备份后回收 `removed_doc_ids=1 failed=0`，备份 `data/db/pageindex/trash/20261221-204557`；`added=0 rebuilt=0` 零 token，fixture 同 hash 正版树与共享派生 PDF 未动，清理后 docs = records = 28。trash 备份不自动清理，确认无需恢复后由用户手动删除。
 - **FU6（用户待办）**：无 DeepSeek / OpenCode 后台用量面板凭据，TUS7 的「同量级」判定按请求体量与既有规格记录推算（usage 的 `prompt_cache_hit_tokens` 有值佐证真实计量口径）；建议用户在 provider 后台复核一次。TUF5 执行后可同时对照两次冒烟的时间窗。
 
 ### 10.3 TUS 编排过程记录（原 FU8，留档，非代码事项）
