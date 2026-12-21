@@ -354,6 +354,28 @@ class _RagasLikeEvaluator(CustomEvaluator):
         return super().evaluate(query, retrieved_ids, golden_ids, top_k=top_k, trace=trace, **kwargs)
 
 
+class _FailingRagasLikeEvaluator(_RagasLikeEvaluator):
+    """先置 judge 已计用量再抛错（模拟评估中途失败，TUF4/D4 场景）。"""
+
+    def evaluate(self, query, retrieved_ids, golden_ids, *, top_k=None, trace=None, **kwargs):
+        self.last_judge_usage = dict(self.usage) if self.usage else None
+        raise RuntimeError("ragas judge exploded")
+
+
+class _QueryConditionalFailingEvaluator(_RagasLikeEvaluator):
+    """仅对指定 query 抛错（其余照常成功），用于成功/失败混合批次。"""
+
+    def __init__(self, fail_query: str, usage: dict[str, int] | None = _JUDGE_USAGE):
+        super().__init__(usage=usage)
+        self.fail_query = fail_query
+
+    def evaluate(self, query, retrieved_ids, golden_ids, *, top_k=None, trace=None, **kwargs):
+        self.last_judge_usage = dict(self.usage) if self.usage else None
+        if query == self.fail_query:
+            raise RuntimeError("ragas judge exploded")
+        return super().evaluate(query, retrieved_ids, golden_ids, top_k=top_k, trace=trace, **kwargs)
+
+
 class TestTokenUsageReporting:
     def test_query_result_to_dict_without_usage_has_baseline_keys(self):
         result = QueryEvalResult(
@@ -477,8 +499,14 @@ class TestTokenUsageReporting:
         assert report.per_query[1].answer == NOT_FOUND_MESSAGE
         assert report.per_query[1].token_usage == {"judge": _JUDGE_USAGE}  # 无 generation
 
-    def test_runner_evaluation_failure_has_no_token_usage(self, tmp_path):
-        """评估阶段失败：本条不携带 token_usage（错误条目保持 EV3 容错语义）。"""
+    def test_runner_evaluation_failure_carries_generation_usage(self, tmp_path):
+        """TUF4（D4）：评估阶段失败的条目带已在手的 generation 用量。
+
+        既有断言预期变更（原 test_runner_evaluation_failure_has_no_token_usage
+        断言失败条目 token_usage 为 None）：D4 裁决「花掉的就是花掉的」，生成
+        成功、评估失败的常见情形不再丢 generation 用量。本例评估器无
+        last_judge_usage 属性（custom），故只有 generation 子键。
+        """
         path = _write_test_set(tmp_path, [{"query": "q1", "expected_chunk_ids": ["a"]}])
         report = EvalRunner(
             settings=object(),
@@ -487,8 +515,77 @@ class TestTokenUsageReporting:
             answer_generator=_GenWithUsage(),
         ).run(path)
         assert report.failed == 1
-        assert report.per_query[0].token_usage is None
+        detail = report.per_query[0]
+        assert detail.error == "ragas judge exploded"
+        assert detail.token_usage == {"generation": _GEN_USAGE}
+        assert report.token_usage == {"generation": _GEN_USAGE}  # 整批合计计入失败条目
+        json.dumps(report.to_dict())
+
+    def test_runner_evaluation_failure_carries_generation_and_judge_usage(self, tmp_path):
+        """TUF4（D4）：评估中途失败且 judge 已计部分用量时两桶齐全。"""
+        path = _write_test_set(tmp_path, [{"query": "q1", "expected_chunk_ids": ["a"]}])
+        report = EvalRunner(
+            settings=object(),
+            hybrid_search=FakeHybridSearch({"q1": ["a"]}),
+            evaluator=_FailingRagasLikeEvaluator(),
+            answer_generator=_GenWithUsage(),
+        ).run(path)
+        assert report.failed == 1
+        detail = report.per_query[0]
+        assert detail.token_usage == {"generation": _GEN_USAGE, "judge": _JUDGE_USAGE}
+        assert report.token_usage == {"generation": _GEN_USAGE, "judge": _JUDGE_USAGE}
+        json.dumps(report.to_dict())
+
+    def test_runner_evaluation_failure_without_usage_matches_baseline(self, tmp_path):
+        """TUF4（D4）边界：失败条目无任何用量时报告 JSON 与基线一致。
+
+        无生成器（generation_usage 为 None）+ 评估器无 last_judge_usage：
+        token_usage 不出键，to_dict() 保持 H3 五键 + EV3 条件键契约。
+        """
+        path = _write_test_set(tmp_path, [{"query": "q1", "expected_chunk_ids": ["a"]}])
+        report = EvalRunner(
+            settings=object(),
+            hybrid_search=FakeHybridSearch({"q1": ["a"]}),
+            evaluator=_FailingEvaluator(),
+        ).run(path)
+        assert report.failed == 1
+        detail = report.per_query[0]
+        assert detail.token_usage is None
         assert report.token_usage is None
+        data = detail.to_dict()
+        assert set(data.keys()) == {"query", "retrieved_ids", "expected_chunk_ids", "metrics", "error"}
+
+    def test_runner_aggregate_counts_failed_entry_usage(self, tmp_path):
+        """TUF4（D4）：整批合计计入失败条目（成功条目照常累加）。
+
+        q1 成功（generation + judge），q2 生成成功但评估中途失败（judge 已计
+        部分仍在）——合计为两题 generation 之和 + 两题 judge 之和。
+        """
+        path = _write_test_set(
+            tmp_path,
+            [
+                {"query": "q1", "expected_chunk_ids": ["a"]},
+                {"query": "q2", "expected_chunk_ids": ["b"]},
+            ],
+        )
+        report = EvalRunner(
+            settings=object(),
+            hybrid_search=FakeHybridSearch({"q1": ["a"], "q2": ["b"]}),
+            evaluator=_QueryConditionalFailingEvaluator(fail_query="q2"),
+            answer_generator=_GenWithUsage(),
+        ).run(path)
+        assert report.evaluated == 1
+        assert report.failed == 1
+        assert report.per_query[1].error == "ragas judge exploded"
+        assert report.per_query[1].token_usage == {
+            "generation": _GEN_USAGE,
+            "judge": _JUDGE_USAGE,
+        }
+        assert report.token_usage == {
+            "generation": {"prompt_tokens": 20, "completion_tokens": 4, "total_tokens": 24},
+            "judge": {"prompt_tokens": 12, "completion_tokens": 4, "total_tokens": 16},
+        }
+        json.dumps(report.to_dict())
 
     def test_runner_forwards_generation_usage_to_evaluator_kwargs(self, tmp_path):
         """generation 用量经 generation_token_usage kwarg 传给评估器（trace details 用）。"""

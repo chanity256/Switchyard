@@ -233,11 +233,28 @@ class TestJudgeUsageAggregation:
         composite.evaluate("q", ["c1"], ["c1"])
         assert composite.last_judge_usage is None
 
-    def test_failing_member_contributes_nothing(self):
-        # 失败成员残留上一轮的 last_judge_usage 也不得计入本轮。
+    def test_failing_member_partial_usage_counted(self):
+        """TUF4（D4）：失败成员的已计 judge 用量同样计入合计。
+
+        既有断言预期变更（原 test_failing_member_contributes_nothing 断言失败
+        成员不计）：D4 裁决「花掉的就是花掉的」，成员异常时其 last_judge_usage
+        （本轮已计部分）照常聚合；「上一轮残留不计」的防护移由成员自身在
+        evaluate 开头复位承担（RagasEvaluator 每题先置 None），组合层不再跳过
+        失败成员。此 fake 每次 evaluate 先置位再抛错，99 即本轮已计部分。
+        """
         bad = _JudgeUsageEvaluator(
             "bad", error=RuntimeError("boom"), judge_usage={"total_tokens": 99}
         )
+        good = _JudgeUsageEvaluator("ragas", {"x": 1.0}, judge_usage={"total_tokens": 4})
+        composite = CompositeEvaluator([bad, good])
+        composite.evaluate("q", ["c1"], ["c1"])
+        assert composite.last_errors == {"bad": "boom"}
+        assert composite.last_judge_usage == {"total_tokens": 103}
+
+    def test_failing_member_without_usage_contributes_nothing(self):
+        """TUF4（D4）边界：失败成员本轮无已计用量（last_judge_usage 为 None）
+        时不产生假键，仅存成员不计——合计仍只来自有值成员。"""
+        bad = _JudgeUsageEvaluator("bad", error=RuntimeError("boom"), judge_usage=None)
         good = _JudgeUsageEvaluator("ragas", {"x": 1.0}, judge_usage={"total_tokens": 4})
         composite = CompositeEvaluator([bad, good])
         composite.evaluate("q", ["c1"], ["c1"])

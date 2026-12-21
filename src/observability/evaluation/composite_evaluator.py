@@ -60,9 +60,9 @@ class CompositeEvaluator(BaseEvaluator):
         """最近一次 :meth:`evaluate` 各成员 judge 用量合计（TUR2，D8）。
 
         对含 ``last_judge_usage`` 属性的成员（如 RagasEvaluator）逐键求和；
-        本轮失败成员不计（与 metrics 合并口径一致），无任何成员上报时为
-        ``None``。实例状态，与精排 ``last_token_usage`` / 路由 ``last_usage``
-        同先例（并发串线为台账 FU7 观察点，不在此处理）。
+        失败成员的已计部分同样计入（TUF4，D4：花掉的就是花掉的），无任何
+        成员上报时为 ``None``。实例状态，与精排 ``last_token_usage`` / 路由
+        ``last_usage`` 同先例（并发串线为台账 FU7 观察点，不在此处理）。
         """
         return self._last_judge_usage
 
@@ -111,11 +111,11 @@ class CompositeEvaluator(BaseEvaluator):
             all_metrics.append((name, metrics))
 
         # judge 用量聚合（TUR2，D8）：并行执行已在 pool.map 处同步收齐，此刻
-        # 读取各成员的 last_judge_usage 是安全的；失败成员本轮不计。
+        # 读取各成员的 last_judge_usage 是安全的。失败成员的已计部分同样计入
+        # （TUF4，D4）；「本轮不计的残留」由成员自身在 evaluate 开头复位规避
+        # （RagasEvaluator 每题先置 None），组合层不再跳过失败成员。
         judge_sums: dict[str, int] = {}
         for evaluator in self.evaluators:
-            if evaluator.name in self.last_errors:
-                continue
             usage = getattr(evaluator, "last_judge_usage", None)
             if not usage:
                 continue
