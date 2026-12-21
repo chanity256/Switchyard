@@ -31,7 +31,7 @@
 
 ### FU5 TUS7 冒烟残留：主仓库 pageindex storage 的 `tus7-long` collection 树
 
-- 2026-12-21 TUS7 门控冒烟经 `pageindex_sync --collection tus7-long` 建树，样本以 `chinese_technical_doc_1.pdf`（上游同名不去重）存入主仓库 pageindex storage，源文件路径指向 `/tmp/spec-fleet/tus1/tus7-workspace`；不影响既有语料检索（collection 定界），collection 模式零删除。**待用户决定是否清理**。
+- 2026-12-21 TUS7 门控冒烟经 `pageindex_sync --collection tus7-long` 建树，样本以 `chinese_technical_doc_1.pdf`（上游同名不去重）存入主仓库 pageindex storage，源文件路径指向 `/tmp/spec-fleet/tus1/tus7-workspace`；不影响既有语料检索（collection 定界），collection 模式零删除。**已清理**（2026-12-21 用户裁决：全量模式 `pageindex_sync.py --purge-orphans` 走 33 号规格 D3/D4 正规入口——对账删除 `tus7-workspace` 树映射 `deleted=1` + 孤儿 doc `pi-b2c6edff11f24cc18bb47d085c0bb053` trash 备份后回收 `removed_doc_ids=1 failed=0`，备份 `data/db/pageindex/trash/20261221-204557`；`added=0 rebuilt=0` 零 token，fixture 同 hash 正版树与共享派生 PDF 未动，清理后 docs=records=28）。
 
 ### FU6 TUS7「同量级」结论待 provider 后台复核
 
