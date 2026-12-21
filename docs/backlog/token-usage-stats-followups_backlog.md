@@ -2,7 +2,7 @@
 
 # Token 用量统计遗留台账（token-usage-stats-followups_backlog）
 
-> 起源：[36_TOKEN_USAGE_STATS_SPEC_frozen.md](../frozen/36_TOKEN_USAGE_STATS_SPEC_frozen.md)（§1.4 G2 / §1.5 D4、§9 风险表 R3 / R4 / R5、TUS7 报告遗留与运维残留）
+> 起源：[38_TOKEN_USAGE_STATS_SPEC_frozen.md](../frozen/38_TOKEN_USAGE_STATS_SPEC_frozen.md)（§1.4 G2 / §1.5 D4、§9 风险表 R3 / R4 / R5、TUS7 报告遗留与运维残留）
 
 ## 功能候选（承接冻结规格明确「另起提案」的事项）
 
