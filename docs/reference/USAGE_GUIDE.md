@@ -1012,5 +1012,5 @@ python scripts/review_commits.py report --run-dir logs/reviews/<run_id> --write-
 - **模型解析**：`--model` 接 displayName（默认 `oc-deepseek-v4.1-flash`），运行时经 droid 报错输出解析为完整 id，不读取 `~/.factory/settings.json`。
 - **完成判定**：编排器只认 `units/<unit_id>/exit.json`；Rex 事件流仅作可视与留档。单位状态：`LGTM / 需修复 / 失败 / 超时 / 解析失败 / 启动失败`，失败类在总览表可见、可重跑。
 - **成本门控**：真实运行前必有 dry-run 人确认门；实例数估计 = pass 1 单位数 + P0/P1 验证实例上限。LMR4 首实例实测单单位 pass 1 约 10–15 分钟（见规格 §9）。
-- **裁决流**：report「裁决」列人工逐条填 `fix-now / fix-later / won't-fix(理由)`；活跃规格的裁决写回该规格，冻结系列的落 `docs/backlog/<topic>-followups_backlog.md` 台账（如 LMR4 的 ocr-review-followups 台账，已晋升为 [OCR_REVIEW_FOLLOWUPS_SPEC.md](../specs/OCR_REVIEW_FOLLOWUPS_SPEC.md)）。
+- **裁决流**：report「裁决」列人工逐条填 `fix-now / fix-later / won't-fix(理由)`；活跃规格的裁决写回该规格，冻结系列的落 `docs/backlog/<topic>-followups_backlog.md` 台账（如 LMR4 的 ocr-review-followups 台账，已晋升为 [36_OCR_REVIEW_FOLLOWUPS_SPEC_frozen.md](../frozen/36_OCR_REVIEW_FOLLOWUPS_SPEC_frozen.md)）。
 

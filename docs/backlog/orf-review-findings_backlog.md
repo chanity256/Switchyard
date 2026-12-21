@@ -2,7 +2,7 @@
 
 # ORF 实现 LMR 复验发现处置台账 (orf-review-findings_backlog)
 
-> 起源：[OCR_REVIEW_FOLLOWUPS_SPEC.md](../specs/OCR_REVIEW_FOLLOWUPS_SPEC.md) §2.2（新发现另记台账规则）与 §5.1（2026-12-20 LMR 复验补记，详情指引）；发现产生自 LMR 流程（[35_LOCAL_MULTI_AGENT_REVIEW_SPEC_frozen.md](../frozen/35_LOCAL_MULTI_AGENT_REVIEW_SPEC_frozen.md)）对 `feat/orf-followups` 实现分支（审查范围 `6a4bad0..`）的两轮审查。
+> 起源：[36_OCR_REVIEW_FOLLOWUPS_SPEC_frozen.md](../frozen/36_OCR_REVIEW_FOLLOWUPS_SPEC_frozen.md) §2.2（新发现另记台账规则）与 §5.1（2026-12-20 LMR 复验补记，详情指引）；发现产生自 LMR 流程（[35_LOCAL_MULTI_AGENT_REVIEW_SPEC_frozen.md](../frozen/35_LOCAL_MULTI_AGENT_REVIEW_SPEC_frozen.md)）对 `feat/orf-followups` 实现分支（审查范围 `6a4bad0..`）的两轮审查。
 >
 > 日期：2026-12-20
 
