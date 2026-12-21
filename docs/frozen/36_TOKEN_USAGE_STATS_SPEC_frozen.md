@@ -2,6 +2,12 @@
 
 # LLM Token 用量 Trace 统计规格 (TOKEN_USAGE_STATS_SPEC)
 
+> **📌 冻结记录**
+>
+> - 冻结时间：2026-12-21
+> - 完成概要：TUS0–TUS8 全部收口——调用方汇总的 `token_usage` 落进查询侧（`dense_retrieval` / `chat_history` / `chat_rewrite` / `rerank` LLM 精排 / `mode_routing`）、摄取侧（`chunk_refiner` / `metadata_enricher` / `image_captioner` 含判型分量 / `dense_encoder`）与评估链路（答案生成 + RAGAS Judge → `evaluation` 阶段与 `EvalReport`，D8）；`core/trace/token_usage.py` 归一与累加工具 + `BaseEmbedding.embed_with_usage` 取值路径 + Ollama 非流式 usage（G3）；服务端 `TraceService.stage_tokens()` 与 `GET /traces/{id}` `token_summary`（截断前基于完整记录）+ 两个 Trace 详情页按类别（llm / embedding / sidecar_llm）汇总区块；TUS7 门控真实冒烟 4/4 场景通过（用户授权，实测量级已回填任务表）。并行交付经集成修复收口（`record_stage` 顶层形态读取、`mode_routing` 计数形态、累加前归一），端到端测试锁定。全量禁网 4446 passed / 48 skipped / 1 xfailed / 0 failed，红线 0 违规，文档守卫 41 passed，前端 typecheck / lint / vitest 299 / build / Playwright 全绿。
+> - 遗留：见 [backlog/token-usage-stats-followups_backlog.md](../backlog/token-usage-stats-followups_backlog.md)（Hybrid 第三路 sidecar token、`llm_usages` 明细、扩展口径、TUS7 冒烟残留清理等 FU1–FU8）
+
 > 版本：0.1 — 立项版（2026-12-21）：由提案审核后晋升，并入审核勘误 8 项与新发现缺口 5 项（§1.4），提案 D1–D7 转为前置决策 D1–D10（§1.5），D1–D10 已全部裁决
 >
 > 起源与决策依据：由 backlog/token-usage-trace-stats_backlog.md 单文件晋升，原文见 git 历史。起源为会话讨论（2026-12-20，用户先询问 Langfuse / LiteLLM 引入必要性，均裁决不引入；随后要求 Trace 面板补各链路各阶段 token 记录与统计；非文件来源）。2026-12-21 立项审核：系列前缀、D2 与一期缺口范围由用户裁决，D1 / D3–D8 由用户确认采纳起草建议。提案三问的答案并入 §1.3
@@ -10,7 +16,7 @@
 >
 > 日期：2026-12-21
 >
-> 关联：[07_LOGGING_SPEC_frozen.md](../frozen/07_LOGGING_SPEC_frozen.md)（trace 落盘与按日切分，不改）、[03_SIRCHMUNK_INTEGRATION_SPEC_frozen.md](../frozen/03_SIRCHMUNK_INTEGRATION_SPEC_frozen.md) 与 [19_PAGEINDEX_TREE_RETRIEVAL_SPEC_frozen.md](../frozen/19_PAGEINDEX_TREE_RETRIEVAL_SPEC_frozen.md)（sidecar 进程隔离红线）、[30_EVALUATION_RAGAS_SPEC_frozen.md](../frozen/30_EVALUATION_RAGAS_SPEC_frozen.md)（评估链路与 Judge 装配）、[IMAGE_CAPTION_TYPE_PROMPTS_SPEC.md](IMAGE_CAPTION_TYPE_PROMPTS_SPEC.md)（CTP，同改 `image_captioner.py`）、[team-multiuser-readiness_backlog.md](../backlog/team-multiuser-readiness_backlog.md) T2「用量账本」（多用户计费，本规格是其单机前置）、[retrieval-trace-mining_backlog.md](../backlog/retrieval-trace-mining_backlog.md)（同一 trace 数据源，正交）
+> 关联：[07_LOGGING_SPEC_frozen.md](../frozen/07_LOGGING_SPEC_frozen.md)（trace 落盘与按日切分，不改）、[03_SIRCHMUNK_INTEGRATION_SPEC_frozen.md](../frozen/03_SIRCHMUNK_INTEGRATION_SPEC_frozen.md) 与 [19_PAGEINDEX_TREE_RETRIEVAL_SPEC_frozen.md](../frozen/19_PAGEINDEX_TREE_RETRIEVAL_SPEC_frozen.md)（sidecar 进程隔离红线）、[30_EVALUATION_RAGAS_SPEC_frozen.md](../frozen/30_EVALUATION_RAGAS_SPEC_frozen.md)（评估链路与 Judge 装配）、[IMAGE_CAPTION_TYPE_PROMPTS_SPEC.md](../specs/IMAGE_CAPTION_TYPE_PROMPTS_SPEC.md)（CTP，同改 `image_captioner.py`）、[team-multiuser-readiness_backlog.md](../backlog/team-multiuser-readiness_backlog.md) T2「用量账本」（多用户计费，本规格是其单机前置）、[retrieval-trace-mining_backlog.md](../backlog/retrieval-trace-mining_backlog.md)（同一 trace 数据源，正交）
 
 ## 目录
 
