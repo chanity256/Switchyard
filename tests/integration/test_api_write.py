@@ -20,6 +20,7 @@ from api.deps import ServiceContainer
 from api.tasks import TaskManager
 from core.settings import ApiSettings
 from ingestion.document_manager import DeleteResult
+from libs.loader.file_integrity import SQLiteIntegrityChecker
 from observability.dashboard.services.ingestion_service import IngestionService, IngestionSummary
 
 TOKEN = "write-test-token"
@@ -34,7 +35,12 @@ class FakeIngestion(IngestionService):
     """真实的上传落盘 + 可控的 ingest 行为。"""
 
     def __init__(self, upload_dir: Path) -> None:
-        super().__init__(upload_dir=upload_dir)
+        # TWI1：显式注入 tmp 锚定的历史表，避免 upload_conflicts() 缺省构造
+        # SQLiteIntegrityChecker() 时锚定仓库根，写出 data/db/ingestion_history.db。
+        super().__init__(
+            upload_dir=upload_dir,
+            history=SQLiteIntegrityChecker(upload_dir.parent / "history.db"),
+        )
         self.gate: threading.Event | None = None
         self.behavior = None
         self.calls: list[dict] = []
