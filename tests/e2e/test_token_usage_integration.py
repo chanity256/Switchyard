@@ -32,6 +32,8 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
+import sys
 from dataclasses import replace
 from functools import partial
 from pathlib import Path
@@ -493,3 +495,134 @@ def test_ingestion_captioner_token_usage(tmp_path: Path, monkeypatch: pytest.Mon
         [caption_stage, embedding_stage],
         summary,
     )
+
+
+# ---------------------------------------------------------------------------
+# ⑤ scripts/query.py --agentic：Hybrid 第三路 sidecar token（TUF5 / TUF1 / TUF2）
+# ---------------------------------------------------------------------------
+
+
+def _note_extension_keys(where: str, token_usage: dict[str, Any]) -> None:
+    """TUF2 扩展键软断言：出现则校验为正 int 并打印；缺失按 D6 记录不算失败。"""
+    present = {
+        key: token_usage[key]
+        for key in ("cached_prompt_tokens", "reasoning_tokens")
+        if token_usage.get(key) is not None
+    }
+    if not present:
+        return
+    for key, value in present.items():
+        assert isinstance(value, int) and not isinstance(value, bool) and value > 0, (
+            f"{where}: 扩展键 {key}={value!r} 应为正 int"
+        )
+    print(f"[tuf2-ext] {where}: {json.dumps(present, ensure_ascii=False)}")
+
+
+def test_query_cli_agentic_hybrid_usage(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """场景 ⑤（TUF5）：``scripts/query.py --agentic`` 落盘 trace 的第三路 token。
+
+    与场景 ①–④ 不同，本场景经 CLI 子进程 + workspace config 驱动
+    （agentic enabled + ``trigger: always`` 强制触发、rerank=none 免本地
+    模型，prep 生成），这是第三路唯一落盘 trace 的生产入口（FU1/E1）。
+
+    断言（TUF1）：``hybrid`` 阶段 ``details.agentic_usage`` 存在且
+    ``llm_call_count ≥ 1`` / ``total_llm_tokens > 0``；
+    ``TraceService.stage_tokens`` 汇总出现 ``hybrid`` 的 ``sidecar_llm``
+    行且与阶段一致、类别合计 == 各行之和。
+    TUF2 扩展键为软断言（``_note_extension_keys``）：query.py 链路无
+    DeepSeek chat 阶段，扩展键证据以场景 ①/③ 的
+    ``chat_rewrite`` / ``chat_generation`` 输出为准。
+    """
+    _require_isolated_workspace()
+    _require_key("DEEPSEEK_API_KEY")
+    _require_key("OPENCODE_API_KEY")
+    monkeypatch.chdir(PROJECT_ROOT)
+    workspace = Path(os.environ["RAG_PROJECT_ROOT"]).expanduser().resolve()
+    config_path = workspace / "config" / "settings.yaml"
+    if not config_path.is_file():
+        pytest.skip(f"workspace config 缺失（prep 未生成）：{config_path}")
+    if not os.environ.get("SIRCHMUNK_API_TOKEN", "").strip():
+        pytest.skip("SIRCHMUNK_API_TOKEN 未导出")
+    from core.settings import load_settings
+
+    settings = load_settings(str(config_path))
+    if settings.agentic_search.api_token.startswith("${"):
+        pytest.skip("SIRCHMUNK_API_TOKEN 未导出（config 解析仍为占位符）")
+    _sirchmunk_reachable(settings)
+
+    env = dict(os.environ)
+    env["RAG_PROJECT_ROOT"] = str(workspace)
+    # workspace config 的 observability.log_file 是相对路径 ``logs/traces``；
+    # RAG_LOG_ROOT 语义为「相对日志路径的解析根」，须指向 workspace 根，
+    # 指向 <ws>/logs 会叠加成 <ws>/logs/logs/traces。
+    env["RAG_LOG_ROOT"] = str(workspace)
+    proc = subprocess.run(
+        [
+            sys.executable, "scripts/query.py", "--agentic",
+            "--config", str(config_path),
+            "--query", _AGENTIC_Q, "--collection", _COLLECTION_MAIN, "--verbose",
+        ],
+        cwd=str(PROJECT_ROOT),
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=300,
+    )
+    print(
+        f"[tuf5] query.py exit={proc.returncode}\n"
+        f"--- stdout tail ---\n{proc.stdout[-800:]}\n"
+        f"--- stderr tail ---\n{proc.stderr[-400:]}"
+    )
+    assert proc.returncode == 0, f"query.py 退出码 {proc.returncode}：{proc.stderr[-400:]}"
+
+    trace_dir = workspace / "logs" / "traces"
+    frames = [
+        t
+        for trace_file in sorted(trace_dir.glob("traces-*.jsonl"))
+        for t in _read_traces(trace_file)
+    ]
+    query_traces = [
+        t for t in frames
+        if t.get("trace_type") == "query"
+        and (t.get("metadata") or {}).get("query") == _AGENTIC_Q
+    ]
+    assert query_traces, (
+        f"未找到落盘 query trace（dir={trace_dir}, files={sorted(p.name for p in trace_dir.glob('*'))}）"
+    )
+    trace = query_traces[-1]
+
+    hybrid_stage = _stage(trace, "hybrid", method="hybrid_search")
+    details = hybrid_stage.get("details") or {}
+    trigger_info = details.get("agentic_trigger") or {}
+    assert trigger_info.get("triggered") is True, f"第三路未触发：{trigger_info}"
+    agentic_usage = details.get("agentic_usage")
+    assert isinstance(agentic_usage, dict), (
+        f"hybrid 缺 agentic_usage（TUF1）：{json.dumps(details, ensure_ascii=False)[:300]}"
+    )
+    calls = agentic_usage.get("llm_call_count")
+    total = agentic_usage.get("total_llm_tokens")
+    assert isinstance(calls, int) and not isinstance(calls, bool) and calls >= 1, (
+        f"agentic_usage.llm_call_count={calls!r}"
+    )
+    assert isinstance(total, int) and not isinstance(total, bool) and total > 0, (
+        f"agentic_usage.total_llm_tokens={total!r}"
+    )
+
+    dense_stage = _stage(trace, "dense_retrieval")
+    _assert_stage_token_usage(dense_stage, where="dense_retrieval")
+    for stage in trace.get("stages") or []:
+        token_usage = _stage_token_usage(stage)
+        if isinstance(token_usage, dict):
+            _note_extension_keys(f"{stage.get('stage')}/{stage.get('method')}", token_usage)
+
+    summary = _check_summary_consistency(trace, where="query_cli_agentic")
+    hybrid_rows = [
+        r for r in summary["rows"]
+        if r["stage"] == "hybrid" and r["category"] == "sidecar_llm"
+    ]
+    assert hybrid_rows, f"汇总应含 hybrid 的 sidecar_llm 行：{summary['rows']}"
+    row = hybrid_rows[0]
+    assert row["calls"] == calls and row.get("total_tokens") == total, (
+        f"hybrid sidecar_llm 行与 agentic_usage 不一致：row={row}, agentic_usage={agentic_usage}"
+    )
+    _print_token_evidence("query_cli_agentic", [hybrid_stage, dense_stage], summary)
