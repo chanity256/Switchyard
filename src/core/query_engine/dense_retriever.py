@@ -28,6 +28,7 @@ import time
 from typing import Any
 
 from core.settings import Settings
+from core.trace.token_usage import UsageAccumulator
 from core.trace.trace_context import TraceContext
 from core.types import RetrievalResult
 from libs.embedding import BaseEmbedding, EmbeddingFactory
@@ -110,7 +111,10 @@ class DenseRetriever:
         """
         started = time.perf_counter()
         self._validate_args(query, top_k, filters)
-        vectors = self._embedding.embed([query], trace=trace)
+        # TUS2：embed_with_usage 缺省实现委托 embed()，fake 无需改动；usage 缺失时
+        # UsageAccumulator 只出 calls 计数（D6），向量取值语义不变。
+        embed_result = self._embedding.embed_with_usage([query], trace=trace)
+        vectors = embed_result.vectors
         if len(vectors) != 1:
             raise DenseRetrievalError(
                 f"embedding returned {len(vectors)} vectors for a single query"
@@ -125,16 +129,22 @@ class DenseRetriever:
         ]
         elapsed_ms = round((time.perf_counter() - started) * 1000, 3)
         if trace is not None:
+            details: dict[str, Any] = {
+                "top_k": top_k,
+                "filter_keys": sorted(filters) if filters else [],
+                "hits": len(results),
+                "elapsed_ms": elapsed_ms,
+                "preview": _preview_hits(results),
+            }
+            accumulator = UsageAccumulator()
+            accumulator.add(embed_result.usage)
+            token_usage = accumulator.to_details()
+            if token_usage is not None:
+                details["token_usage"] = token_usage
             trace.record_stage(
                 "dense_retrieval",
                 method="dense_retriever",
-                details={
-                    "top_k": top_k,
-                    "filter_keys": sorted(filters) if filters else [],
-                    "hits": len(results),
-                    "elapsed_ms": elapsed_ms,
-                    "preview": _preview_hits(results),
-                },
+                details=details,
             )
         self._logger.info(
             "dense retrieved %d/%d hits for query (%.1fms)",

@@ -112,6 +112,23 @@ class ErrorInfo:
     transient: bool
 
 
+def _token_usage_details(responded: bool, usage: Mapping[str, Any] | None) -> dict[str, int] | None:
+    """把一次 LLM 调用的用量汇总为阶段 details 的 ``token_usage``（TUS2，D6）。
+
+    未拿到响应（LLM 异常）不计入调用（§3.2：失败的调用不计入 calls）→ 返回 None
+    不写键；拿到响应但 provider 未返回 usage 时只出 ``calls`` / ``calls_with_usage``。
+    """
+    if not responded:
+        return None
+    # 局部导入：core.trace 包 __init__ 会经 persist 拉入 observability 上层，
+    # 模块级导入会破坏 core.chat 分层守卫（test_chat_layering）。
+    from core.trace.token_usage import UsageAccumulator
+
+    accumulator = UsageAccumulator()
+    accumulator.add(usage)
+    return accumulator.to_details()
+
+
 def classify_error(exc: BaseException) -> ErrorInfo:
     """把异常归类为 WS ``error`` 帧的 code + 中文文案，并标明是否值得重试。"""
     if isinstance(exc, DeepDisabledError):
@@ -455,6 +472,11 @@ class ChatEngine:
             if not isinstance(exc, ModeRouterError):
                 logger.warning("mode router raised unexpectedly: %s", exc)
         routing["input_tokens"] = getattr(router, "last_input_tokens", None)
+        # 后端返回 usage 时写 token_usage（UsageAccumulator 形态，单次调用
+        # calls=1，对齐 §3.2 阶段字段契约；既有 input_tokens 键不变）。
+        router_usage = getattr(router, "last_usage", None)
+        if router_usage:
+            routing["token_usage"] = _token_usage_details(True, router_usage)
         routing["elapsed_ms"] = round((time.perf_counter() - started) * 1000, 3)
         state.trace.record_stage("mode_routing", **routing)
         if routing["fallback_reason"] is not None:
@@ -479,6 +501,7 @@ class ChatEngine:
             "turns_dropped": 0,
         }
         history = trimmed
+        filter_token_usage: dict[str, int] | None = None
         if self._settings.relevance_filter and trimmed:
             outcome = self._context.filter_history(trimmed, question)
             history = outcome.history
@@ -487,7 +510,10 @@ class ChatEngine:
                 filter_failed=outcome.failed,
                 turns_dropped=outcome.dropped_turns,
             )
+            filter_token_usage = _token_usage_details(outcome.responded, outcome.usage)
         info["messages_after_filter"] = len(history)
+        if filter_token_usage is not None:
+            info["token_usage"] = filter_token_usage
         return history, info
 
     def _rewrite(
@@ -511,6 +537,9 @@ class ChatEngine:
                 failed=outcome.failed,
                 rewritten_query=outcome.query if outcome.rewritten else None,
             )
+            rewrite_token_usage = _token_usage_details(outcome.responded, outcome.usage)
+            if rewrite_token_usage is not None:
+                rewrite_info["token_usage"] = rewrite_token_usage
             if outcome.rewritten:
                 state.rewritten_query = outcome.query
         state.trace.record_stage("chat_rewrite", **rewrite_info)

@@ -198,3 +198,81 @@ def test_encode_records_trace_stage(tmp_path):
     assert record["details"]["chunks"] == 3
     assert record["details"]["dimension"] == 4
     assert record["details"]["elapsed_ms"] >= 0
+
+
+# ---------------------------------------------------------------------------
+# TUS3：embedding.details.token_usage（TOKEN_USAGE_STATS_SPEC §3.3）
+# ---------------------------------------------------------------------------
+
+
+class _UsageEmbedding(BaseEmbedding):
+    """覆盖 ``embed_with_usage`` 返回 usage 的 fake（TUS1 契约）。"""
+
+    def __init__(self, usage: dict | None, dimension: int = 4):
+        self.dimension_value = dimension
+        self.usage = usage
+
+    @property
+    def dimension(self) -> int | None:
+        return self.dimension_value
+
+    def embed(self, texts, *, trace=None, **kwargs):
+        return [[0.1] * self.dimension_value for _ in texts]
+
+    def embed_with_usage(self, texts, *, trace=None, **kwargs):
+        from libs.embedding import EmbeddingResult
+
+        return EmbeddingResult(vectors=self.embed(texts), usage=self.usage)
+
+
+def test_encode_records_token_usage(tmp_path):
+    """provider 返回 usage：embedding.details.token_usage 落位（无 completion 键）。"""
+    usage = {"prompt_tokens": 300, "total_tokens": 300}
+    trace = TraceContext()
+    DenseEncoder(_settings(tmp_path), embedding=_UsageEmbedding(usage=usage)).encode(
+        _chunks(3), trace=trace
+    )
+    details = trace.get_stage("embedding")["details"]
+    assert details["token_usage"] == {
+        "calls": 1,
+        "calls_with_usage": 1,
+        "prompt_tokens": 300,
+        "total_tokens": 300,
+    }
+    assert "completion_tokens" not in details["token_usage"]
+    assert details["chunks"] == 3  # 既有键不变
+
+
+def test_encode_without_usage_counts_calls_only(tmp_path):
+    """fake 走缺省实现（usage=None）：只写 calls / calls_with_usage 两键（D6，
+    R7：可见「调用了但无用量」）；既有键不变。"""
+    trace = TraceContext()
+    DenseEncoder(_settings(tmp_path), embedding=_HashEmbedding(dimension=4)).encode(
+        _chunks(3), trace=trace
+    )
+    details = trace.get_stage("embedding")["details"]
+    assert details["token_usage"] == {"calls": 1, "calls_with_usage": 0}
+    assert set(details) == {"chunks", "dimension", "elapsed_ms", "token_usage"}
+
+
+def test_duck_type_fake_without_embed_with_usage_still_encodes(tmp_path):
+    """只实现 ``embed`` 的 duck-type fake（不继承 BaseEmbedding）：getattr
+    回退正常编码，usage 记 None（OF1 ``load_with_progress`` 兼容先例）。"""
+
+    class _DuckEmbedding:
+        dimension_value = 4
+
+        @property
+        def dimension(self) -> int | None:
+            return self.dimension_value
+
+        def embed(self, texts, *, trace=None, **kwargs):
+            return [[0.5] * self.dimension_value for _ in texts]
+
+    trace = TraceContext()
+    vectors = DenseEncoder(_settings(tmp_path), embedding=_DuckEmbedding()).encode(
+        _chunks(2), trace=trace
+    )
+    assert len(vectors) == 2
+    details = trace.get_stage("embedding")["details"]
+    assert details["token_usage"] == {"calls": 1, "calls_with_usage": 0}

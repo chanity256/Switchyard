@@ -277,3 +277,97 @@ def test_transform_records_trace_stage(tmp_path):
 
 def test_transform_empty_input_returns_empty(tmp_path):
     assert MetadataEnricher(_settings(tmp_path)).transform([]) == []
+
+
+# ---------------------------------------------------------------------------
+# TUS3：transform.details.token_usage（TOKEN_USAGE_STATS_SPEC §3.3）
+# ---------------------------------------------------------------------------
+
+
+class _UsageLLM(BaseLLM):
+    """带 usage 的 Mock LLM（TUS3 用例专用）。"""
+
+    def __init__(self, usage: dict | None = None, error: Exception | None = None):
+        self.usage = usage
+        self.error = error
+        self.prompts: list[str] = []
+
+    def chat(self, messages, *, trace=None, **kwargs):
+        self.prompts.append(messages[-1].content)
+        if self.error is not None:
+            raise self.error
+        content = '{"title": "T", "summary": "S", "tags": ["a"]}'
+        return ChatResponse(content=content, model="mock", usage=self.usage)
+
+
+def test_llm_mode_records_token_usage(tmp_path):
+    """use_llm 打开且 LLM 返回 usage：details.token_usage 按调用累加。"""
+    usage = {"prompt_tokens": 200, "completion_tokens": 50, "total_tokens": 250}
+    trace = TraceContext()
+    out = MetadataEnricher(_llm_settings(tmp_path), llm=_UsageLLM(usage=usage)).transform(
+        [_chunk("甲", 0), _chunk("乙", 1)], trace=trace
+    )
+    assert out[0].metadata["enriched_by"] == "llm"
+    details = trace.get_stage("transform")["details"]
+    assert details["token_usage"] == {
+        "calls": 2,
+        "calls_with_usage": 2,
+        "prompt_tokens": 400,
+        "completion_tokens": 100,
+        "total_tokens": 500,
+    }
+    assert list(details["token_usage"]) == [
+        "calls", "calls_with_usage", "prompt_tokens", "completion_tokens", "total_tokens",
+    ]
+
+
+def test_llm_invalid_json_still_counts_usage(tmp_path):
+    """拿到响应但解析失败：calls 照常计入（§3.2，token 已花掉）。"""
+
+    class _BadJsonLLM(BaseLLM):
+        def chat(self, messages, *, trace=None, **kwargs):
+            return ChatResponse(
+                content="这不是 JSON",
+                model="mock",
+                usage={"prompt_tokens": 10, "completion_tokens": 2, "total_tokens": 12},
+            )
+
+    trace = TraceContext()
+    out = MetadataEnricher(_llm_settings(tmp_path), llm=_BadJsonLLM()).transform(
+        [_chunk("正文")], trace=trace
+    )
+    assert out[0].metadata["enriched_by"] == "rule"
+    details = trace.get_stage("transform")["details"]
+    assert details["token_usage"] == {
+        "calls": 1,
+        "calls_with_usage": 1,
+        "prompt_tokens": 10,
+        "completion_tokens": 2,
+        "total_tokens": 12,
+    }
+    assert details["fallback"] == 1
+
+
+def test_use_llm_false_no_token_usage(tmp_path):
+    """use_llm 关闭：details 与基线逐字节一致。"""
+    trace = TraceContext()
+    MetadataEnricher(_settings(tmp_path)).transform([_chunk("甲")], trace=trace)
+    details = trace.get_stage("transform")["details"]
+    assert details == {
+        "chunks_in": 1,
+        "chunks_out": 1,
+        "llm_enriched": 0,
+        "fallback": 0,
+        "use_llm": False,
+    }
+
+
+def test_llm_exception_no_token_usage(tmp_path):
+    """LLM 调用异常（无响应）：不计入 calls，token_usage 不出现。"""
+    trace = TraceContext()
+    MetadataEnricher(_llm_settings(tmp_path), llm=_UsageLLM(error=RuntimeError("boom"))).transform(
+        [_chunk("正文")], trace=trace
+    )
+    details = trace.get_stage("transform")["details"]
+    assert "token_usage" not in details
+    assert details["fallback"] == 1

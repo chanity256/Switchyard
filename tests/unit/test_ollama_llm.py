@@ -208,3 +208,38 @@ def test_non_chatmessage_raises(tmp_path, registered):
     llm = registered.create(settings, transport=_FakeTransport(_ok_response()))
     with pytest.raises(LLMRequestError):
         llm.chat(["hi"])  # type: ignore[list-item]
+
+
+# ---------------------------------------------------------------------------
+# 非流式 chat() usage 解析（TUS1 / G3：与流式 last_usage 同口径）
+# ---------------------------------------------------------------------------
+
+
+def test_ollama_chat_parses_usage_non_stream(tmp_path, registered):
+    response = _ok_response(content="ok")
+    response["prompt_eval_count"] = 12
+    response["eval_count"] = 5
+    transport = _FakeTransport(response)
+    settings = _settings(tmp_path, provider="ollama")
+    llm = registered.create(settings, transport=transport)
+    resp = llm.chat([ChatMessage("user", "hi")])
+    # 形态与流式 last_usage 一致（test_ollama_stream.py 口径）
+    assert resp.usage == {"prompt_tokens": 12, "completion_tokens": 5, "total_tokens": 17}
+
+
+def test_ollama_chat_usage_none_when_counts_partial(tmp_path, registered):
+    response = _ok_response()
+    response["eval_count"] = 5  # 只有 completion 侧：与流式同口径，两者齐备才填
+    transport = _FakeTransport(response)
+    settings = _settings(tmp_path, provider="ollama")
+    llm = registered.create(settings, transport=transport)
+    resp = llm.chat([ChatMessage("user", "hi")])
+    assert resp.usage is None
+
+
+def test_ollama_chat_usage_none_without_counts(tmp_path, registered):
+    transport = _FakeTransport(_ok_response())
+    settings = _settings(tmp_path, provider="ollama")
+    llm = registered.create(settings, transport=transport)
+    resp = llm.chat([ChatMessage("user", "hi")])
+    assert resp.usage is None

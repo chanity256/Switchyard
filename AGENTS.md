@@ -42,6 +42,7 @@
 - `docs/frozen/32_MARKDOWN_REMOTE_IMAGE_SPEC_frozen.md` — MRI 系列 Markdown 远程图片摄取与 Vision 描述注入正文（门控远程抓取 + SSRF 基线 + 缓存去重 + 描述注入可检索；代码缺省关闭 = 基线，仓库配置按 D2 默认开启；绑定分析 `markdown-remote-image-mri0_frozen.md` 随规格冻结）；改动 `src/libs/loader/markdown_loader.py` 图片链路、`src/libs/loader/remote_image_fetcher.py` / `remote_image_cache.py`、`src/ingestion/transform/image_captioner.py` 或 `ingestion.markdown` / `image_captioner` 配置前先读。
 - `docs/frozen/35_LOCAL_MULTI_AGENT_REVIEW_SPEC_frozen.md` — LMR 系列本地多 Agent 并行 Review（归因引擎按任务 ID 聚合 commit → detached worktree 快照中 `droid exec` 只读实例审查 → P0/P1 二次验证 → report 落 `logs/reviews/` 供裁决）；改动 `scripts/review_commits.py`、review 产物 / 裁决流或 `logs/reviews/` 消费方前先读。
 - `docs/frozen/37_IMAGE_CAPTION_TYPE_PROMPTS_SPEC_frozen.md` — CTP 系列图表分型提示词（判型 + 分型 prompt，CTP0 立项门实测不通过止于分析、功能默认关闭）；改动 `src/ingestion/transform/image_captioner.py` 分型链路、`type_aware_prompts` 配置或重开该规格前先读。
+- `docs/frozen/38_TOKEN_USAGE_STATS_SPEC_frozen.md` — TUS 系列 LLM Token 用量 Trace 统计（调用方把 provider usage 归一为 `token_usage` 写进既有阶段 details + `TraceService.stage_tokens()` / `token_summary` 服务端汇总 + Trace 详情页汇总区块）；改 trace token 字段、`stage_tokens` 汇总口径、`core/trace/token_usage.py` 或任一 `token_usage` 写入点（查询 / 摄取 / 评估链路）前先读。
 
 **[docs/MOC.md](docs/MOC.md) 是 docs/ 目录的索引文档（MOC, Map of Content）**：在 docs/ 下增删文档后，必须同步更新 MOC.md 的对应条目；根目录 README 只按子目录粒度说明 docs/ 各目录的职责并指向 MOC（见 docs-governance skill §4.1），不逐文档列举，增删文档无需同步 README。
 

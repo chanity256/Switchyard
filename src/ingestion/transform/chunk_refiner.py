@@ -20,10 +20,11 @@ from pathlib import Path
 from typing import Sequence
 
 from core.settings import Settings
+from core.trace.token_usage import UsageAccumulator
 from core.trace.trace_context import TraceContext
 from core.types import Chunk
 from ingestion.transform.base_transform import BaseTransform
-from libs.llm import BaseLLM, LLMFactory
+from libs.llm import BaseLLM, ChatMessage, LLMFactory
 from observability.logger import get_logger
 
 __all__ = ["ChunkRefiner"]
@@ -106,9 +107,15 @@ class ChunkRefiner(BaseTransform):
         refined: list[Chunk] = []
         llm_refined = 0
         fallbacks = 0
+        # TUS3（D2/D6）：每次 transform 一个累加器；仅 use_llm 打开时才可能
+        # 发生调用，规则模式不建（details 与基线逐字节一致）。
+        usage_acc = UsageAccumulator() if self._use_llm else None
         for chunk in chunks:
             try:
-                text, refined_by, fallback_reason = self._refine_one(chunk.text, trace)
+                # 既有注入 fake / monkeypatch 以 (text, trace) 形态调用本方法，
+                # 规则模式保持两参调用不变（无累加器可传）。
+                kwargs = {"usage_acc": usage_acc} if usage_acc is not None else {}
+                text, refined_by, fallback_reason = self._refine_one(chunk.text, trace, **kwargs)
             except Exception as exc:
                 self._logger.warning("chunk %s refine failed, keep original: %s", chunk.id, exc)
                 refined.append(chunk)
@@ -132,17 +139,18 @@ class ChunkRefiner(BaseTransform):
             if refined_by == "llm":
                 llm_refined += 1
         if trace is not None:
-            trace.record_stage(
-                "transform",
-                method=self.name,
-                details={
-                    "chunks_in": len(chunks),
-                    "chunks_out": len(refined),
-                    "llm_refined": llm_refined,
-                    "fallback": fallbacks,
-                    "use_llm": self._use_llm,
-                },
-            )
+            details = {
+                "chunks_in": len(chunks),
+                "chunks_out": len(refined),
+                "llm_refined": llm_refined,
+                "fallback": fallbacks,
+                "use_llm": self._use_llm,
+            }
+            # TUS3：token_usage 只在发生过 LLM 调用时出现（D6）。
+            token_usage = usage_acc.to_details() if usage_acc is not None else None
+            if token_usage is not None:
+                details["token_usage"] = token_usage
+            trace.record_stage("transform", method=self.name, details=details)
         return refined
 
     # ------------------------------------------------------------------
@@ -150,7 +158,10 @@ class ChunkRefiner(BaseTransform):
     # ------------------------------------------------------------------
 
     def _refine_one(
-        self, text: str, trace: TraceContext | None
+        self,
+        text: str,
+        trace: TraceContext | None,
+        usage_acc: UsageAccumulator | None = None,
     ) -> tuple[str, str, str | None]:
         """单条 chunk 精炼：先规则，后可选 LLM。
 
@@ -165,7 +176,7 @@ class ChunkRefiner(BaseTransform):
                 fallback_reason = self._llm_unavailable_reason or "llm_unavailable"
             else:
                 try:
-                    llm_text = self._llm_refine(text, trace)
+                    llm_text = self._llm_refine(text, trace, usage_acc=usage_acc)
                 except Exception as exc:
                     llm_text = None
                     fallback_reason = f"llm_error: {exc}"
@@ -227,10 +238,23 @@ class ChunkRefiner(BaseTransform):
     # LLM 重写
     # ------------------------------------------------------------------
 
-    def _llm_refine(self, text: str, trace: TraceContext | None = None) -> str | None:
-        """调用 LLM 重写（异常向上抛出，由 ``_refine_one`` 统一降级）。"""
+    def _llm_refine(
+        self,
+        text: str,
+        trace: TraceContext | None = None,
+        usage_acc: UsageAccumulator | None = None,
+    ) -> str | None:
+        """调用 LLM 重写（异常向上抛出，由 ``_refine_one`` 统一降级）。
+
+        TUS3（D2）：改调 ``chat()`` 取 ``.content``，与 ``chat_text`` 的单条
+        user 消息形态逐字等价，文本语义不变；响应 usage 记入累加器
+        （TUS3，TOKEN_USAGE_STATS_SPEC §3.3）——异常（无响应）不计入调用。
+        """
         prompt = self._prompt_template.replace("{text}", text)
-        return self._llm.chat_text(prompt, trace=trace)  # type: ignore[union-attr]
+        response = self._llm.chat([ChatMessage("user", prompt)], trace=trace)  # type: ignore[union-attr]
+        if usage_acc is not None:
+            usage_acc.add(response.usage)
+        return response.content
 
     # ------------------------------------------------------------------
     # Prompt 加载

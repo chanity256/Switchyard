@@ -7,6 +7,9 @@ Embedding 模型（如 ``nomic-embed-text`` / ``mxbai-embed-large``），实现�
 - 与其它 Embedding 实现一致，采用 **可注入的 ``transport``** 抽象 HTTP 边界。
 - 支持批量 ``embed(texts)``：Ollama ``/api/embed`` 原生支持 ``input`` 为列表。
 - 输出向量维度由模型决定，接口契约返回 ``list[list[float]]``。
+- ``embed_with_usage``（TUS1）解析响应 token 用量（优先 ``usage`` 子字典，
+  否则顶层 ``prompt_eval_count`` / ``eval_count``），经 ``normalize_usage``
+  归一；``embed()`` 委托它取 ``vectors``，请求行为与返回值不变。
 - 空输入 / 超长输入有明确行为（报错或截断，由配置 ``on_too_long`` 决定）。
 - 连接失败 / 超时 / 错误响应抛出可读错误（含 provider），不泄露敏感配置。
 """
@@ -16,10 +19,12 @@ from __future__ import annotations
 import json
 import urllib.error
 import urllib.request
+from collections.abc import Mapping
 from typing import Any, Callable, Sequence
 
 from core.settings import EmbeddingConfig
-from libs.embedding.base_embedding import BaseEmbedding
+from core.trace.token_usage import normalize_usage
+from libs.embedding.base_embedding import BaseEmbedding, EmbeddingResult
 from libs.embedding.openai_embedding import EmbeddingRequestError
 
 __all__ = ["OllamaEmbedding", "register_ollama_provider"]
@@ -95,13 +100,20 @@ class OllamaEmbedding(BaseEmbedding):
             out.append(t)
         return out
 
-    def embed(
+    def embed_with_usage(
         self,
         texts: Sequence[str],
         *,
         trace: Any | None = None,
         **kwargs: Any,
-    ) -> list[list[float]]:
+    ) -> EmbeddingResult:
+        """批量向量化并解析响应 token 用量（TUS1，覆盖缺省实现）。
+
+        请求构建、响应解析与错误语义与 ``embed`` 完全一致；在解析成功的响应上
+        额外把用量经 ``core.trace.token_usage.normalize_usage`` 归一：Ollama
+        ``/api/embed`` 顶层 ``prompt_eval_count`` / ``eval_count``（新版行为），
+        或 ``usage`` 子字典（若端点返回）；两者都不存在时 ``usage=None``。
+        """
         prepared = self._prepare_texts(texts)
         body: dict[str, Any] = {
             "model": kwargs.pop("model", self.emb_config.model),
@@ -118,7 +130,24 @@ class OllamaEmbedding(BaseEmbedding):
         except Exception as exc:  # 网络/超时等
             raise EmbeddingRequestError(self.provider, f"{type(exc).__name__}: {exc}") from exc
 
-        return self._parse_response(resp, expected=len(prepared))
+        vectors = self._parse_response(resp, expected=len(prepared))
+        raw_usage = resp.get("usage") if isinstance(resp, dict) else None
+        if not isinstance(raw_usage, Mapping):
+            raw_usage = resp
+        return EmbeddingResult(vectors=vectors, usage=normalize_usage(raw_usage))
+
+    def embed(
+        self,
+        texts: Sequence[str],
+        *,
+        trace: Any | None = None,
+        **kwargs: Any,
+    ) -> list[list[float]]:
+        """批量向量化，返回 ``list[list[float]]``（契约与 TUS1 前逐字一致）。
+
+        委托 :meth:`embed_with_usage` 取 ``vectors``；不改变请求行为与返回值。
+        """
+        return self.embed_with_usage(texts, trace=trace, **kwargs).vectors
 
     def _parse_response(self, resp: dict[str, Any], *, expected: int) -> list[list[float]]:
         if not isinstance(resp, dict):

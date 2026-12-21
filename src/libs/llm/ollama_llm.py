@@ -27,6 +27,21 @@ __all__ = ["OllamaLLM", "register_ollama_provider"]
 Transport = Callable[..., dict[str, Any]]
 
 
+def _usage_from_eval_counts(prompt_tokens: Any, completion_tokens: Any) -> dict[str, int] | None:
+    """Ollama ``prompt_eval_count`` / ``eval_count`` → 归一 usage（流式与非流式同口径）。
+
+    仅当两个计数都是 ``int`` 时填充；任一缺失 / 非法返回 ``None``
+    （G3：非流式 ``chat()`` 与 ``chat_stream`` 的 ``last_usage`` 形态保持一致）。
+    """
+    if isinstance(prompt_tokens, int) and isinstance(completion_tokens, int):
+        return {
+            "prompt_tokens": prompt_tokens,
+            "completion_tokens": completion_tokens,
+            "total_tokens": prompt_tokens + completion_tokens,
+        }
+    return None
+
+
 def _default_transport(url: str, headers: dict[str, str], body: dict[str, Any], *, timeout: float | None = None) -> dict[str, Any]:
     """默认 HTTP 传输：用 stdlib urllib 发送 POST，返回解析后的 JSON。"""
     data = json.dumps(body).encode("utf-8")
@@ -179,14 +194,9 @@ class OllamaLLM(BaseLLM):
             if isinstance(content, str) and content:
                 yield content
             if frame.get("done") is True:
-                prompt_tokens = frame.get("prompt_eval_count")
-                completion_tokens = frame.get("eval_count")
-                if isinstance(prompt_tokens, int) and isinstance(completion_tokens, int):
-                    self.last_usage = {
-                        "prompt_tokens": prompt_tokens,
-                        "completion_tokens": completion_tokens,
-                        "total_tokens": prompt_tokens + completion_tokens,
-                    }
+                self.last_usage = _usage_from_eval_counts(
+                    frame.get("prompt_eval_count"), frame.get("eval_count")
+                )
                 return
         raise LLMRequestError(self.provider, "stream ended unexpectedly before done")
 
@@ -213,7 +223,8 @@ class OllamaLLM(BaseLLM):
         return ChatResponse(
             content=content,
             model=resp.get("model", self.llm_config.model),
-            usage=None,
+            # G3：非流式与流式同口径解析 prompt_eval_count / eval_count。
+            usage=_usage_from_eval_counts(resp.get("prompt_eval_count"), resp.get("eval_count")),
             raw=resp,
         )
 

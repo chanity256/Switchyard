@@ -331,3 +331,61 @@ class TestFactory:
         assert router.min_confidence == pytest.approx(0.3)
         assert router.endpoint.endswith("/accounts/acct-1/ai/run/@cf/cloudflare/clef")
         router.close()
+
+
+# ---------------------------------------------------------------------------
+# last_usage（TUS2：解析 usage 全部键，与 last_input_tokens 同时机赋值与重置）
+# ---------------------------------------------------------------------------
+
+
+def _payload_with_usage(usage: dict | None) -> dict:
+    answer: dict = {"type": "choice", "choice": "hybrid", "confidence": 0.9}
+    result: dict = {"model": "clef-flash", "answers": {"retrieval_mode": answer}}
+    if usage is not None:
+        result["usage"] = usage
+    return {"result": result, "success": True, "errors": [], "messages": []}
+
+
+class TestLastUsage:
+    def test_decide_sets_normalized_usage_all_keys(self):
+        def handler(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(
+                200,
+                json=_payload_with_usage({"input_tokens": 200, "output_tokens": 30, "total_tokens": 230}),
+            )
+
+        router = _router(handler)
+        decision = router.decide("什么是 LoRA", MODES)
+        assert decision.mode == "hybrid"
+        assert router.last_usage == {
+            "prompt_tokens": 200, "completion_tokens": 30, "total_tokens": 230,
+        }
+        assert router.last_input_tokens == 200
+        router.close()
+
+    def test_decide_without_usage_leaves_last_usage_none(self):
+        def handler(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(200, json=_payload_with_usage(None))
+
+        router = _router(handler)
+        router.decide("q", MODES)
+        assert router.last_usage is None
+        assert router.last_input_tokens is None
+        router.close()
+
+    def test_last_usage_reset_between_decides(self):
+        calls = {"n": 0}
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            calls["n"] += 1
+            if calls["n"] == 1:
+                return httpx.Response(200, json=_payload_with_usage({"input_tokens": 5}))
+            return httpx.Response(200, json=_payload_with_usage(None))
+
+        router = _router(handler)
+        router.decide("q1", MODES)
+        assert router.last_usage == {"prompt_tokens": 5}  # 无 completion 时不出 total
+        router.decide("q2", MODES)
+        assert router.last_usage is None
+        assert router.last_input_tokens is None
+        router.close()

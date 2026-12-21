@@ -76,6 +76,7 @@ from pathlib import Path
 from typing import Sequence
 
 from core.settings import Settings
+from core.trace.token_usage import UsageAccumulator
 from core.trace.trace_context import TraceContext
 from core.types import Chunk
 from ingestion.transform.base_transform import BaseTransform
@@ -267,7 +268,13 @@ class ImageCaptioner(BaseTransform):
                 return template
         return self._prompt
 
-    def _image_type(self, path: str) -> tuple[str, bool]:
+    def _image_type(
+        self,
+        path: str,
+        *,
+        usage_acc: UsageAccumulator | None = None,
+        classify_acc: UsageAccumulator | None = None,
+    ) -> tuple[str, bool]:
         """图片类型判定挂接点（CTP2，IMAGE_CAPTION_TYPE_PROMPTS_SPEC §3.2）。
 
         分型选型（``_prompt_for_type``）每次都经本挂接点取类型；开关
@@ -277,13 +284,20 @@ class ImageCaptioner(BaseTransform):
         ``(D2 枚举单词, 是否成功解析)`` 元组：异常 / 空 / 不可解析回落
         ``other``（D5：描述照常进行，不追加第三次调用），失败与否由返回值
         直接传给调用方用局部变量计数（无实例字段，并发摄取下无竞态，
-        R-CTP3-02）。
+        R-CTP3-02）。TUS3：``usage_acc`` / ``classify_acc`` 透传给判型调用
+        记录用量（无调用则不动累加器）。
         """
         if not self._type_aware:
             return "other", True
-        return self._classify_image(path)
+        return self._classify_image(path, usage_acc=usage_acc, classify_acc=classify_acc)
 
-    def _classify_image(self, path: str) -> tuple[str, bool]:
+    def _classify_image(
+        self,
+        path: str,
+        *,
+        usage_acc: UsageAccumulator | None = None,
+        classify_acc: UsageAccumulator | None = None,
+    ) -> tuple[str, bool]:
         """判型调用与枚举解析（§3.2，D2/D4）：返回 ``(类型, 是否成功解析)``。
 
         按 D4 只看图片本身、不带 chunk 上下文，使按内容哈希缓存安全；
@@ -292,7 +306,9 @@ class ImageCaptioner(BaseTransform):
         ``type_cache``（R-CTP3-01 统一缓存口径：同内容一次 transform 内判型
         最多一次，metadata 类型与已缓存的通用描述一致），仅计
         ``classify_failed``。成功解析（含模型自述 ``other``）返回
-        ``(类型, True)``，``type_cache`` 写入同由调用方完成。
+        ``(类型, True)``，``type_cache`` 写入同由调用方完成。TUS3：拿到响应
+        （含不可解析）即把 usage 记入两个累加器；调用异常（无响应）不计入
+        （TOKEN_USAGE_STATS_SPEC §3.2 失败调用语义）。
         """
         try:
             assert self._vision_llm is not None  # 仅 enabled 且 LLM 可用时被调用
@@ -301,10 +317,14 @@ class ImageCaptioner(BaseTransform):
             response = self._vision_llm.chat_with_image(
                 classify_prompt, path, max_tokens=self._classify_max_tokens
             )
-            raw = response.content or ""
         except Exception as exc:
             self._logger.warning("classify image %s failed: %s", path, exc)
             return "other", False
+        if usage_acc is not None:
+            usage_acc.add(response.usage)
+        if classify_acc is not None:
+            classify_acc.add(response.usage)
+        raw = response.content or ""
         parsed = _parse_image_type(raw)
         if parsed is None:
             # 隐私（R-CTP2-02）：Vision 响应由文档图片内容生成，不得整段
@@ -333,6 +353,11 @@ class ImageCaptioner(BaseTransform):
         classify_deduped = 0
         classify_failed = 0
         type_counts: dict[str, int] = {}
+        # TUS3（D2/D6）：每次 transform 两个累加器——全部 Vision 调用（判型 +
+        # 描述）入 ``usage_acc``，判型分量另入 ``classify_acc``；去重 / 跳过 /
+        # 缓存命中不产生调用，``calls`` 即实际调用次数；无调用时不出键。
+        usage_acc = UsageAccumulator()
+        classify_acc = UsageAccumulator()
         # MRI3：同一次 transform 内按图片字节内容哈希复用描述，同内容只调
         # 一次 Vision（跨文档不复用——上下文差异，规格 §2.2）。
         caption_cache: dict[str, str] = {}
@@ -345,7 +370,10 @@ class ImageCaptioner(BaseTransform):
                 out.append(chunk)
                 continue
             try:
-                outcome = self._caption_one(chunk, caption_cache, type_cache)
+                outcome = self._caption_one(
+                    chunk, caption_cache, type_cache,
+                    usage_acc=usage_acc, classify_acc=classify_acc,
+                )
             except Exception as exc:
                 self._logger.warning("chunk %s caption failed, keep original: %s", chunk.id, exc)
                 metadata = dict(chunk.metadata)
@@ -388,6 +416,14 @@ class ImageCaptioner(BaseTransform):
                 details["image_types"] = dict(type_counts)
                 details["classifications_deduped"] = classify_deduped
                 details["classify_failed"] = classify_failed
+            # TUS3：token_usage 只在发生过 Vision 调用时出现（D6）；判型分量
+            # 同口径——type_aware 开启但全部图片被跳过 / 去重时不判型，不出键。
+            token_usage = usage_acc.to_details()
+            if token_usage is not None:
+                details["token_usage"] = token_usage
+            classify_token_usage = classify_acc.to_details()
+            if classify_token_usage is not None:
+                details["classify_token_usage"] = classify_token_usage
             trace.record_stage("transform", method=self.name, details=details)
         return out
 
@@ -400,6 +436,9 @@ class ImageCaptioner(BaseTransform):
         chunk: Chunk,
         caption_cache: dict[str, str] | None = None,
         type_cache: dict[str, str] | None = None,
+        *,
+        usage_acc: UsageAccumulator | None = None,
+        classify_acc: UsageAccumulator | None = None,
     ) -> _CaptionOutcome:
         """为单个含图 chunk 生成 caption，返回 ``_CaptionOutcome``。
 
@@ -411,6 +450,8 @@ class ImageCaptioner(BaseTransform):
         .enabled`` 时每张图先判型（``_image_type``，D4 不带上下文），结果写
         ``metadata["image_types"]``；type_cache 命中复用（含 caption 缓存
         命中场景），判型失败回落 ``other`` 照常描述（D5 不追加调用）。
+        TUS3：``usage_acc`` 汇总判型与描述两次调用的 usage，``classify_acc``
+        只记判型分量（TOKEN_USAGE_STATS_SPEC §3.3）。
         """
         metadata = dict(chunk.metadata)
         image_refs = metadata.get("image_refs") or []
@@ -472,7 +513,9 @@ class ImageCaptioner(BaseTransform):
                 image_type = type_cache[content_sha]
                 classify_deduped += 1
             elif self._type_aware:
-                image_type, classify_ok = self._image_type(path)
+                image_type, classify_ok = self._image_type(
+                    path, usage_acc=usage_acc, classify_acc=classify_acc
+                )
                 if not classify_ok:
                     classify_failed += 1
                 # R-CTP3-01 统一缓存口径：判型失败回落的 other 同样作为该
@@ -494,6 +537,8 @@ class ImageCaptioner(BaseTransform):
             try:
                 prompt = prompt_template.replace("{image_context}", context)
                 response = self._vision_llm.chat_with_image(prompt, path)
+                if usage_acc is not None:
+                    usage_acc.add(response.usage)
                 caption = (response.content or "").strip()
             except Exception as exc:
                 self._logger.warning("caption image %s failed: %s", image_id, exc)
