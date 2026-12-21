@@ -65,7 +65,10 @@ def parse_system_one_response(payload: Any) -> tuple[dict[str, Any], dict[str, A
     - 带 Workers AI 包装（``result`` + ``success``/``errors``）：``success: false``
       → ``ModeRouterError("error")``，否则解包 ``result``；
     - 无包装形态直接取 ``answers.retrieval_mode``；
-    - 缺答案、类型不是 ``choice`` → ``ModeRouterError("invalid_output")``。
+    - 缺答案、类型不是 ``choice`` → ``ModeRouterError("invalid_output")``；
+    - usage 提取与答案校验解耦（TUR3）：答案校验失败抛出的 ``ModeRouterError``
+      携带 ``usage`` 属性——响应已收到、token 已花掉，调用方据此照常记账
+      （38 号 §3.2），不因 answers 非法而丢失。
     """
     body = payload
     if (
@@ -80,14 +83,17 @@ def parse_system_one_response(payload: Any) -> tuple[dict[str, Any], dict[str, A
     if not isinstance(body, dict):
         raise ModeRouterError("invalid_output", "decision response body is not an object")
 
-    usage = body.get("usage")
+    raw_usage = body.get("usage")
+    usage = raw_usage if isinstance(raw_usage, dict) else None
     answers = body.get("answers")
     answer = answers.get(QUESTION_KEY) if isinstance(answers, dict) else None
     if not isinstance(answer, dict) or answer.get("type") != "choice":
         raise ModeRouterError(
-            "invalid_output", f"missing answers.{QUESTION_KEY} of type 'choice'"
+            "invalid_output",
+            f"missing answers.{QUESTION_KEY} of type 'choice'",
+            usage=usage,
         )
-    return answer, usage if isinstance(usage, dict) else None
+    return answer, usage
 
 
 class CloudflareWorkersAIRouter(BaseModeRouter):
