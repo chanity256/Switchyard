@@ -5,6 +5,9 @@ import type {
   Page,
   StageRecord,
   StageTiming,
+  TokenCategory,
+  TokenSummary,
+  TokenSummaryRow,
   TraceDetail,
   TraceSummary,
 } from "./types";
@@ -68,6 +71,53 @@ function normalizeTiming(raw: unknown): StageTiming {
   return { stage: str(r.stage) ?? "", elapsed_ms: num(r.elapsed_ms) ?? 0 };
 }
 
+function tokenCategory(value: unknown): TokenCategory | null {
+  return value === "llm" || value === "embedding" || value === "sidecar_llm" ? value : null;
+}
+
+function normalizeTokenRow(raw: unknown): TokenSummaryRow | null {
+  const r = isRecord(raw) ? raw : null;
+  const category = r ? tokenCategory(r.category) : null;
+  if (!r || !category) return null;
+  return {
+    stage: str(r.stage) ?? "",
+    method: str(r.method),
+    category,
+    calls: int(r.calls),
+    prompt_tokens: num(r.prompt_tokens),
+    completion_tokens: num(r.completion_tokens),
+    total_tokens: num(r.total_tokens),
+  };
+}
+
+/**
+ * Token usage summary from the trace detail (TUS6); `null` for older backends that omit the
+ * field or any malformed payload, so the section simply never renders (TP3 compat precedent).
+ */
+export function normalizeTokenSummary(raw: unknown): TokenSummary | null {
+  const r = isRecord(raw) ? raw : null;
+  if (!r) return null;
+  const rows = list(r.rows)
+    .map(normalizeTokenRow)
+    .filter((row): row is TokenSummaryRow => row !== null);
+  if (rows.length === 0) return null;
+  const totals: TokenSummary["totals"] = {};
+  const rawTotals = isRecord(r.totals) ? r.totals : {};
+  for (const category of ["llm", "embedding", "sidecar_llm"] as const) {
+    const entry = rawTotals[category];
+    if (!isRecord(entry)) continue;
+    const bucket: TokenSummary["totals"][TokenCategory] = { calls: int(entry.calls) };
+    const prompt = num(entry.prompt_tokens);
+    const completion = num(entry.completion_tokens);
+    const total = num(entry.total_tokens);
+    if (prompt !== null) bucket.prompt_tokens = prompt;
+    if (completion !== null) bucket.completion_tokens = completion;
+    if (total !== null) bucket.total_tokens = total;
+    totals[category] = bucket;
+  }
+  return { rows, totals };
+}
+
 export function normalizeTraceDetail(raw: unknown): TraceDetail {
   const r = isRecord(raw) ? raw : {};
   const stages = list(r.stages).map(normalizeStage);
@@ -77,6 +127,7 @@ export function normalizeTraceDetail(raw: unknown): TraceDetail {
     returned_stage_count: num(r.returned_stage_count) ?? stages.length,
     omitted_stage_count: num(r.omitted_stage_count) ?? 0,
     timings: list(r.timings).map(normalizeTiming),
+    token_summary: normalizeTokenSummary(r.token_summary),
   };
 }
 

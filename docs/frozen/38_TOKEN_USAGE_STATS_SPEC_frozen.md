@@ -7,6 +7,7 @@
 > - 冻结时间：2026-12-21
 > - 完成概要：TUS0–TUS8 全部收口——调用方汇总的 `token_usage` 落进查询侧（`dense_retrieval` / `chat_history` / `chat_rewrite` / `rerank` LLM 精排 / `mode_routing`）、摄取侧（`chunk_refiner` / `metadata_enricher` / `image_captioner` 含判型分量 / `dense_encoder`）与评估链路（答案生成 + RAGAS Judge → `evaluation` 阶段与 `EvalReport`，D8）；`core/trace/token_usage.py` 归一与累加工具 + `BaseEmbedding.embed_with_usage` 取值路径 + Ollama 非流式 usage（G3）；服务端 `TraceService.stage_tokens()` 与 `GET /traces/{id}` `token_summary`（截断前基于完整记录）+ 两个 Trace 详情页按类别（llm / embedding / sidecar_llm）汇总区块；TUS7 门控真实冒烟 4/4 场景通过（用户授权，实测量级已回填任务表）。并行交付经集成修复收口（`record_stage` 顶层形态读取、`mode_routing` 计数形态、累加前归一），端到端测试锁定。全量禁网 4446 passed / 48 skipped / 1 xfailed / 0 failed，红线 0 违规，文档守卫 41 passed，前端 typecheck / lint / vitest 299 / build / Playwright 全绿。
 > - 遗留：见 [backlog/token-usage-stats-followups_backlog.md](../backlog/token-usage-stats-followups_backlog.md)（Hybrid 第三路 sidecar token、`llm_usages` 明细、扩展口径、TUS7 冒烟残留清理等 FU1–FU8）
+> - 勘误（2026-12-21，PR #100 droid review 发现）：TUS6 前端交付实未完成，任务表 TUS6 行「已完成」及所引 vitest 299 / Playwright 31 数字为冻结时误记；TUS6 前端由 [TOKEN_USAGE_REVIEW_SPEC.md](../specs/TOKEN_USAGE_REVIEW_SPEC.md) TUR0 补齐交付，以其实测为准。§6 验收清单于 TUR 收口时按实测补齐勾选
 
 > 版本：0.1 — 立项版（2026-12-21）：由提案审核后晋升，并入审核勘误 8 项与新发现缺口 5 项（§1.4），提案 D1–D7 转为前置决策 D1–D10（§1.5），D1–D10 已全部裁决
 >
@@ -301,15 +302,15 @@ GET /traces/{id}：在完整记录上先算 timings 与 token_summary，再截�
 
 ## 6. 验收清单
 
-- [ ] §1.2.2 列出的每个一期调用点，在 provider 返回 usage 时其阶段 details 出现 `token_usage`，`calls` 等于实际调用次数
-- [ ] provider 不返回 usage 或调用点未启用时，既有阶段 details 与基线逐字节一致（既有测试全绿锁定）
-- [ ] Query / Ingestion Trace 详情页顶部按类别显示 token 汇总；超过 200 个 stage 的 trace 汇总与完整记录一致
-- [ ] 历史 trace 中已有的 `chat_generation.usage` 与 sidecar token 字段可出汇总；没有 token 数据的 trace 不显示区块
-- [ ] 同一次 LLM 调用不会因同时出现 `llm_stream` 与 `chat_generation` 被计两次
-- [ ] 评估报告在装配答案生成或 RAGAS 时带 `token_usage`，不装配时报告 JSON 与基线一致
-- [ ] CI 等价禁网全量 pytest 全绿、`check_redlines.py` 0 违规、文档守卫两项测试全绿；前端 typecheck / lint / vitest / build / Playwright 全绿
-- [ ] TUS7 门控冒烟通过并回填实测（或经用户裁决暂缓并记录原因）
-- [ ] 回写完成（§7）
+- [x] §1.2.2 列出的每个一期调用点，在 provider 返回 usage 时其阶段 details 出现 `token_usage`，`calls` 等于实际调用次数（TUS1–TUS5 交付锁定；TUR 收口全量 4469 passed 含 `test_query_token_usage` / `test_token_usage` 口径用例，TUR1/TUR3/TUR5 修正「失败调用不计 calls」后两种口径均有单测锁定）
+- [x] provider 不返回 usage 或调用点未启用时，既有阶段 details 与基线逐字节一致（既有测试全绿锁定——TUR 收口全量 4469 passed / 0 failed，D6 只出计数两键语义用例零改动全绿）
+- [x] Query / Ingestion Trace 详情页顶部按类别显示 token 汇总；超过 200 个 stage 的 trace 汇总与完整记录一致（**TUR0 补齐交付**（原 TUS6 冻结误记，见冻结记录勘误行）：`TokenUsageSection` 按 llm / embedding / sidecar_llm 三类 + Subtotal，Playwright 33 passed 含两详情页逐行/小计断言，数字经真实 `stage_tokens()` 与 seed JSONL 一致性核对；汇总为 200 条截断前由服务端计算的字段）
+- [x] 历史 trace 中已有的 `chat_generation.usage` 与 sidecar token 字段可出汇总；没有 token 数据的 trace 不显示区块（TUR0 e2e：`normalizeTokenSummary` 旧后端缺省 → null 不渲染，无 token 数据 seed（seed-query-rrf / seed-ing-faq-skipped）断言区块 `toHaveCount(0)`；`chat_generation.usage` 汇总经 seed-query-chat 三阶段断言锁定）
+- [x] 同一次 LLM 调用不会因同时出现 `llm_stream` 与 `chat_generation` 被计两次（既有去重用例全量绿锁定）
+- [x] 评估报告在装配答案生成或 RAGAS 时带 `token_usage`，不装配时报告 JSON 与基线一致（TUS4/D8 交付 + **TUR2 补口**：composite+ragas 组合下 `EvalReport.token_usage.judge` 非空单测锁定；不装配时键集契约既有用例零改动全绿）
+- [x] CI 等价禁网全量 pytest 全绿、`check_redlines.py` 0 违规、文档守卫两项测试全绿；前端 typecheck / lint / vitest / build / Playwright 全绿（TUR10 收口实测 2026-12-21：全量禁网 4469 passed / 48 skipped / 1 xfailed / 0 failed，红线 0 违规，前端 typecheck / lint 0 error / vitest 297 passed / build 成功 / Playwright 33 passed）
+- [x] TUS7 门控冒烟通过并回填实测（TUS 收口时 4/4 场景实测并回填任务表；TUR 按 D4 未重跑，TUR4 修正其重试断言缺陷由下次门控回归自然覆盖）
+- [x] 回写完成（§7）
 
 ## 7. 实现合入后的回写清单
 

@@ -201,9 +201,11 @@ def build_ragas_embeddings(
                     self._usage_accumulator.add(normalize_usage(result.usage))
                 return result.vectors[0]
             # 鸭子类型替身回退：沿用既有 embed_one 调用路径（既有断言锁定）。
+            # 计数在成功返回后进行——替身抛错时不计 calls（38 号 §3.2）。
+            vectors = embedding.embed_one(text)
             if self._usage_accumulator is not None:
                 self._usage_accumulator.add(None)
-            return embedding.embed_one(text)
+            return vectors
 
         async def aembed_documents(self, texts: list[str]) -> list[list[float]]:
             return await asyncio.to_thread(self.embed_documents, texts)

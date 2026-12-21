@@ -16,6 +16,7 @@ from core.chat.answer_generator import NOT_FOUND_MESSAGE
 from core.query_engine.hybrid_search import HybridSearchError
 from core.types import RetrievalResult
 from libs.evaluator.custom_evaluator import CustomEvaluator
+from observability.evaluation.composite_evaluator import CompositeEvaluator
 from observability.evaluation.eval_runner import (
     EvalReport,
     EvalRunner,
@@ -512,3 +513,51 @@ class TestTokenUsageReporting:
             answer_generator=_GenWithUsage(usage=None),
         ).run(path)
         assert "generation_token_usage" not in evaluator.captured[0]
+
+    def test_runner_composite_ragas_judge_usage_reaches_report(self, monkeypatch, tmp_path):
+        """composite+ragas 组合：judge 桶不再静默丢失（TUR2，38 号 D8 承诺路径）。
+
+        CompositeEvaluator 聚合成员 RagasEvaluator 的 last_judge_usage，运行器
+        经顶层 getattr 统一读取；assembly.py ragas.enabled=true 时正是本组合。
+        """
+        from observability.evaluation.ragas_adapters import (
+            build_ragas_embeddings,
+            build_ragas_llm,
+        )
+        from observability.evaluation.ragas_evaluator import RagasEvaluator
+        from tests.unit.test_ragas_adapters import (
+            FakePromptValue,
+            _UsageEmbedding,
+            _UsageLLM,
+            _install_ragas_stubs,
+        )
+
+        _install_ragas_stubs(monkeypatch)
+        llm_adapter = build_ragas_llm(
+            _UsageLLM(usage={"prompt_tokens": 3, "completion_tokens": 1, "total_tokens": 4})
+        )
+        emb_adapter = build_ragas_embeddings(_UsageEmbedding(usage={"total_tokens": 2}))
+
+        def evaluate_fn(**kwargs):
+            llm_adapter.generate_text(FakePromptValue("judge prompt"), n=2)
+            emb_adapter.embed_documents(["a", "bb"])
+            return {"faithfulness": 0.9}
+
+        ragas = RagasEvaluator(
+            llm=llm_adapter,
+            embeddings=emb_adapter,
+            metrics_fn=lambda: ["faithfulness"],
+            evaluate_fn=evaluate_fn,
+        )
+        composite = CompositeEvaluator([ragas, CustomEvaluator()])
+        path = _write_test_set(tmp_path, [{"query": "q1", "expected_chunk_ids": ["a"]}])
+        report = EvalRunner(
+            settings=object(),
+            hybrid_search=FakeHybridSearch({"q1": ["a"]}),
+            evaluator=composite,
+            answer_generator=_GenWithUsage(),
+        ).run(path)
+        judge_bucket = {"prompt_tokens": 6, "completion_tokens": 2, "total_tokens": 10}
+        assert report.per_query[0].token_usage["judge"] == judge_bucket
+        assert report.token_usage["judge"] == judge_bucket
+        json.dumps(report.to_dict())  # 报告 JSON 可序列化

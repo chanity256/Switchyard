@@ -148,6 +148,19 @@ class TestSystemOneContract:
             parse_system_one_response(payload)
         assert exc_info.value.reason == "invalid_output"
 
+    def test_parse_invalid_answers_attaches_usage(self):
+        # TUR3：答案校验失败但 usage 已提取 → 挂在 ModeRouterError.usage 上。
+        payload = {
+            "result": {"answers": {}, "usage": {"input_tokens": 260, "output_tokens": 0}},
+            "success": True,
+            "errors": [],
+            "messages": [],
+        }
+        with pytest.raises(ModeRouterError) as exc_info:
+            parse_system_one_response(payload)
+        assert exc_info.value.reason == "invalid_output"
+        assert exc_info.value.usage == {"input_tokens": 260, "output_tokens": 0}
+
 
 class TestCloudflareWorkersAIRouter:
     def test_decide_returns_routing_decision(self):
@@ -386,6 +399,46 @@ class TestLastUsage:
         router.decide("q1", MODES)
         assert router.last_usage == {"prompt_tokens": 5}  # 无 completion 时不出 total
         router.decide("q2", MODES)
+        assert router.last_usage is None
+        assert router.last_input_tokens is None
+        router.close()
+
+    def test_decide_parse_failure_preserves_usage(self):
+        # TUR3：合法 JSON + usage 块 + answers 结构非法 → decide 抛
+        # invalid_output，但 token 已花掉，last_usage / last_input_tokens 照常
+        # 记账（engine._route except 分支据此写 mode_routing.token_usage）。
+        def handler(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(
+                200,
+                json={
+                    "result": {
+                        "model": "clef-flash",
+                        "answers": {},
+                        "usage": {"input_tokens": 260, "output_tokens": 40, "total_tokens": 300},
+                    },
+                    "success": True,
+                    "errors": [],
+                    "messages": [],
+                },
+            )
+
+        router = _router(handler)
+        with pytest.raises(ModeRouterError) as exc_info:
+            router.decide("q", MODES)
+        assert exc_info.value.reason == "invalid_output"
+        assert router.last_usage == {
+            "prompt_tokens": 260, "completion_tokens": 40, "total_tokens": 300,
+        }
+        assert router.last_input_tokens == 260
+        router.close()
+
+    def test_decide_failure_without_usage_leaves_last_usage_none(self):
+        # 解析失败且无 usage（非 JSON 响应，未拿到可提取的 usage）→ 不虚记。
+        router = _router(lambda request: httpx.Response(200, text="not json"))
+        with pytest.raises(ModeRouterError) as exc_info:
+            router.decide("q", MODES)
+        assert exc_info.value.reason == "invalid_output"
+        assert exc_info.value.usage is None
         assert router.last_usage is None
         assert router.last_input_tokens is None
         router.close()

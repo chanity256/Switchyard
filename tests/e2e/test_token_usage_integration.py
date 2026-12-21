@@ -442,6 +442,7 @@ def test_ingestion_captioner_token_usage(tmp_path: Path, monkeypatch: pytest.Mon
 
     pipeline = IngestionPipeline(settings)
     # OpenCode 端点偶发瞬断（MRI7 先例）：最多重试一次，不放大成本。
+    result = None
     last_error: Exception | None = None
     for attempt in range(1, 3):
         try:
@@ -454,10 +455,20 @@ def test_ingestion_captioner_token_usage(tmp_path: Path, monkeypatch: pytest.Mon
             print(f"[tus7] ingest attempt {attempt}/2 failed: {exc}")
     if last_error is not None:
         raise last_error
+    assert result is not None
 
     traces = [t for t in _read_traces(tmp_path / "traces_ingest.jsonl") if t.get("trace_type") == "ingestion"]
-    assert len(traces) == 1, f"期望恰好一条 ingestion trace：{len(traces)}"
-    trace = traces[0]
+    # 管道既有语义：失败的 attempt 也会在 pipeline.run 的 except 分支经
+    # _record_failure + persist_trace 持久化一条独立 trace。瞬断重试成功后
+    # 同一 JSONL 会有 failed + success 两条，故按成功 attempt 的 trace_id
+    # 过滤出本次成功的 trace 再做阶段断言（持久化记录顶层无 status 字段，
+    # 失败形态是 error 阶段，按 trace_id 过滤最可靠）。
+    assert len(traces) >= 1, f"期望至少一条 ingestion trace：{len(traces)}"
+    success_traces = [t for t in traces if t.get("trace_id") == result.trace_id]
+    assert len(success_traces) == 1, (
+        f"成功 attempt (trace_id={result.trace_id}) 应恰好对应一条 trace：{len(success_traces)}"
+    )
+    trace = success_traces[0]
 
     caption_stage = _stage(trace, "transform", method="image_captioner")
     _assert_stage_token_usage(caption_stage, where="transform/image_captioner")

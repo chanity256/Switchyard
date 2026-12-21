@@ -7,6 +7,7 @@ import MetricCard from "@/components/dashboard/MetricCard";
 import { Badge, PageHeader, RefreshControls, Section } from "@/components/dashboard/Section";
 import { StageList, StageWaterfall } from "@/components/dashboard/StageViews";
 import TraceDetailLoader from "@/components/dashboard/TraceDetailLoader";
+import TokenUsageSection from "@/components/dashboard/TokenUsageSection";
 import Pagination from "@/components/documents/Pagination";
 import { useAsyncData } from "@/hooks/useAsyncData";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
@@ -68,6 +69,7 @@ function IngestionDetail({ trace }: { trace: TraceDetail }) {
       <p className="break-all text-xs text-slate-500 dark:text-slate-400">
         collection={trace.collection ?? "-"} · source={trace.source_path ?? "-"} · trace_id={trace.trace_id}
       </p>
+      <TokenUsageSection summary={trace.token_summary} />
       <Section title="Stage timing">
         <StageWaterfall rows={rows} />
       </Section>
