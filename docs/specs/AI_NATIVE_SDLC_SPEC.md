@@ -497,7 +497,11 @@ SD6.4–SD6.5、SD5 埋点、SD3b 的 evals 都要改 skill，而镜像已经漂
 
 - **来源目录 = `.factory/skills/`**：auto-coder 以 `.factory` 版为准（唯一支持增量规格前缀的版本）；qa-tester 以 `.github` 版为底（脚本 `REPO_ROOT = parents[4]` 才正确，`.factory` / `.claude` 两份的 `parents[3]` 会把 `qa_bootstrap.py clear` 指向错误目录），正文第 8 行改为「Dashboard UI 类型已随 Streamlit 退役」；resume-writer 以 `.github` 版为底（去 CRLF，保留「亮点 11」）；skill-creator 三份只差路径。QA 计划 / 进度 `git mv` 到 `.factory/skills/qa-tester/`。
 - **镜像风格 = 按副本改写路径**：`scripts/sync_skills.py` 把来源文本中的 `.factory/skills` 改写为镜像自身目录，每份镜像自包含；唯一例外是 `qa-tester/QA_*.md`——单一状态文件只在来源目录保留一份，镜像中指向它们的路径不改写，三份 skill 读写同一份 QA 进度。
-- **同步范围**：auto-builder、docs-governance、qa-tester、resume-writer、skill-creator；2026-11-16 起 project-learner、project-review 迁入；2026-12-20 起 spec-orchestrator（编排 skill）迁入（`.github/skills/` 独有清单余 interview-prep、package、setup，不在范围）；review-guidelines 只在 `.factory/`（§3.2）。镜像中多出的文件（同步范围内）视为漂移并由脚本删除。单一状态文件沿用 QA 模式：`project-learner/references/LEARNING_PROGRESS.md` 与 `project-review/review_progress.md` 只在来源目录保留一份，镜像中路径不改写。
+- **同步范围**：auto-builder、docs-governance、qa-tester、resume-writer、skill-creator；2026-11-16 起 project-learner、project-review 迁入；2026-12-20 起 spec-orchestrator（编排 skill）、multi-agent-review（审查-修复闭环 skill）迁入（`.github/skills/` 独有清单余 interview-prep、package、setup，不在范围）；review-guidelines 只在 `.factory/`（§3.2）。镜像中多出的文件（同步范围内）视为漂移并由脚本删除。单一状态文件沿用 QA 模式：`project-learner/references/LEARNING_PROGRESS.md` 与 `project-review/review_progress.md` 只在来源目录保留一份，镜像中路径不改写。
+- **编排类 skill 入仓（2026-12-20），功能入口与详情分离**：本规格只登记一句话定位与入口链接，操作细节在各自 `references/`（随镜像分发）：
+  - **spec-orchestrator**：规格驱动的多 worker 并行编排——读 specs 任务排期与依赖 → 一次性收集待裁决决策 → git worktree + 分支隔离 → Rex 多 tab/panel 按波次派发 `droid` worker（报告文件 + `.done` 契约监控；硬契约：worker 不做 `git commit` / `stash` / `reset` / `checkout`，不碰共享与规格文件）→ 集成验证后统一提交收口。细节：[rex-playbook.md](../../.factory/skills/spec-orchestrator/references/rex-playbook.md)（Rex 命令速查、worker 派发模式与清理铁律：kill 列表绝不包含自身 session）、[gated-tasks.md](../../.factory/skills/spec-orchestrator/references/gated-tasks.md)（门控任务 runbook）。
+  - **multi-agent-review**：审查-裁决-规格回写-修复-复验闭环——调用 `scripts/review_commits.py`（35 号冻结规格的 LMR 引擎，只调不改）按 commit `[任务ID]` 标签逐任务并行审查（报告落 `logs/reviews/<run_id>/`）→ P0–P3 分组裁决门 → **先回写规格派生修复任务 `<任务ID>.x` 再动代码** → Rex panel 并行派发修复 worker → 复验循环至干净或 3 轮上限。细节：[adjudication-writeback.md](../../.factory/skills/multi-agent-review/references/adjudication-writeback.md)（裁决回写与派生任务行规则）、[fix-execution.md](../../.factory/skills/multi-agent-review/references/fix-execution.md)（修复派发与验证）。
+  - 衔接：spec-orchestrator 管「规格 → 实现」，multi-agent-review 管「实现 → review 收口」；两者都依赖 Rex 终端编排（命令参考见 [rex-playbook.md](../../.factory/skills/spec-orchestrator/references/rex-playbook.md)，非 `/rex` skill）与 docs 守卫，修复 worker 的提示词契约与文件所有权矩阵沿用 spec-orchestrator。
 - **生成物不入库**：`auto-coder/references/` 与 `.spec_hash*` 是 `sync_spec.py` 的运行产物，三份镜像均 `git rm --cached` 并在 `.gitignore` 只忽略这两项（此前 `.factory/skills/auto-coder/` 被整体忽略，SKILL.md 与脚本无版本控制）。
 - **drift guard**：`tests/unit/test_skill_mirrors.py`（7 条）对真实仓库断言零漂移，并在 `tmp_path` 覆盖改写规则、来源独有内容排除、missing / differs / stale 三类漂移与范围外文件保留；随 `pytest tests` 进 CI，无需另加 workflow 步骤。本地演练：手改 `.claude/skills/qa-tester/SKILL.md` 一行，该测试失败并提示改来源后运行同步脚本。`scripts/sync_skills.py` 加入 CODEOWNERS。
 - **SD6.3**：docs-governance 复制进 `.factory/skills/docs-governance/`，随同步脚本分发到另两份镜像。
@@ -557,6 +561,8 @@ D1 落地后，auto-builder 的 Persist 步骤不能再假设「提交即完成�
 | Factory Automations | SD4 | 已核实并落地：本机执行，两个周度 automation active（§3.4 落地记录） |
 | 现有测试资产（pytest、drift guard、QA_TEST_PLAN、`test_mcp_client.py`） | SD1、SD3a | 直接复用 |
 | frozen 规格契约与验收标准 | SD2 合规遍扫 | 直接复用 |
+| `spec-orchestrator` skill（`.factory/skills/` 单一来源 + 双镜像） | 规格驱动多 worker 并行编排（worktree 隔离、Rex 派发、报告契约、门控 runbook） | 2026-12-20 入仓并纳入 `SYNCED_SKILLS`；操作细节见其 `references/` |
+| `multi-agent-review` skill（`.factory/skills/` 单一来源 + 双镜像） | LMR 审查-裁决-规格回写-修复-复验闭环（调用 `review_commits.py`，只调不改） | 2026-12-20 入仓并纳入 `SYNCED_SKILLS`；操作细节见其 `references/` |
 
 新增文件汇总：
 

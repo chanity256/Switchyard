@@ -40,6 +40,7 @@ SYNCED_SKILLS = (
     "project-learner",
     "project-review",
     "spec-orchestrator",
+    "multi-agent-review",
 )
 
 SKIP_DIR_NAMES = {"__pycache__"}
