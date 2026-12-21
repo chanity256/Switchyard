@@ -20,16 +20,21 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 SRC_DIR = PROJECT_ROOT / "src"
 
 
-def _launch() -> subprocess.Popen:
+def _launch(tmp_path: Path) -> subprocess.Popen:
+    # TWI3（D3 方案 A）：子进程项目根锚定 tmp_path，``ensure_local_roots``
+    # 只在 tmp_path/data/ 建白名单目录，不再写仓库根 data/。
+    # 沿用 dict(os.environ) 继承父进程 RAG_LOG_ROOT，仅追加 RAG_PROJECT_ROOT
+    # （R3 红线：不得误删导致子进程日志逃逸回仓库 logs/）。
     env = dict(os.environ)
     env["PYTHONPATH"] = str(SRC_DIR) + os.pathsep + env.get("PYTHONPATH", "")
+    env["RAG_PROJECT_ROOT"] = str(tmp_path)
     return subprocess.Popen(
         [sys.executable, "-m", "mcp_server.server"],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         env=env,
-        cwd=str(PROJECT_ROOT),
+        cwd=str(tmp_path),
         text=True,
     )
 
@@ -43,8 +48,16 @@ def _rpc(proc: subprocess.Popen, message: dict) -> str:
 
 
 @pytest.fixture()
-def server():
-    proc = _launch()
+def server(tmp_path):
+    # TWI3（D3 方案 A）：复制仓库 config/settings.yaml 到 tmp_path/config/，
+    # 子进程经 RAG_PROJECT_ROOT=tmp_path 加载同一份配置——
+    # agentic_search.enabled 随仓库配置动态推导的契约不变，
+    # 只是数据目录（data/documents、data/uploads）隔离进 tmp_path。
+    config_src = PROJECT_ROOT / "config" / "settings.yaml"
+    config_dst = tmp_path / "config" / "settings.yaml"
+    config_dst.parent.mkdir(parents=True, exist_ok=True)
+    config_dst.write_text(config_src.read_text(encoding="utf-8"), encoding="utf-8")
+    proc = _launch(tmp_path)
     yield proc
     if proc.poll() is None:  # pragma: no cover - 兜底清理
         proc.terminate()
