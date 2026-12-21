@@ -147,7 +147,10 @@ def test_token_summary_computed_from_full_record_before_truncation(tmp_path: Pat
     # 截断窗口外的 204 个 transform 全部计入：与完整记录计算结果一致。
     full_summary = service.stage_tokens(service.get_trace("tokens"))
     assert full_summary is not None
-    keys = ("stage", "method", "category", "calls", "prompt_tokens", "completion_tokens", "total_tokens")
+    keys = (
+        "stage", "method", "category", "calls", "prompt_tokens", "completion_tokens", "total_tokens",
+        "cached_prompt_tokens", "reasoning_tokens",
+    )
     expected_rows = [{key: row.get(key) for key in keys} for row in full_summary["rows"]]
     assert body["token_summary"] == {"rows": expected_rows, "totals": full_summary["totals"]}
     assert body["token_summary"]["totals"] == {

@@ -36,7 +36,9 @@ class TokenSummaryRow(BaseModel):
     """token 汇总单行：同阶段 + 同 method + 同类别的合并计数（TUS5 §3.4）。
 
     token 键只在该行实际累加到时非空（如 ``sidecar_llm`` 类没有 prompt /
-    completion 拆分，序列化为 ``null``，前端显示 ``-``）。
+    completion 拆分，序列化为 ``null``，前端显示 ``-``）。扩展口径键
+    （TUF2/D3）是 prompt / completion 的子集、不计入 ``total_tokens``，只在
+    provider 回传时非空；展示（追加两列）为 TUF3 的任务。
     """
 
     stage: str
@@ -46,6 +48,8 @@ class TokenSummaryRow(BaseModel):
     prompt_tokens: int | None = None
     completion_tokens: int | None = None
     total_tokens: int | None = None
+    cached_prompt_tokens: int | None = None
+    reasoning_tokens: int | None = None
 
 
 class TokenSummary(BaseModel):

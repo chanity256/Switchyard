@@ -32,7 +32,7 @@ import math
 from collections.abc import Mapping
 from typing import Any, Callable, Sequence
 
-from core.trace.token_usage import TOKEN_KEYS, TokenUsage, UsageAccumulator
+from core.trace.token_usage import EXTENSION_TOKEN_KEYS, TOKEN_KEYS, TokenUsage, UsageAccumulator
 from core.trace.trace_context import TraceContext
 from libs.evaluator.base_evaluator import BaseEvaluator
 
@@ -40,13 +40,13 @@ __all__ = ["RAGAS_INSTALL_HINT", "RagasEvaluator", "is_ragas_available"]
 
 RAGAS_INSTALL_HINT = 'pip install -e ".[eval]"'
 
-#: 累加器 details 合并时的键序（对齐 token_usage 归一契约，TUS4）。
+#: 累加器 details 合并时的键序（对齐 token_usage 归一契约，TUS4；
+#: 扩展口径键追加在三项之后，TUF2/D3）。
 _USAGE_DETAILS_KEY_ORDER = (
     "calls",
     "calls_with_usage",
-    "prompt_tokens",
-    "completion_tokens",
-    "total_tokens",
+    *TOKEN_KEYS,
+    *EXTENSION_TOKEN_KEYS,
 )
 
 
@@ -275,7 +275,9 @@ class RagasEvaluator(BaseEvaluator):
             judge_details = _merge_judge_details(judge_accumulators)
             if judge_details is not None:
                 self._last_judge_usage = {
-                    key: judge_details[key] for key in TOKEN_KEYS if key in judge_details
+                    key: judge_details[key]
+                    for key in (*TOKEN_KEYS, *EXTENSION_TOKEN_KEYS)
+                    if key in judge_details
                 }
             for adapter in tracked_adapters:
                 adapter.set_usage_accumulator(None)  # type: ignore[attr-defined]

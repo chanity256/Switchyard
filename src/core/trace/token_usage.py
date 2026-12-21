@@ -9,6 +9,13 @@
     - OpenAI 兼容：``prompt_tokens`` / ``completion_tokens`` / ``total_tokens``
     - system-one（模式路由）：``input_tokens`` / ``output_tokens``
     - Ollama：``prompt_eval_count`` / ``eval_count``
+    - 扩展口径（TUF2，D3，可选键）：``cached_prompt_tokens`` ←
+      ``prompt_tokens_details.cached_tokens``（OpenAI 兼容嵌套形态）→
+      ``prompt_cache_hit_tokens``（DeepSeek 原生顶层别名）；``reasoning_tokens``
+      ← ``completion_tokens_details.reasoning_tokens``。两者分别是 prompt /
+      completion 的子集，**不计入** ``total_tokens``、不改既有三键的值；
+      provider 不回传时不出键；只有扩展键、没有任何三项键时不构成用量
+      （返回 ``None``）。
 - ``UsageAccumulator``：线程安全的按调用计数累加器，产出写进阶段 details 的
   ``token_usage`` 字典，供 RAGAS 适配器在 ``asyncio.to_thread`` 并发等场景使用。
 
@@ -26,6 +33,7 @@ from collections.abc import Mapping
 from typing import Any, TypedDict
 
 __all__ = [
+    "EXTENSION_TOKEN_KEYS",
     "TOKEN_KEYS",
     "TokenUsage",
     "UsageAccumulator",
@@ -35,11 +43,14 @@ __all__ = [
 
 
 class TokenUsage(TypedDict, total=False):
-    """归一后的单次调用 token 用量；键按需出现（D1，只保留三项）。"""
+    """归一后的单次调用 token 用量；键按需出现（D1 三项 + TUF2 可选扩展键）。"""
 
     prompt_tokens: int
     completion_tokens: int
     total_tokens: int
+    # 扩展口径（TUF2，D3）：分别是 prompt / completion 的子集，不计入 total。
+    cached_prompt_tokens: int
+    reasoning_tokens: int
 
 
 #: ``prompt_tokens`` 的候选来源键，按优先级排列。
@@ -48,6 +59,9 @@ _PROMPT_SOURCES = ("prompt_tokens", "input_tokens", "prompt_eval_count")
 _COMPLETION_SOURCES = ("completion_tokens", "output_tokens", "eval_count")
 #: 归一 token 键及固定顺序（``to_details`` 输出与消费方取值共用，对齐规格示例）。
 TOKEN_KEYS = ("prompt_tokens", "completion_tokens", "total_tokens")
+#: 扩展口径键及固定顺序（TUF2，D3）：永远是 prompt / completion 的子集，
+#: 不计入 ``total_tokens``；输出顺序固定排在 TOKEN_KEYS 之后。
+EXTENSION_TOKEN_KEYS = ("cached_prompt_tokens", "reasoning_tokens")
 
 
 def token_int(value: Any) -> int | None:
@@ -66,17 +80,31 @@ def _first_int(raw: Mapping[str, Any], keys: tuple[str, ...]) -> int | None:
     return None
 
 
+def _nested_int(raw: Mapping[str, Any], container: str, key: str) -> int | None:
+    """从嵌套子字典（如 ``prompt_tokens_details``）取合法 int；形态不符视为缺失。"""
+    nested = raw.get(container)
+    if not isinstance(nested, Mapping):
+        return None
+    return token_int(nested.get(key))
+
+
 def normalize_usage(raw: Mapping[str, Any] | None) -> TokenUsage | None:
     """把 provider 原始 usage 包归一为 :class:`TokenUsage`。
 
-    映射规则（D1）：
+    映射规则（D1 + TUF2/D3）：
     - ``prompt_tokens`` ← ``prompt_tokens`` / ``input_tokens`` / ``prompt_eval_count``
     - ``completion_tokens`` ← ``completion_tokens`` / ``output_tokens`` / ``eval_count``
     - ``total_tokens`` ← 原值；缺失且 prompt / completion 都有值时取两者之和
       （原值优先，不覆盖 provider 给出的 total）
+    - 扩展口径（可选键，缺失不出键）：``cached_prompt_tokens`` ←
+      ``prompt_tokens_details.cached_tokens``（嵌套优先）→
+      ``prompt_cache_hit_tokens``（DeepSeek 原生顶层别名）；``reasoning_tokens``
+      ← ``completion_tokens_details.reasoning_tokens``（嵌套）→ 顶层同名键
+      （兼容已归一输入）。两者**不计入** ``total_tokens``，不改既有三键的值
     - 非 ``int``（含 ``bool``）的值视为丢弃，沿别名顺序取第一个合法值
-    - 没有任何可识别键（或值全部非法）时返回 ``None``；``raw`` 非 Mapping
-      （如 ``None``、字符串、列表）同样返回 ``None``
+    - 没有任何三项键（或值全部非法）时返回 ``None``——扩展键是 prompt /
+      completion 的子集，不能单独构成用量；``raw`` 非 Mapping（如 ``None``、
+      字符串、列表）同样返回 ``None``
 
     Args:
         raw: provider 响应中的原始 usage 包（或整个响应字典，见 Ollama 顶层
@@ -90,6 +118,13 @@ def normalize_usage(raw: Mapping[str, Any] | None) -> TokenUsage | None:
     prompt = _first_int(raw, _PROMPT_SOURCES)
     completion = _first_int(raw, _COMPLETION_SOURCES)
     total = token_int(raw.get("total_tokens"))
+    cached = _nested_int(raw, "prompt_tokens_details", "cached_tokens")
+    if cached is None:
+        # 顶层原生别名次之；规范键最后兜底（对已归一输入幂等）。
+        cached = _first_int(raw, ("prompt_cache_hit_tokens", "cached_prompt_tokens"))
+    reasoning = _nested_int(raw, "completion_tokens_details", "reasoning_tokens")
+    if reasoning is None:
+        reasoning = token_int(raw.get("reasoning_tokens"))
     usage: TokenUsage = {}
     if prompt is not None:
         usage["prompt_tokens"] = prompt
@@ -100,7 +135,12 @@ def normalize_usage(raw: Mapping[str, Any] | None) -> TokenUsage | None:
     elif prompt is not None and completion is not None:
         usage["total_tokens"] = prompt + completion
     if not usage:
+        # 三项键全缺：扩展键不能单独构成用量（即使取到了值也丢弃）。
         return None
+    if cached is not None:
+        usage["cached_prompt_tokens"] = cached
+    if reasoning is not None:
+        usage["reasoning_tokens"] = reasoning
     return usage
 
 
@@ -128,8 +168,9 @@ class UsageAccumulator:
 
         输入先经 :func:`normalize_usage` 归一：provider 原始 usage 的别名形态
         （``input_tokens`` / ``output_tokens`` / ``prompt_eval_count`` /
-        ``eval_count``）不再丢 token；对已归一的输入幂等；有 usage 包但无可识别
-        键（归一后为 ``None``）不计 ``calls_with_usage``。
+        ``eval_count``，及 TUF2 扩展键的嵌套 / 原生别名形态）不再丢 token；
+        对已归一的输入幂等；有 usage 包但无可识别键（归一后为 ``None``，含
+        只有扩展键、没有任何三项键的形态）不计 ``calls_with_usage``。
         """
         with self._lock:
             self._calls += 1
@@ -137,7 +178,7 @@ class UsageAccumulator:
             if normalized is None:
                 return
             self._calls_with_usage += 1
-            for key in TOKEN_KEYS:
+            for key in (*TOKEN_KEYS, *EXTENSION_TOKEN_KEYS):
                 value = normalized.get(key)
                 if value is None:
                     continue
@@ -148,7 +189,8 @@ class UsageAccumulator:
 
         形态（D6）：``calls`` 为 0 时返回 ``None``（阶段内没有调用则不写键）；
         ``calls_with_usage`` 为 0 时只含 ``calls`` / ``calls_with_usage`` 两键；
-        token 键只出现实际累加到的（如 embedding 没有 ``completion_tokens``）。
+        token 键只出现实际累加到的（如 embedding 没有 ``completion_tokens``），
+        顺序为三项在前、扩展键在后（TUF2/D3）。
         """
         with self._lock:
             if self._calls == 0:
@@ -157,7 +199,7 @@ class UsageAccumulator:
                 "calls": self._calls,
                 "calls_with_usage": self._calls_with_usage,
             }
-            for key in TOKEN_KEYS:
+            for key in (*TOKEN_KEYS, *EXTENSION_TOKEN_KEYS):
                 if key in self._totals:
                     details[key] = self._totals[key]
             return details

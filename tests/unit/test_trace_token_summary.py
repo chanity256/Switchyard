@@ -619,3 +619,142 @@ class TestHybridAgenticUsage:
             _stage("hybrid", "hybrid_search", agentic_usage={"llm_call_count": "3", "total_llm_tokens": True}),
         ]
         assert _tokens_of(TraceService(), stages) is None
+
+
+class TestExtensionTokenKeys:
+    """TUF2：扩展口径键（cached_prompt_tokens / reasoning_tokens）进行与小计。
+
+    扩展键是 prompt / completion 的子集、不计入 ``total_tokens``；没有扩展键
+    时行与小计的键集与基线逐字节一致。
+    """
+
+    def test_extension_keys_accumulate_into_rows_and_totals(self):
+        stages = [
+            _stage(
+                "chat_generation",
+                usage={
+                    "prompt_tokens": 100,
+                    "completion_tokens": 50,
+                    "total_tokens": 150,
+                    "prompt_tokens_details": {"cached_tokens": 80},
+                    "completion_tokens_details": {"reasoning_tokens": 20},
+                },
+            ),
+            _stage(
+                "rerank",
+                token_usage={
+                    **_token_usage(1, prompt=10, completion=5, total=15),
+                    "cached_prompt_tokens": 6,
+                },
+            ),
+        ]
+        body = _tokens_of(TraceService(), stages)
+        assert body["rows"] == [
+            {
+                "stage": "chat_generation", "method": None, "category": "llm", "calls": 1,
+                "prompt_tokens": 100, "completion_tokens": 50, "total_tokens": 150,
+                "cached_prompt_tokens": 80, "reasoning_tokens": 20,
+            },
+            {
+                "stage": "rerank", "method": None, "category": "llm", "calls": 1,
+                "prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15,
+                "cached_prompt_tokens": 6,
+            },
+        ]
+        # 小计逐键累加；total 只含三项之和，不混入扩展键。
+        assert body["totals"] == {
+            "llm": {
+                "calls": 2, "prompt_tokens": 110, "completion_tokens": 55, "total_tokens": 165,
+                "cached_prompt_tokens": 86, "reasoning_tokens": 20,
+            },
+        }
+
+    def test_rows_without_extension_keys_keep_baseline_shape(self):
+        """无扩展键时行键集与基线一致（无 None 占位、无新键）。"""
+        stages = [
+            _stage("chat_history", token_usage=_token_usage(1, prompt=10, total=10)),
+            _stage(
+                "chat_generation",
+                usage={"prompt_tokens": 5, "completion_tokens": 1, "total_tokens": 6},
+            ),
+        ]
+        body = _tokens_of(TraceService(), stages)
+        for row in body["rows"]:
+            assert "cached_prompt_tokens" not in row
+            assert "reasoning_tokens" not in row
+        assert body["rows"] == [
+            {
+                "stage": "chat_history", "method": None, "category": "llm", "calls": 1,
+                "prompt_tokens": 10, "total_tokens": 10,
+            },
+            {
+                "stage": "chat_generation", "method": None, "category": "llm", "calls": 1,
+                "prompt_tokens": 5, "completion_tokens": 1, "total_tokens": 6,
+            },
+        ]
+
+    def test_extension_keys_not_counted_into_total_tokens(self):
+        stages = [
+            _stage(
+                "rerank",
+                token_usage={
+                    "calls": 1,
+                    "calls_with_usage": 1,
+                    "prompt_tokens": 100,
+                    "completion_tokens": 50,
+                    "total_tokens": 150,
+                    "cached_prompt_tokens": 90,
+                    "reasoning_tokens": 40,
+                },
+            ),
+        ]
+        body = _tokens_of(TraceService(), stages)
+        assert body["totals"]["llm"]["total_tokens"] == 150
+
+    def test_evaluation_nested_extension_keys_summed(self):
+        """evaluation 嵌套形态（generation / judge）的扩展键分量分别求和。"""
+        stages = [
+            _stage(
+                "evaluation",
+                token_usage={
+                    "generation": {
+                        "calls": 1, "calls_with_usage": 1,
+                        "prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15,
+                        "reasoning_tokens": 3,
+                    },
+                    "judge": {
+                        "calls": 2, "calls_with_usage": 2,
+                        "prompt_tokens": 20, "completion_tokens": 4, "total_tokens": 24,
+                        "cached_prompt_tokens": 8,
+                    },
+                },
+            ),
+        ]
+        body = _tokens_of(TraceService(), stages)
+        assert body["rows"] == [
+            {
+                "stage": "evaluation", "method": None, "category": "llm", "calls": 3,
+                "prompt_tokens": 30, "completion_tokens": 9, "total_tokens": 39,
+                "cached_prompt_tokens": 8, "reasoning_tokens": 3,
+            },
+        ]
+
+    def test_sidecar_rows_never_carry_extension_keys(self):
+        """sidecar 类只读 llm_call_count / total_llm_tokens：扩展键不产生列。"""
+        stages = [
+            _stage(
+                "agentic_search",
+                "fast",
+                llm_call_count=1,
+                total_llm_tokens=10,
+                cached_prompt_tokens=5,
+                reasoning_tokens=2,
+            ),
+        ]
+        body = _tokens_of(TraceService(), stages)
+        assert body["rows"] == [
+            {
+                "stage": "agentic_search", "method": "fast", "category": "sidecar_llm",
+                "calls": 1, "total_tokens": 10,
+            },
+        ]

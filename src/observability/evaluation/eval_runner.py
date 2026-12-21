@@ -43,6 +43,7 @@ from typing import Any, Sequence
 from core.chat.answer_generator import NOT_FOUND_MESSAGE
 from core.query_engine.hybrid_search import HybridSearch, HybridSearchError
 from core.settings import Settings
+from core.trace.token_usage import EXTENSION_TOKEN_KEYS, TOKEN_KEYS
 from core.trace.trace_context import TRACE_TYPE_QUERY, TraceContext
 from libs.evaluator.base_evaluator import BaseEvaluator
 from libs.evaluator.custom_evaluator import CustomEvaluator
@@ -139,8 +140,8 @@ def _aggregate_token_usage(
 ) -> dict[str, dict[str, int]] | None:
     """整批 token 用量合计（TUS4，D8）：generation / judge 分列逐键求和。
 
-    键序按归一契约固定（prompt / completion / total）；全部条目无用量时
-    返回 ``None``。
+    键序按归一契约固定（三项在前、扩展键在后，TUF2/D3 单一事实源）；
+    全部条目无用量时返回 ``None``。
     """
     sums: dict[str, dict[str, int]] = {}
     for result in per_query:
@@ -157,7 +158,7 @@ def _aggregate_token_usage(
         if kind in sums:
             ordered[kind] = {
                 key: sums[kind][key]
-                for key in ("prompt_tokens", "completion_tokens", "total_tokens")
+                for key in (*TOKEN_KEYS, *EXTENSION_TOKEN_KEYS)
                 if key in sums[kind]
             }
     # 防御：未来新增 kind 不丢数据（按首现顺序追加在固定两类之后）。

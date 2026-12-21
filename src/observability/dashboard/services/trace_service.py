@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from core.settings import Settings
-from core.trace.token_usage import TOKEN_KEYS, normalize_usage, token_int
+from core.trace.token_usage import EXTENSION_TOKEN_KEYS, TOKEN_KEYS, normalize_usage, token_int
 from observability.log_files import TRACE_FILE_PREFIX, TRACE_FILE_SUFFIX, is_single_file, resolve_log_path
 
 __all__ = ["KNOWN_SOURCES", "SOURCE_DEFAULT", "TraceService"]
@@ -37,11 +37,15 @@ _TOKEN_USAGE_CATEGORIES: dict[str, str] = {
 _SIDECAR_TOKEN_STAGES = frozenset({"agentic_search", "tree_search"})
 
 
+#: ``token_usage`` 字典里合法的归一 token 键：三项在前、扩展键在后（TUF2/D3）。
+_TOKEN_SUMMARY_KEYS = (*TOKEN_KEYS, *EXTENSION_TOKEN_KEYS)
+
+
 def _token_usage_tokens(token_usage: Any) -> dict[str, int]:
     """从调用方写入的 ``token_usage`` 字典里读出实际出现的归一 token 键。"""
     tokens: dict[str, int] = {}
     if isinstance(token_usage, dict):
-        for key in TOKEN_KEYS:
+        for key in _TOKEN_SUMMARY_KEYS:
             value = token_int(token_usage.get(key))
             if value is not None:
                 tokens[key] = value
@@ -96,7 +100,7 @@ def _token_usage_parts(token_usage: Any) -> tuple[int, dict[str, int]]:
             for sub in subs:
                 sub_calls, sub_tokens = _flat_token_usage_parts(sub)
                 calls += sub_calls
-                for token_key in TOKEN_KEYS:
+                for token_key in _TOKEN_SUMMARY_KEYS:
                     value = sub_tokens.get(token_key)
                     if value is not None:
                         tokens[token_key] = tokens.get(token_key, 0) + value
@@ -119,7 +123,7 @@ def _add_token_row(
         row = {"stage": stage, "method": method, "category": category, "calls": 0}
         rows[key] = row
     row["calls"] += calls
-    for token_key in TOKEN_KEYS:
+    for token_key in _TOKEN_SUMMARY_KEYS:
         value = tokens.get(token_key)
         if value is not None:
             row[token_key] = row.get(token_key, 0) + value
@@ -231,7 +235,10 @@ class TraceService:
           子字典时：按 sidecar 原生键出一行，method 沿用阶段 method）
 
         同阶段 + 同 method + 同类别的多条记录合并为一行，行顺序按首次出现；
-        ``totals`` 按类别小计（token 键只在实际累加到时出现）。没有任何行时返回
+        ``totals`` 按类别小计（token 键只在实际累加到时出现）。扩展口径键
+        （TUF2/D3：``cached_prompt_tokens`` / ``reasoning_tokens``）随各来源的
+        归一 usage / ``token_usage`` 逐键累加，不计入 ``total_tokens``；没有
+        扩展键时输出与基线逐字节一致。没有任何行时返回
         ``None``。同一 LLM 调用不会因同时出现 ``llm_stream`` 与
         ``chat_generation`` 被计两次（E4：trace 内已有带 ``usage`` 的
         ``chat_generation`` 时跳过全部 ``llm_stream``）。
@@ -252,7 +259,7 @@ class TraceService:
         for row in rows.values():
             subtotal = totals.setdefault(row["category"], {"calls": 0})
             subtotal["calls"] += row["calls"]
-            for token_key in TOKEN_KEYS:
+            for token_key in _TOKEN_SUMMARY_KEYS:
                 value = row.get(token_key)
                 if value is not None:
                     subtotal[token_key] = subtotal.get(token_key, 0) + value
