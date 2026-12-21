@@ -26,6 +26,7 @@ license: 同仓库许可
 
 - 分支基于**已包含规格文件的分支**(通常是 specs/ 立项分支),不是 fork/main。命名 `feat/<series>-<topic>`。
 - 运行 `scripts/provision_worktree.sh <repo> <branch> <base> <worktree-path>`:建 worktree、探测环境、输出「环境卡片」。卡片内容原样拼进 worker 提示词。
+- 供给完成后,由 **parent 在每个 worktree 里跑一次** `sync_spec.py`(主规格 + 本轮各增量规格)生成 auto-builder 的 `references/`;它不入库,且并行 worker 各自 `--force` 重同步会互相覆盖,worker 一律不重跑(auto-builder Worker mode 已禁止)。
 
 ## 3. 波次规划与文件所有权矩阵(核心步骤,不可省)
 
@@ -39,6 +40,7 @@ license: 同仓库许可
 - 按 `assets/worker-prompt-template.md` 实例化,存 `/tmp/spec-fleet/<run-id>/prompts/<TASK_ID>.txt`。
 - 必含:spec `@docs/specs/...` 相对路径、worktree 绝对路径与分支、「只执行 X」的任务范围、文件所有权、环境卡片(venv 测试命令)、报告文件路径、纪律段。
 - 显式注入要激活的 skill 名(如 `/auto-builder /docs-governance`)。
+- 提示词里的 `运行模式:WORKER_MODE` 行是 auto-builder Worker mode 的触发标记,不可删;它使 auto-builder 自己跳过 Find Task / 规格回填 / commit / 门控询问,而不是靠纪律段压制。
 
 ## 5. Rex 启动与布局
 
@@ -77,9 +79,10 @@ droid exec --auto medium \
 
 ## 8. 提交与收口
 
-1. parent 审阅 `git status`/diff 后提交:文件不相交时按任务分组多次 commit,message 按仓库惯例(如 `feat(<series>): …`);测试断言只允许收紧不放宽。
+1. parent 审阅 `git status`/diff 后提交:文件不相交时按任务分组多次 commit,message 沿用 auto-builder 的格式 `<type>(<scope>): [<SERIES-N>] <summary>`,并从各任务报告文件取 `Fix-Rounds: N` 写入 trailer(worker 模式下 auto-builder 把它写进报告而非 commit,漏带它 measure_process.py 的修复轮数统计就缺编排部分);测试断言只允许收紧不放宽。
 2. 规格 §5 状态 / §5.1 证据 / §6 验收清单由 parent(或收口 worker)统一回填;docs 改动按仓库文档守卫纪律过一遍。
-3. 收口 checklist:启动的 sidecar/服务已回收并验证端口释放;报告与日志留存;pane 保留供用户复查(默认不关);worktree 去留问用户;未执行的门控任务与暂缓原因已写进规格;冻结/PR 等后续动作未经用户要求不擅自执行。
+3. 编排产出的分支合回 `fork/main` 按 D1 走 PR(推送用 fork 远端 SSH);冻结与开 PR 仍须经用户要求,不擅自执行。
+4. 收口 checklist:启动的 sidecar/服务已回收并验证端口释放;报告与日志留存;pane 保留供用户复查(默认不关);worktree 去留问用户;未执行的门控任务与暂缓原因已写进规格。
 
 ## 9. 常见坑(实测)
 

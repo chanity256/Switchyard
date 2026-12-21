@@ -25,6 +25,21 @@ Pause ONLY at these points, run everything else autonomously:
 > - **Windows**: `.\.venv\Scripts\Activate.ps1`
 > - **macOS/Linux**: `source .venv/bin/activate`
 
+## Worker mode（编排模式）
+
+当提示词声明 `运行模式:WORKER_MODE`（由 spec-orchestrator 实例化注入）时，进入 worker 模式：编排层的硬性契约优先，下表左列的单机流程步骤被**替换**，不要按单机流程自行推进：
+
+| 正常（单机）流程 | Worker 模式行为 |
+|---|---|
+| Sync Spec（含 `--force` 重同步） | 跳过：`references/` 由 parent 在供给 worktree 时生成；缺失时在报告里记受阻，**不自行重同步**（并行 worker 同时 `--force` 会互相覆盖） |
+| Find Task + Branch gate | 跳过：只执行提示词指定的那个任务 ID，分支由 parent 建好（worktree + `feat/<series>-<topic>`） |
+| 复杂任务写 `.agents/plans/<task>.md` | 不写计划文件：文件清单/顺序/风险/验证方式直接写进报告文件（`.agents/plans/` 归 parent） |
+| Persist：回填规格 `[ ]`→`[x]`、冻结、MOC 更新 | 一律不动规格与 docs/ 公共文件，由 parent 统一回填 |
+| Gated 验证前暂停询问用户 | 不询问：授权结论已由 parent 在 pre-flight 收齐并注入提示词；未授权的门控项在报告里记 deferred，不停等 |
+| Persist：commit → push → PR | 不做任何 git 写操作（禁 commit/stash/reset/checkout）：把 Fix-Rounds、文件清单、测试汇总、门控待办全部写进报告文件，最后 `touch <REPORT_DIR>/<TASK_ID>.done` |
+
+不变的部分：Implement 全部规则（read_guard 前置读、红线清单、spec 优先、测试规范）、Test & Auto-Fix（fix_mode 标记、≤3 轮、`Fix-Rounds: N` 统计口径——写进报告文件而不是 commit trailer）。venv 激活按提示词里的环境卡片执行（worktree 通常无自有 `.venv`，用主仓库解释器）。
+
 ## Reference Map
 
 All files under `.claude/skills/auto-builder/references/`. The **main spec** (DEV_SPEC) produces unprefixed files; each **incremental spec** (docs/specs/*.md) produces files prefixed with its own prefix (e.g. `sx-`), so they never clobber each other:
