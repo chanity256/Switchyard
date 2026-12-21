@@ -89,6 +89,58 @@ describe("normalizeTokenSummary", () => {
     });
     expect(summary?.totals).toEqual({});
   });
+
+  it("keeps the baseline row shape when extension keys are absent or null (TUF2/TUF3)", () => {
+    // New backends serialize the two optional row fields as explicit nulls when a row never
+    // accumulated them; normalization must drop them so output stays byte-identical to baseline.
+    const summary = normalizeTokenSummary({
+      rows: [
+        { stage: "rerank", method: "llm", category: "llm", calls: 1, prompt_tokens: 210, completion_tokens: 12, total_tokens: 222, cached_prompt_tokens: null, reasoning_tokens: null },
+      ],
+      totals: { llm: { calls: 1, prompt_tokens: 210, completion_tokens: 12, total_tokens: 222 } },
+    });
+    expect(summary!.rows).toEqual([
+      { stage: "rerank", method: "llm", category: "llm", calls: 1, prompt_tokens: 210, completion_tokens: 12, total_tokens: 222 },
+    ]);
+    expect(summary!.totals).toEqual({
+      llm: { calls: 1, prompt_tokens: 210, completion_tokens: 12, total_tokens: 222 },
+    });
+  });
+
+  it("passes through extension keys on rows and totals when accumulated (TUF2/TUF3)", () => {
+    const summary = normalizeTokenSummary({
+      rows: [
+        { stage: "chat_rewrite", method: null, category: "llm", calls: 1, prompt_tokens: 120, completion_tokens: 8, total_tokens: 128, cached_prompt_tokens: 96, reasoning_tokens: null },
+        { stage: "chat_generation", method: "llm_stream", category: "llm", calls: 1, prompt_tokens: 150, completion_tokens: 30, total_tokens: 180, cached_prompt_tokens: null, reasoning_tokens: 20 },
+      ],
+      totals: {
+        llm: { calls: 2, prompt_tokens: 270, completion_tokens: 38, total_tokens: 308, cached_prompt_tokens: 96, reasoning_tokens: 20 },
+      },
+    });
+    expect(summary!.rows).toEqual([
+      { stage: "chat_rewrite", method: null, category: "llm", calls: 1, prompt_tokens: 120, completion_tokens: 8, total_tokens: 128, cached_prompt_tokens: 96 },
+      { stage: "chat_generation", method: "llm_stream", category: "llm", calls: 1, prompt_tokens: 150, completion_tokens: 30, total_tokens: 180, reasoning_tokens: 20 },
+    ]);
+    expect(summary!.totals).toEqual({
+      llm: { calls: 2, prompt_tokens: 270, completion_tokens: 38, total_tokens: 308, cached_prompt_tokens: 96, reasoning_tokens: 20 },
+    });
+  });
+
+  it("drops non-numeric extension values", () => {
+    const summary = normalizeTokenSummary({
+      rows: [{ stage: "rerank", category: "llm", calls: 1, cached_prompt_tokens: "many", reasoning_tokens: true }],
+      totals: {},
+    });
+    expect(summary!.rows[0]).toEqual({
+      stage: "rerank",
+      method: null,
+      category: "llm",
+      calls: 1,
+      prompt_tokens: null,
+      completion_tokens: null,
+      total_tokens: null,
+    });
+  });
 });
 
 describe("normalizeOverview", () => {

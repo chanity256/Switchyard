@@ -83,6 +83,12 @@ export interface TokenSummaryRow {
   prompt_tokens: number | null;
   completion_tokens: number | null;
   total_tokens: number | null;
+  /**
+   * Extension metering keys (TUF2/TUF3, D3): subsets of prompt / completion, never part of
+   * `total_tokens`. Present only when the row actually accumulated them (absent otherwise).
+   */
+  cached_prompt_tokens?: number;
+  reasoning_tokens?: number;
 }
 
 /** Per-category subtotal; token keys are absent when that category never accumulated them. */
@@ -91,6 +97,9 @@ export interface TokenCategoryTotals {
   prompt_tokens?: number;
   completion_tokens?: number;
   total_tokens?: number;
+  /** Extension metering keys (TUF2/TUF3, D3); absent when the category never accumulated them. */
+  cached_prompt_tokens?: number;
+  reasoning_tokens?: number;
 }
 
 export interface TokenSummary {

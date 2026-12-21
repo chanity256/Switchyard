@@ -124,4 +124,63 @@ test.describe("Token usage summary (TUS6)", () => {
     await expect(page.getByText("trace_id=seed-ing-faq-skipped")).toBeVisible();
     await expect(page.getByTestId("token-usage")).toHaveCount(0);
   });
+
+  test("trace with extension keys appends Cached/Reasoning columns (TUF3)", async ({ page }) => {
+    await page.goto("/query-traces");
+    await page.getByRole("row", { name: /Seeded extended-token question about caching/ }).click();
+    await expect(page.getByText("trace_id=seed-query-chat-ext")).toBeVisible();
+
+    const usage = page.getByTestId("token-usage");
+    await expect(usage).toBeVisible();
+    const tables = usage.getByRole("table");
+    await expect(tables).toHaveCount(1); // chat trace: llm category only
+    const llm = tables.nth(0);
+
+    await expect(llm.getByRole("columnheader", { name: "Cached" })).toBeVisible();
+    await expect(llm.getByRole("columnheader", { name: "Reasoning" })).toBeVisible();
+
+    // cached_prompt_tokens rides on the caller-summed token_usage; reasoning_tokens comes
+    // from the raw nested provider usage normalized server-side (seed-query-chat-ext).
+    await expectRow(llm.getByRole("row", { name: /chat_rewrite/ }), [
+      "chat_rewrite",
+      "-",
+      "1",
+      "120",
+      "8",
+      "128",
+      "64",
+      "-",
+    ]);
+    await expectRow(llm.getByRole("row", { name: /chat_generation/ }), [
+      "chat_generation",
+      "llm_stream",
+      "1",
+      "150",
+      "30",
+      "180",
+      "-",
+      "20",
+    ]);
+    await expectRow(llm.getByRole("row", { name: /Subtotal/ }), [
+      "Subtotal",
+      "-",
+      "2",
+      "270",
+      "38",
+      "308",
+      "64",
+      "20",
+    ]);
+  });
+
+  test("trace without extension keys keeps the baseline columns (TUF3)", async ({ page }) => {
+    await page.goto("/query-traces");
+    await page.getByRole("row", { name: /Seeded chat question about citations/ }).click();
+    await expect(page.getByText("trace_id=seed-query-chat")).toBeVisible();
+
+    const llm = page.getByTestId("token-usage").getByRole("table").nth(0);
+    await expect(llm.getByRole("columnheader", { name: "Cached" })).toHaveCount(0);
+    await expect(llm.getByRole("columnheader", { name: "Reasoning" })).toHaveCount(0);
+    await expect(llm.getByRole("columnheader", { name: "Total" })).toBeVisible();
+  });
 });
