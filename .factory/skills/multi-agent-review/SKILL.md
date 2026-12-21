@@ -62,6 +62,7 @@ license: 同仓库许可
 
 ## 8. 常见坑（实测）
 
+- 清理 Rex 前先自认 session（`echo $REX_BLOCK` + 完整 `rex whoami --json`，别截断输出）：`rex kill` 列表混入编排主会话会把自己连 tab 带环境一起杀掉——清理命令被中断、注入的 rex CLI 随 pane 蒸发，后续全部 `rex: command not found`（2026-12-20 实测事故）。只 kill `lmr-<run_id>` 等自己不住的 session；自己 session 里的 tab 用 `rex window close` 逐个关；guard `~/.factory/bin/rex` 会自动把自身 session 从 kill 列表剔除。
 - 在主工作区跑却审 worktree 分支：注册表找不到规格，全部「未归属」。
 - `report` 跑在单位完成之前，会出现假的「解析失败」，重新聚合即可。
 - 第二轮不带 `--range` 会被增量跳过，或重审已经审过的旧单位。
