@@ -532,7 +532,13 @@ class TestJudgeTokenUsage:
         llm_adapter.generate_text(prompt_value("after"))
         assert llm_adapter._usage_accumulator is None
 
-    def test_last_judge_usage_none_after_failure(self, monkeypatch):
+    def test_last_judge_usage_partial_after_failure(self, monkeypatch):
+        """TUF4（D4）：评估中途失败时 last_judge_usage 为累加器已计部分。
+
+        既有断言预期变更（原 test_last_judge_usage_none_after_failure 断言失败
+        后为 None）：D4 裁决「花掉的就是花掉的」，已计部分不得丢弃；累加器
+        复位（detach）语义不变。
+        """
         llm_adapter, _, prompt_value = self._adapters(monkeypatch)
 
         def evaluate_fn(**kwargs):
@@ -542,8 +548,29 @@ class TestJudgeTokenUsage:
         evaluator = _make_evaluator(evaluate_fn, llm=llm_adapter)
         with pytest.raises(RuntimeError, match="judge exploded"):
             evaluator.evaluate("q", ["c1"], ["c1"], answer="a")
-        assert evaluator.last_judge_usage is None
+        # 失败前那一次调用已计入（3/1/4）；异常本身不计调用。
+        assert evaluator.last_judge_usage == {
+            "prompt_tokens": 3,
+            "completion_tokens": 1,
+            "total_tokens": 4,
+        }
         assert llm_adapter._usage_accumulator is None  # finally 复位
+
+    def test_last_judge_usage_none_after_failure_without_judge_calls(self, monkeypatch):
+        """TUF4（D4）边界：失败前没有任何 judge 调用时 last_judge_usage 为 None。
+
+        累加器全程无调用 → 合并为 None，与成功路径「无用量不出键」一致。
+        """
+        llm_adapter, _, _prompt_value = self._adapters(monkeypatch)
+
+        def evaluate_fn(**kwargs):
+            raise RuntimeError("judge exploded before any call")
+
+        evaluator = _make_evaluator(evaluate_fn, llm=llm_adapter)
+        with pytest.raises(RuntimeError, match="judge exploded"):
+            evaluator.evaluate("q", ["c1"], ["c1"], answer="a")
+        assert evaluator.last_judge_usage is None
+        assert llm_adapter._usage_accumulator is None
 
     def test_no_accumulator_hook_zero_impact(self):
         """无 set_usage_accumulator 钩子的注入对象（fake judge）：行为零变化。"""

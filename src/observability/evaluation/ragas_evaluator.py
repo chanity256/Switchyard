@@ -268,12 +268,15 @@ class RagasEvaluator(BaseEvaluator):
         try:
             raw = self._evaluate_fn(**eval_kwargs) or {}
             metrics = self._extract_metrics(raw)
+        finally:
+            # 已计 judge 用量的取出移入 finally（TUF4，D4）：评估中途失败时，
+            # 累加器里已计的部分用量同样取出（花掉的就是花掉的）；累加器全程
+            # 无调用时合并为 None，与成功路径一致。
             judge_details = _merge_judge_details(judge_accumulators)
             if judge_details is not None:
                 self._last_judge_usage = {
                     key: judge_details[key] for key in TOKEN_KEYS if key in judge_details
                 }
-        finally:
             for adapter in tracked_adapters:
                 adapter.set_usage_accumulator(None)  # type: ignore[attr-defined]
 
