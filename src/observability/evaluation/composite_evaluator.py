@@ -17,6 +17,7 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Sequence
 
 from core.settings import Settings
+from core.trace.token_usage import TOKEN_KEYS
 from core.trace.trace_context import TraceContext
 from libs.evaluator.base_evaluator import BaseEvaluator
 from libs.evaluator.evaluator_factory import EvaluatorFactory
@@ -26,8 +27,8 @@ __all__ = ["CompositeEvaluator"]
 #: 并行执行线程数上限。
 _MAX_WORKERS = 4
 
-#: judge 用量键的固定输出顺序（对齐归一契约；其余键按首现顺序追加在后）。
-_JUDGE_TOKEN_KEYS = ("prompt_tokens", "completion_tokens", "total_tokens")
+#: judge 用量键的固定输出顺序（复用归一契约的 TOKEN_KEYS；其余键按首现顺序追加在后）。
+_JUDGE_TOKEN_KEYS = TOKEN_KEYS
 
 
 class CompositeEvaluator(BaseEvaluator):
