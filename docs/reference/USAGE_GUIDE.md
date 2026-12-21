@@ -999,13 +999,13 @@ python scripts/review_commits.py plan                     # 默认范围 fork/ma
 python scripts/review_commits.py plan --range 'dc7c535^1..dc7c535^2' --no-fetch
 
 # 2. 真实运行（花 BYOK 额度，dry-run 人确认后执行）：≤4 槽位并发，Rex 新开 tab 可视监控
-python scripts/review_commits.py run --no-fetch --range '<base>..<head>'
-python scripts/review_commits.py run --retry-failed <run_id> --timeout 2400 --no-fetch  # 重跑失败类单位，并入同一 run 目录
+python scripts/review_commits.py run --no-fetch --range '<base>..<head>' --timeout 2400  # 默认 1200s 实测会被长单位打死（最长约 1466s），显式给 2400
+python scripts/review_commits.py run --retry-failed <run_id> --timeout 3600 --no-fetch  # 重跑失败类单位，并入同一 run 目录
 #   --runner subprocess 为无 Rex 退路；--keep-worktrees 排障时保留快照 worktree
 
 # 3. 聚合：单一 report.md（运行信息 / 总览表 / 发现正文带稳定 ID / 附录）
 python scripts/review_commits.py report --run-dir logs/reviews/<run_id>
-python scripts/review_commits.py report --run-dir logs/reviews/<run_id> --write-validation  # 实跑 P0/P1 验证遍（再花额度）
+python scripts/review_commits.py report --run-dir logs/reviews/<run_id> --write-validation --timeout 1800  # 实跑 P0/P1 验证遍（再花额度；引擎默认 1200s，必须显式覆盖）
 ```
 
 - **审查者是只读的**：droid exec 工具白名单 `Read,Grep,Glob,LS,Execute`（无任何编辑/写入工具），无头自治 `--auto medium`（放行可逆命令；`--auto low` 会因复合只读命令被权限门拒绝而中止，见规格 §10 勘误）。审查在一次性 detached worktree 快照中进行，结束统一清理（`git worktree list` 应无残留）。

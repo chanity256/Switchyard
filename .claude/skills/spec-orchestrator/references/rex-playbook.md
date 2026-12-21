@@ -61,12 +61,13 @@ rex send-key -b "$blk" enter
 **先自认,再清理——`rex kill` 列表里绝不出现自己所在的 session。**编排主会话的 tab 就是 orchestrator 自己:把它放进 kill 列表,session 拆除会连带杀掉正在执行的清理命令本身(表现为工具调用被"中断"),并蒸发 pane 环境(`REX_BLOCK`、注入的 rex CLI),后续 `rex` 全部 `command not found`(2026-12-20 实测事故)。正确流程:
 
 ```sh
-echo "$REX_BLOCK"                # 1. 自己的 pane;whoami --json 看完整输出,别截断
-rex kill lmr-<run_id> ...        # 2. 只 kill 自己不住的 session
-rex window close <window_id>     # 3. 自己 session 里跑完的 tab 逐个关,不 kill 整个 session
+echo "$REX_BLOCK"                # 1. 自己的 pane id
+rex whoami --json                # 2. 自认 session:完整看输出并记下 session id,别截断(kill 前必做)
+rex kill lmr-<run_id> ...        # 3. 只 kill 自己不住的 session
+rex window close <window_id>     # 4. 自己 session 里跑完的 tab 逐个关,不 kill 整个 session
 ```
 
-- guard:`~/.factory/bin/rex` wrapper 会在 `kill` / `session kill` 前解析并剔除自身 session(剔除后为空则拒绝并给指引;`REX_KILL_ALLOW_SELF=1` 可绕过)。确认 `command -v rex` 指向它;若 pane 内被 Rex 自带 shim 抢先,退回上面的铁律。
+- guard(**机器本地可选项,不入仓库**):本机的 `~/.factory/bin/rex` wrapper 会在 `kill` / `session kill` 前解析并剔除自身 session(剔除后为空则拒绝并给指引;`REX_KILL_ALLOW_SELF=1` 可绕过)。其他机器上没有它,不要依赖——上面的手工自认铁律才是仓库唯一保证。确认 `command -v rex` 指向它;若 pane 内被 Rex 自带 shim 抢先,退回上面的铁律。
 - shim 丢失时的真实二进制:`~/Library/Application Support/com.superlogical.rex/RexServer/Versions/*/Rex Server.app/Contents/MacOS/rex`(取最新版本号)。
 - 停 pane 内前台进程:`rex send-key -b <BLOCK> ctrl+c`,之后 capture 确认。
 - sidecar 等真实服务见 [gated-tasks.md](gated-tasks.md) 的回收命令,不要只关 pane 了事。

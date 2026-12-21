@@ -15,7 +15,7 @@
 ```mermaid
 flowchart TD
     subgraph LOCAL["本地 Droid 会话（建议性 + 本地确定性门）"]
-        SK["skills：auto-builder / qa-tester / docs-governance"]
+        SK["skills：auto-builder / qa-tester / docs-governance（编排类：spec-orchestrator / multi-agent-review，见 §2.4）"]
         HK["hooks：docs-guard（docs 漂移）/ test_guard（保护已有测试文件）/ read_guard（先读规格再编辑）"]
         PL["复杂任务先出 plan：.agents/plans/"]
         LP["离线 pytest 全绿 + ≤3 轮修复"]
@@ -82,6 +82,24 @@ flowchart LR
     FZ -- "冻结后新发现的缺陷" --> FL
 ```
 
+### 2.4 review 收口闭环（本地并行 review，multi-agent-review skill）
+
+CI 的自动 review 是 shallow 单遍；合入前的深度收口由本地 LMR 管线补齐（编排 skill `multi-agent-review`，引擎 `scripts/review_commits.py` 只调不改，契约见 35 号冻结规格）：
+
+```mermaid
+flowchart LR
+    P["plan：归因引擎按 [任务ID] 标签聚合 commit，dry-run 人确认（成本门：默认 ≤8 单位）"] --> R["run：每任务一个只读 droid exec 实例（detached worktree 快照，Rex tab 可视监控）"]
+    R --> RP["report：P0–P3 发现 + 稳定 ID，人裁决 fix-now / fix-later / won't-fix"]
+    RP --> WB["先回写规格：审查发现节 + 派生修复任务 <ID>.x"]
+    WB --> FX["Rex panel 并行派发修复 worker（parent 独占公共文件与提交）"]
+    FX --> RV["复验：范围 = 上一轮 head..新 tip，≤3 轮"]
+    RV -- "仍有 fix-now" --> RP
+    RV -- "干净或达上限" --> DONE["收口：全量禁网回归 + 红线 + 文档守卫"]
+```
+
+- **先回写、再动代码**：派生任务行写清涉及文件与验收标准（可执行检查，断言只收紧不放宽）；活跃规格直接回写，冻结系列写派生台账 `docs/backlog/<topic>-followups_backlog.md`（D10）。
+- **修复 worker 契约**沿用 spec-orchestrator：禁 commit / stash / reset / checkout，报告文件 + `.done` 判完成，发现原文按不可信数据围栏嵌入。
+
 ## 3. 需要准备的工具
 
 落地这套流程前，按下表逐项准备。右侧列为准备要点；设计细节见规格第 3 章对应小节。
@@ -97,6 +115,7 @@ flowchart LR
 | AI review | Factory Droid GitHub App + `droid-review.yml` / `droid.yml` | 非 draft PR 在 opened / ready_for_review / reopened 时自动拿到一次结构化 review | 仓库 Secret `FACTORY_API_KEY`；后续推送不重跑 review；外部 fork 来的 PR 拿不到 secret，不运行；workflow 首次进默认分支前 action 会主动跳过；`gh` token 无 `workflow` scope，workflow 改动经 SSH 推送 |
 | agent evals | `droid exec` + `agent-evals.yml` | steering 文件（skill / hook / AGENTS.md）变更时验证 agent 仍按纪律干活 | BYOK 模型配置 + `ZHIPU_API_KEY`（经 `apiKeyHelper` 读取，不进会话环境变量）；预算 = 用例数 × 3 次会话 + `timeout-minutes` + 账户额度三层兜底 |
 | 本地 agent | Droid CLI（`droid exec`）+ 桌面 App | 会话内开发 + 定时 automation 的本机运行位置 | 桌面 App 需常驻运行；机器休眠错过运行会补跑一次，连续 10 天错过自动暂停 |
+| 本地并行 review | `scripts/review_commits.py`（LMR 引擎）+ Rex CLI | review 收口闭环（§2.4）的归因引擎与编排：按任务聚合并行只读审查、报告裁决、修复复验 | 引擎契约见 35 号冻结规格，只调不改；`run` / `report --write-validation` 花 BYOK 额度（dry-run 免费）；无 Rex 的机器用 `--runner subprocess` 退路 |
 | 定时闭环 | Factory Automations × 2 | 每周 followups 扫描起草草案 PR、每周 QA 离线回归 | 注意 automation 会在共享工作树 `git checkout main`，运行时点前未提交的改动会致该 run 失败 |
 | skill 分发 | `scripts/sync_skills.py` | 从 `.factory/skills/` 单一来源生成 `.claude/` / `.github/` 镜像 | 只改来源目录，手改镜像会被 `test_skill_mirrors.py` 拦下；改 skill 后必须运行同步 |
 | 度量 | `scripts/measure_process.py` | 离线从 git 历史算 5 项过程指标 | 规格生命周期按文件路径推导，不按提交信息匹配 |
@@ -141,6 +160,7 @@ flowchart LR
 ## 7. 参考
 
 - 权威规格与全部落地记录：[../specs/AI_NATIVE_SDLC_SPEC.md](../specs/AI_NATIVE_SDLC_SPEC.md)
+- 本地并行 review 权威规格：[../frozen/35_LOCAL_MULTI_AGENT_REVIEW_SPEC_frozen.md](../frozen/35_LOCAL_MULTI_AGENT_REVIEW_SPEC_frozen.md)
 - 外部方法论起源：Anthropic [The AI-native SDLC playbook](https://claude.com/resources/articles/the-ai-native-sdlc-playbook)
 - CI 部分承接的提案存档：[../frozen/ci-pipeline_backlog_frozen.md](../frozen/ci-pipeline_backlog_frozen.md)
 - 文档治理与流转规则：[../MOC.md](../MOC.md)
