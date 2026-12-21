@@ -1,8 +1,14 @@
-<!-- 规格定位：LMR4（35 号冻结规格 §9）对 OF 系列（34 号冻结规格）6 个代码 commit 深度 review 产出的 14 条 P2/P3 发现的修复收口规格（ORF 系列）。由 ocr-review-followups 台账单文件晋升。基线：OF 系列 2026-12-19 冻结、LMR 系列 2026-12-20 冻结；两份冻结规格均不回写。本规格以测试有效性修复为主（门控 e2e skip 路径收紧、离线断言空转与恒真修复、测试卫生），只有两处生产代码改动：`scripts/ingest.py` 汇总口径、导出与帮助文本，`src/libs/ocr/fake_backend.py` 回调异常日志；不改 OCR 识别、sidecar 契约、摄取行为与配置默认值。 -->
+<!-- 规格定位：LMR4（35 号冻结规格 §9）对 OF 系列（34 号冻结规格）6 个代码 commit 深度 review 产出的 14 条 P2/P3 发现的修复收口规格（ORF 系列，2026-12-21 冻结为 36 号）。由 ocr-review-followups 台账单文件晋升。基线：OF 系列 2026-12-19 冻结、LMR 系列 2026-12-20 冻结；两份冻结规格均不回写。本规格以测试有效性修复为主（门控 e2e skip 路径收紧、离线断言空转与恒真修复、测试卫生），只有两处生产代码改动：`scripts/ingest.py` 汇总口径、导出与帮助文本，`src/libs/ocr/fake_backend.py` 回调异常日志；不改 OCR 识别、sidecar 契约、摄取行为与配置默认值。 -->
 
 # OCR Review 遗留收口规格 (OCR_REVIEW_FOLLOWUPS_SPEC)
 
-> 版本：0.1 — 立项版（2026-12-20）：由 ocr-review-followups 台账晋升为可执行规格；立项时逐条复核 14 条发现，台账勘误 6 项并入 §1.4；前置决策 D1–D3 已于 2026-12-20 裁决（§1.5）
+> **📌 冻结记录**
+>
+> - 冻结时间：2026-12-21（git 记录为准；实现 commit 经 [PR #91](https://github.com/chanity256/Switchyard/pull/91) / [PR #96](https://github.com/chanity256/Switchyard/pull/96) 合入 `fork/main` 后执行冻结）
+> - 完成概要：ORF0–ORF6 全部交付——ORF0 前置裁决（D1–D3 均按起草建议采纳方案 A）与 7 文件基线计数 174 passed 留档（§5.1）；ORF1 离线断言有效性修复（R-OF3-01 / R-OF3-02 / R-OF4-02，注入回归演示留证：`'skipped' == 'success'` / `KeyError: 'degraded_files'`）；ORF2 测试卫生（`_loader` 必填 `images_root`，16 处调用改传 `tmp_path`，不再写仓库 `data/`）；ORF3 生产口径（`render_summary` 降级明细排除 failed 条目、`__all__` 导出 `select_degraded_records`、帮助文本四模式互斥、`FakeOcrBackend` 回调异常记 debug，新增 `test_ingest_orf3_summary.py` 5 例）；ORF4 配置用例落点（D1 方案 A 迁入 `test_ingestion_config.py`，两文件合计 70 例不变）；ORF5 门控判定收紧（判定纯函数 27 例离线锁定 + 门控② 空闲端口与 `probe_ready` 双向断言）；ORF6 真实 OCR sidecar 门控冒烟 **3/3 passed 零 skip**（173.77s）+ 全量禁网 **4205 passed / 44 skipped / 1 xfailed** + `check_redlines` 0 违规 + 文档守卫 39 passed；实现 commit 经两轮 LMR 复验（7 条发现：6 条 fix-now、R-ORF3-01 实测否决，处置落 [orf-review-findings_backlog.md](../backlog/orf-review-findings_backlog.md)）
+> - 遗留：见 [backlog/orf-review-findings_backlog.md](../backlog/orf-review-findings_backlog.md)（复验发现处置台账：7 条全部闭环，无待办候选；规格外既有观察 1 项——全量回归写仓库 `data/db/`——待独立提案承接）
+
+> 版本：0.1 — 立项版（2026-12-20）：由 ocr-review-followups 台账晋升为可执行规格；立项时逐条复核 14 条发现，台账勘误 6 项并入 §1.4；前置决策 D1–D3 已于 2026-12-20 裁决（§1.5）；ORF0–ORF6 全部交付，**2026-12-21 收口冻结 36 号**
 >
 > 起源与决策依据：由 `backlog/ocr-review-followups_backlog.md` 单文件晋升，原文见 git 历史。台账起源为 [35_LOCAL_MULTI_AGENT_REVIEW_SPEC_frozen.md](../frozen/35_LOCAL_MULTI_AGENT_REVIEW_SPEC_frozen.md) §9（LMR4 试运行记录与裁决，D10：冻结系列裁决落派生台账）；审查对象为 [34_OCR_FOLLOWUPS_SPEC_frozen.md](../frozen/34_OCR_FOLLOWUPS_SPEC_frozen.md)。台账三问的答案并入 §1.3
 >
