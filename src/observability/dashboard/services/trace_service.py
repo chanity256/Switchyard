@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from core.settings import Settings
+from core.trace.token_usage import normalize_usage
 from observability.log_files import TRACE_FILE_PREFIX, TRACE_FILE_SUFFIX, is_single_file, resolve_log_path
 
 __all__ = ["KNOWN_SOURCES", "SOURCE_DEFAULT", "TraceService"]
@@ -22,6 +23,59 @@ _DEFAULT_TRACES = Path("logs/traces")
 SOURCE_DEFAULT = "default"
 #: 页面筛选器固定提供的来源（即使当前日志里还没有该来源的 trace）。
 KNOWN_SOURCES: tuple[str, ...] = (SOURCE_DEFAULT, "agentic", "chat")
+
+#: 直接读 ``token_usage`` 字典的阶段 → 类别（TOKEN_USAGE_STATS_SPEC §3.4 来源映射）。
+_TOKEN_USAGE_CATEGORIES: dict[str, str] = {
+    "chat_history": "llm",
+    "chat_rewrite": "llm",
+    "rerank": "llm",
+    "evaluation": "llm",
+    "dense_retrieval": "embedding",
+    "embedding": "embedding",
+}
+#: sidecar 回传汇总字段的阶段（``llm_call_count`` / ``total_llm_tokens``）。
+_SIDECAR_TOKEN_STAGES = frozenset({"agentic_search", "tree_search"})
+#: 归一 token 键及其固定输出顺序（对齐 core.trace.token_usage）。
+_TOKEN_KEYS = ("prompt_tokens", "completion_tokens", "total_tokens")
+
+
+def _token_int(value: Any) -> int | None:
+    """合法 token 计数取值：``int`` 且非 ``bool``；其余一律视为缺失。"""
+    if isinstance(value, int) and not isinstance(value, bool):
+        return value
+    return None
+
+
+def _token_usage_tokens(token_usage: Any) -> dict[str, int]:
+    """从调用方写入的 ``token_usage`` 字典里读出实际出现的归一 token 键。"""
+    tokens: dict[str, int] = {}
+    if isinstance(token_usage, dict):
+        for key in _TOKEN_KEYS:
+            value = _token_int(token_usage.get(key))
+            if value is not None:
+                tokens[key] = value
+    return tokens
+
+
+def _add_token_row(
+    rows: dict[tuple[str, str | None, str], dict[str, Any]],
+    stage: str,
+    method: str | None,
+    category: str,
+    calls: int,
+    tokens: dict[str, int],
+) -> None:
+    """同阶段 + 同 method + 同类别合并为一行（与 ``stage_timings`` 同构）。"""
+    key = (stage, method, category)
+    row = rows.get(key)
+    if row is None:
+        row = {"stage": stage, "method": method, "category": category, "calls": 0}
+        rows[key] = row
+    row["calls"] += calls
+    for token_key in _TOKEN_KEYS:
+        value = tokens.get(token_key)
+        if value is not None:
+            row[token_key] = row.get(token_key, 0) + value
 
 
 class TraceService:
@@ -109,6 +163,101 @@ class TraceService:
         if wanted:
             return [{"stage": name, "elapsed_ms": totals[name]} for name in wanted]
         return extras
+
+    def stage_tokens(self, record: dict[str, Any]) -> dict[str, Any] | None:
+        """按类别汇总整条 trace 的 token 用量（TOKEN_USAGE_STATS_SPEC §3.4，D3）。
+
+        只读完整记录的既有阶段 details（不迁移、不改写历史 JSONL），在详情路由
+        截取前 200 个 stage 之前调用（28 号 D2 同口径）。来源映射：
+
+        - ``chat_generation`` / ``llm_stream`` / ``mode_routing`` → ``llm``（单次
+          调用形态：``usage`` 归一 / ``token_usage`` / 回退 ``input_tokens``）
+        - ``chat_history`` / ``chat_rewrite`` / ``rerank`` / ``evaluation`` /
+          ``transform``（任意 method）→ ``llm``；``dense_retrieval`` /
+          ``embedding`` → ``embedding``（读 ``token_usage`` 字典）
+        - ``agentic_search`` / ``tree_search`` → ``sidecar_llm``（``llm_call_count``
+          → ``calls``，``total_llm_tokens`` → ``total_tokens``）
+
+        同阶段 + 同 method + 同类别的多条记录合并为一行，行顺序按首次出现；
+        ``totals`` 按类别小计（token 键只在实际累加到时出现）。没有任何行时返回
+        ``None``。同一 LLM 调用不会因同时出现 ``llm_stream`` 与
+        ``chat_generation`` 被计两次（E4：trace 内已有带 ``usage`` 的
+        ``chat_generation`` 时跳过全部 ``llm_stream``）。
+        """
+        stages = record.get("stages") or []
+        has_generation_usage = any(
+            str(item.get("stage") or "") == "chat_generation"
+            and normalize_usage((item.get("details") or {}).get("usage")) is not None
+            for item in stages
+        )
+        rows: dict[tuple[str, str | None, str], dict[str, Any]] = {}
+        for item in stages:
+            self._collect_token_row(item, rows, has_generation_usage)
+        if not rows:
+            return None
+        totals: dict[str, dict[str, int]] = {}
+        for row in rows.values():
+            subtotal = totals.setdefault(row["category"], {"calls": 0})
+            subtotal["calls"] += row["calls"]
+            for token_key in _TOKEN_KEYS:
+                value = row.get(token_key)
+                if value is not None:
+                    subtotal[token_key] = subtotal.get(token_key, 0) + value
+        return {"rows": list(rows.values()), "totals": totals}
+
+    def _collect_token_row(
+        self,
+        item: dict[str, Any],
+        rows: dict[tuple[str, str | None, str], dict[str, Any]],
+        has_generation_usage: bool,
+    ) -> None:
+        """按 §3.4 来源映射把单条 stage 记录并入 ``rows``；无可用数据时不产生行。"""
+        name = str(item.get("stage") or "")
+        details = item.get("details") or {}
+        method_value = item.get("method")
+        method = str(method_value) if method_value else None
+        if name == "chat_generation":
+            usage = normalize_usage(details.get("usage"))
+            if usage is not None:
+                _add_token_row(rows, name, method, "llm", 1, dict(usage))
+            return
+        if name == "llm_stream":
+            if has_generation_usage:
+                return
+            usage = normalize_usage(details.get("usage"))
+            if usage is not None:
+                _add_token_row(rows, name, method, "llm", 1, dict(usage))
+            return
+        if name == "mode_routing":
+            token_usage = details.get("token_usage")
+            calls = _token_int(token_usage.get("calls")) if isinstance(token_usage, dict) else None
+            if calls:
+                _add_token_row(rows, name, method, "llm", calls, _token_usage_tokens(token_usage))
+            else:
+                # 历史 trace 形态：只有 input_tokens（system-one 输入侧）。
+                input_tokens = _token_int(details.get("input_tokens"))
+                if input_tokens is not None:
+                    usage = normalize_usage({"input_tokens": input_tokens})
+                    if usage is not None:
+                        _add_token_row(rows, name, method, "llm", 1, dict(usage))
+            return
+        category = _TOKEN_USAGE_CATEGORIES.get(name)
+        if category is not None or name == "transform":
+            token_usage = details.get("token_usage")
+            calls = _token_int(token_usage.get("calls")) if isinstance(token_usage, dict) else None
+            if calls:
+                # D6：calls_with_usage == 0（调用了但 provider 全程未回 usage）照常出行，
+                # token 键缺省——「调用了但无用量」在汇总中可见。
+                _add_token_row(rows, name, method, category or "llm", calls, _token_usage_tokens(token_usage))
+            return
+        if name in _SIDECAR_TOKEN_STAGES:
+            calls = _token_int(details.get("llm_call_count"))
+            if calls:
+                tokens: dict[str, int] = {}
+                total = _token_int(details.get("total_llm_tokens"))
+                if total is not None:
+                    tokens["total_tokens"] = total
+                _add_token_row(rows, name, method, "sidecar_llm", calls, tokens)
 
     def _trace_files(self) -> list[Path]:
         if is_single_file(self._path):
