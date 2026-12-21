@@ -19,6 +19,7 @@ from typing import Any
 
 import httpx
 
+from core.trace.token_usage import normalize_usage
 from libs.mode_router.base_mode_router import BaseModeRouter, ModeRouterError
 from libs.mode_router.routing_question import DEFAULT_WORDING, instructions_and_criteria
 
@@ -174,4 +175,7 @@ class CloudflareWorkersAIRouter(BaseModeRouter):
         tokens = usage.get("input_tokens") if usage else None
         if isinstance(tokens, int) and not isinstance(tokens, bool):
             self.last_input_tokens = tokens
+        # TUS2：解析 usage 全部键（不只 input_tokens），归一后供引擎写
+        # mode_routing.token_usage；与 last_input_tokens 同点赋值。
+        self.last_usage = normalize_usage(usage)
         return answer

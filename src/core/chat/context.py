@@ -13,11 +13,14 @@ import json
 import logging
 import re
 from dataclasses import dataclass
-from typing import Any, Mapping, Sequence
+from typing import TYPE_CHECKING, Any, Mapping, Sequence
 
 from core.chat.history import split_turns
 from core.chat.prompts import PROMPT_RELEVANCE, PROMPT_REWRITE, load_prompt
-from libs.llm.base_llm import BaseLLM, ChatMessage
+from libs.llm.base_llm import BaseLLM, ChatMessage, ChatResponse
+
+if TYPE_CHECKING:
+    from core.trace.token_usage import TokenUsage
 
 __all__ = ["ContextProcessor", "FilterOutcome", "RewriteOutcome"]
 
@@ -41,6 +44,10 @@ class FilterOutcome:
     failed: bool = False
     #: 是否真正发起了 LLM 调用（空历史/开关关闭时为 False）。
     called: bool = False
+    #: 本次调用的归一 token 用量（TUS2）；LLM 异常（无响应）时为 None。
+    usage: TokenUsage | None = None
+    #: 是否拿到了 LLM 响应（异常抛出时 False——失败的调用不计入用量，D6/§3.2）。
+    responded: bool = False
 
 
 @dataclass
@@ -51,6 +58,10 @@ class RewriteOutcome:
     rewritten: bool = False
     failed: bool = False
     called: bool = False
+    #: 本次调用的归一 token 用量（TUS2）；LLM 异常（无响应）时为 None。
+    usage: TokenUsage | None = None
+    #: 是否拿到了 LLM 响应（异常抛出时 False——失败的调用不计入用量，D6/§3.2）。
+    responded: bool = False
 
 
 def _snippet(text: str) -> str:
@@ -74,6 +85,14 @@ def _fill(template: str, **values: str) -> str:
     for key, value in values.items():
         template = template.replace("{" + key + "}", value)
     return template
+
+
+def _normalized_usage(response: ChatResponse) -> "TokenUsage | None":
+    # 局部导入：core.trace 包 __init__ 会经 persist 拉入 observability 上层，
+    # 模块级导入会破坏 core.chat 分层守卫（test_chat_layering）。
+    from core.trace.token_usage import normalize_usage
+
+    return normalize_usage(response.usage)
 
 
 def _parse_turn_numbers(text: str, turn_count: int) -> list[int] | None:
@@ -121,9 +140,9 @@ class ContextProcessor:
         self._rewrite_template = rewrite_template if rewrite_template is not None else load_prompt(PROMPT_REWRITE)
         self._llm_kwargs: dict[str, Any] = dict(llm_kwargs) if llm_kwargs is not None else {"temperature": 0.0}
 
-    def _ask(self, prompt: str) -> str:
-        response = self._llm.chat([ChatMessage("user", prompt)], **self._llm_kwargs)
-        return response.content or ""
+    def _ask(self, prompt: str) -> ChatResponse:
+        """发起一次轻量 LLM 调用，返回完整响应（TUS2：调用方取 content 与 usage）。"""
+        return self._llm.chat([ChatMessage("user", prompt)], **self._llm_kwargs)
 
     def filter_history(self, history: Sequence[ChatMessage], question: str) -> FilterOutcome:
         """丢弃与新问题话题无关的历史轮次；失败时保留全部历史（fail-open）。"""
@@ -137,19 +156,26 @@ class ContextProcessor:
             question=question,
         )
         try:
-            raw = self._ask(prompt)
+            response = self._ask(prompt)
         except Exception as exc:  # noqa: BLE001 - fail-open：任何 LLM 异常都不应中断对话
             logger.warning("chat relevance filter failed, keeping history: %s", exc)
             return FilterOutcome(history=kept_all, failed=True, called=True)
+        raw = response.content or ""
         numbers = _parse_turn_numbers(raw, len(turns))
         if numbers is None:
             logger.warning("chat relevance filter output unparseable, keeping history: %r", raw[:200])
-            return FilterOutcome(history=kept_all, failed=True, called=True)
+            # 响应已拿到（token 已花掉），解析失败照常计入用量（§3.2）。
+            return FilterOutcome(
+                history=kept_all, failed=True, called=True,
+                usage=_normalized_usage(response), responded=True,
+            )
         selected = [turns[n - 1] for n in numbers]
         return FilterOutcome(
             history=[m for turn in selected for m in turn],
             dropped_turns=len(turns) - len(selected),
             called=True,
+            usage=_normalized_usage(response),
+            responded=True,
         )
 
     def rewrite_query(self, question: str, history: Sequence[ChatMessage]) -> RewriteOutcome:
@@ -163,15 +189,23 @@ class ContextProcessor:
             question=question,
         )
         try:
-            raw = self._ask(prompt)
+            response = self._ask(prompt)
         except Exception as exc:  # noqa: BLE001
             logger.warning("chat query rewrite failed, using original question: %s", exc)
             return RewriteOutcome(query=question, failed=True, called=True)
+        raw = response.content or ""
         candidate = self._clean_rewrite(raw)
         if not candidate or len(candidate) > len(question) * _REWRITE_MAX_FACTOR + _REWRITE_MAX_EXTRA:
             logger.warning("chat query rewrite output unusable, using original question: %r", raw[:200])
-            return RewriteOutcome(query=question, failed=True, called=True)
-        return RewriteOutcome(query=candidate, rewritten=candidate != question, called=True)
+            # 响应已拿到（token 已花掉），解析失败照常计入用量（§3.2）。
+            return RewriteOutcome(
+                query=question, failed=True, called=True,
+                usage=_normalized_usage(response), responded=True,
+            )
+        return RewriteOutcome(
+            query=candidate, rewritten=candidate != question, called=True,
+            usage=_normalized_usage(response), responded=True,
+        )
 
     @staticmethod
     def _clean_rewrite(raw: str) -> str:

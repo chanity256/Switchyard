@@ -12,6 +12,7 @@ import abc
 from typing import Any
 
 from core.chat.retriever import RoutingDecision
+from core.trace.token_usage import TokenUsage, normalize_usage
 from libs.mode_router.routing_question import DEFAULT_WORDING
 
 __all__ = ["ROUTER_ERROR_REASONS", "ModeRouterError", "BaseModeRouter"]
@@ -55,6 +56,9 @@ class BaseModeRouter(abc.ABC):
         self.wording_lang = wording_lang
         #: 最近一次 decide 的输入 token 数（后端返回 usage 时），供 MR3 trace 使用。
         self.last_input_tokens: int | None = None
+        #: 最近一次 decide 的归一用量（后端返回 usage 时，TUS2 / §3.3）；与
+        #: ``last_input_tokens`` 同时机赋值与重置，供引擎写 ``mode_routing.token_usage``。
+        self.last_usage: TokenUsage | None = None
         #: 后端标识（trace ``mode_routing.backend`` 用）；子类以**类属性**覆写
         #:（如 ``CloudflareWorkersAIRouter.backend_name``），此处取类属性而非写死
         #: 实例属性——否则实例属性会遮蔽子类类属性，真实后端在 trace 里全记 ``unknown``。
@@ -76,6 +80,7 @@ class BaseModeRouter(abc.ABC):
         if not candidates:
             raise ModeRouterError("invalid_output", "candidate set is empty")
         self.last_input_tokens = None
+        self.last_usage = None
         answer = self._answers(query, tuple(candidates))
 
         choice = answer.get("choice")
