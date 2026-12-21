@@ -306,3 +306,82 @@ def test_settings_yaml_repo_default_use_llm_false():
     """仓库默认配置保持 use_llm=false（单元测试不产生真实 API 调用）。"""
     settings = load_settings("config/settings.yaml")
     assert settings.ingestion.chunk_refiner.use_llm is False
+
+
+# ---------------------------------------------------------------------------
+# TUS3：transform.details.token_usage（TOKEN_USAGE_STATS_SPEC §3.3）
+# ---------------------------------------------------------------------------
+
+
+class _UsageLLM(BaseLLM):
+    """带 usage 的 Mock LLM（TUS3 用例专用）。"""
+
+    def __init__(self, usage: dict | None = None, error: Exception | None = None):
+        self.usage = usage
+        self.error = error
+        self.prompts: list[str] = []
+
+    def chat(self, messages, *, trace=None, **kwargs):
+        self.prompts.append(messages[-1].content)
+        if self.error is not None:
+            raise self.error
+        return ChatResponse(content="LLM 重写文本", model="mock", usage=self.usage)
+
+
+def test_llm_mode_records_token_usage(tmp_path):
+    """use_llm 打开且 LLM 返回 usage：details.token_usage 按调用累加。"""
+    settings = _settings(tmp_path, "\ningestion:\n  chunk_refiner:\n    use_llm: true\n")
+    usage = {"prompt_tokens": 120, "completion_tokens": 30, "total_tokens": 150}
+    trace = TraceContext()
+    out = ChunkRefiner(settings, llm=_UsageLLM(usage=usage)).transform(
+        [_chunk("甲  文本", 0), _chunk("乙  文本", 1)], trace=trace
+    )
+    assert out[0].metadata["refined_by"] == "llm"
+    details = trace.get_stage("transform")["details"]
+    assert details["token_usage"] == {
+        "calls": 2,
+        "calls_with_usage": 2,
+        "prompt_tokens": 240,
+        "completion_tokens": 60,
+        "total_tokens": 300,
+    }
+    # 键序固定（TUS1 契约）。
+    assert list(details["token_usage"]) == [
+        "calls", "calls_with_usage", "prompt_tokens", "completion_tokens", "total_tokens",
+    ]
+
+
+def test_llm_mode_without_usage_counts_calls_only(tmp_path):
+    """LLM 未返回 usage：只写 calls / calls_with_usage 两键（D6）。"""
+    settings = _settings(tmp_path, "\ningestion:\n  chunk_refiner:\n    use_llm: true\n")
+    trace = TraceContext()
+    ChunkRefiner(settings, llm=_MockLLM(responses=["ok"])).transform([_chunk("甲")], trace=trace)
+    details = trace.get_stage("transform")["details"]
+    assert details["token_usage"] == {"calls": 1, "calls_with_usage": 0}
+    assert details["llm_refined"] == 1  # 既有键语义不变
+
+
+def test_use_llm_false_details_byte_identical(tmp_path):
+    """use_llm 关闭：details 与基线逐字节一致，token_usage 不出现。"""
+    trace = TraceContext()
+    ChunkRefiner(_settings(tmp_path)).transform([_chunk("甲  文本")], trace=trace)
+    details = trace.get_stage("transform")["details"]
+    assert details == {
+        "chunks_in": 1,
+        "chunks_out": 1,
+        "llm_refined": 0,
+        "fallback": 0,
+        "use_llm": False,
+    }
+
+
+def test_llm_failure_no_token_usage(tmp_path):
+    """LLM 调用异常（无响应）：不计入 calls，token_usage 不出现（§3.2）。"""
+    settings = _settings(tmp_path, "\ningestion:\n  chunk_refiner:\n    use_llm: true\n")
+    trace = TraceContext()
+    ChunkRefiner(settings, llm=_UsageLLM(error=RuntimeError("boom"))).transform(
+        [_chunk("甲")], trace=trace
+    )
+    details = trace.get_stage("transform")["details"]
+    assert "token_usage" not in details
+    assert details["fallback"] == 1

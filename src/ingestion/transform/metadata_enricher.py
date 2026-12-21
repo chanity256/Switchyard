@@ -22,10 +22,11 @@ from pathlib import Path
 from typing import Sequence
 
 from core.settings import Settings
+from core.trace.token_usage import UsageAccumulator
 from core.trace.trace_context import TraceContext
 from core.types import Chunk
 from ingestion.transform.base_transform import BaseTransform
-from libs.llm import BaseLLM, LLMFactory
+from libs.llm import BaseLLM, ChatMessage, LLMFactory
 from observability.logger import get_logger
 
 __all__ = ["MetadataEnricher"]
@@ -88,9 +89,14 @@ class MetadataEnricher(BaseTransform):
         enriched: list[Chunk] = []
         llm_enriched = 0
         fallbacks = 0
+        # TUS3（D2/D6）：每次 transform 一个累加器；仅 use_llm 打开时才可能
+        # 发生调用，规则模式不建（details 与基线逐字节一致）。
+        usage_acc = UsageAccumulator() if self._use_llm else None
         for chunk in chunks:
             try:
-                title, summary, tags, enriched_by, fallback_reason = self._enrich_one(chunk)
+                # 调用形态与规则模式保持稳定（与 chunk_refiner 同口径）。
+                kwargs = {"usage_acc": usage_acc} if usage_acc is not None else {}
+                title, summary, tags, enriched_by, fallback_reason = self._enrich_one(chunk, **kwargs)
             except Exception as exc:
                 self._logger.warning("chunk %s enrich failed, keep original: %s", chunk.id, exc)
                 enriched.append(chunk)
@@ -117,24 +123,29 @@ class MetadataEnricher(BaseTransform):
             if enriched_by == "llm":
                 llm_enriched += 1
         if trace is not None:
-            trace.record_stage(
-                "transform",
-                method=self.name,
-                details={
-                    "chunks_in": len(chunks),
-                    "chunks_out": len(enriched),
-                    "llm_enriched": llm_enriched,
-                    "fallback": fallbacks,
-                    "use_llm": self._use_llm,
-                },
-            )
+            details = {
+                "chunks_in": len(chunks),
+                "chunks_out": len(enriched),
+                "llm_enriched": llm_enriched,
+                "fallback": fallbacks,
+                "use_llm": self._use_llm,
+            }
+            # TUS3：token_usage 只在发生过 LLM 调用时出现（D6）。
+            token_usage = usage_acc.to_details() if usage_acc is not None else None
+            if token_usage is not None:
+                details["token_usage"] = token_usage
+            trace.record_stage("transform", method=self.name, details=details)
         return enriched
 
     # ------------------------------------------------------------------
     # 单 chunk 流程
     # ------------------------------------------------------------------
 
-    def _enrich_one(self, chunk: Chunk) -> tuple[str, str, list[str], str, str | None]:
+    def _enrich_one(
+        self,
+        chunk: Chunk,
+        usage_acc: UsageAccumulator | None = None,
+    ) -> tuple[str, str, list[str], str, str | None]:
         title, summary, tags = self._rule_enrich(chunk.text, chunk.metadata)
         enriched_by = "rule"
         fallback_reason: str | None = None
@@ -143,7 +154,7 @@ class MetadataEnricher(BaseTransform):
                 fallback_reason = self._llm_unavailable_reason or "llm_unavailable"
             else:
                 try:
-                    parsed = self._llm_enrich(chunk.text)
+                    parsed = self._llm_enrich(chunk.text, usage_acc=usage_acc)
                 except Exception as exc:
                     parsed = None
                     fallback_reason = f"llm_error: {exc}"
@@ -219,11 +230,22 @@ class MetadataEnricher(BaseTransform):
     # LLM 模式
     # ------------------------------------------------------------------
 
-    def _llm_enrich(self, text: str) -> tuple[str, str, list[str]] | None:
-        """调用 LLM 提取元数据；解析/校验失败返回 None（由上层降级）。"""
+    def _llm_enrich(
+        self,
+        text: str,
+        usage_acc: UsageAccumulator | None = None,
+    ) -> tuple[str, str, list[str]] | None:
+        """调用 LLM 提取元数据；解析/校验失败返回 None（由上层降级）。
+
+        TUS3（D2）：改调 ``chat()`` 取 ``.content``，与 ``chat_text`` 的单条
+        user 消息形态逐字等价，文本语义不变；响应 usage 记入累加器——
+        解析失败（已拿到响应）照常计入，异常（无响应）向上抛出、不计入。
+        """
         prompt = DEFAULT_PROMPT_TEMPLATE.replace("{text}", text)
-        raw = self._llm.chat_text(prompt)  # type: ignore[union-attr]
-        return self._parse_llm_json(raw)
+        response = self._llm.chat([ChatMessage("user", prompt)])  # type: ignore[union-attr]
+        if usage_acc is not None:
+            usage_acc.add(response.usage)
+        return self._parse_llm_json(response.content)
 
     @staticmethod
     def _parse_llm_json(raw: str) -> tuple[str, str, list[str]] | None:
