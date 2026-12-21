@@ -301,3 +301,254 @@ class TestNoRows:
             _stage("rerank", token_usage={"calls": True}),
         ]
         assert _tokens_of(TraceService(), stages) is None
+
+
+class TestTopLevelStageShape:
+    """TUS-INT 缺陷 1：``record_stage(name, **data)`` 的 kwargs 在阶段记录顶层。
+
+    Chat 引擎的 mode_routing / chat_history / chat_rewrite / chat_generation 与
+    LLM 层的 llm_stream 都写顶层（按各生产者真实写法构造）；检索 / 摄取 / 评估
+    各阶段写 details 子字典。汇总对「details 优先、顶层兜底」两侧形态都出数。
+    """
+
+    @staticmethod
+    def _kw_stage(name, **data):
+        return {"stage": name, "elapsed_ms": 1.0, **data}
+
+    def test_chat_generation_top_level_usage(self):
+        # 真实写法：engine.py 的 generation dict 经 ** 展开，usage 在顶层。
+        stages = [
+            self._kw_stage(
+                "chat_generation",
+                method="hybrid",
+                grounded=True,
+                chunks=2,
+                chars=12,
+                fallback=False,
+                cancelled=False,
+                usage={"prompt_tokens": 210, "completion_tokens": 12, "total_tokens": 222},
+            ),
+        ]
+        body = _tokens_of(TraceService(), stages)
+        assert body["rows"] == [
+            {
+                "stage": "chat_generation", "method": "hybrid", "category": "llm", "calls": 1,
+                "prompt_tokens": 210, "completion_tokens": 12, "total_tokens": 222,
+            },
+        ]
+
+    def test_chat_generation_details_without_usage_falls_back_to_top_level(self):
+        # 历史 trace：details 只有业务键，usage 在顶层（details 缺键 → 顶层兜底）。
+        stages = [
+            {"stage": "chat_generation", "elapsed_ms": 1.0, "details": {"chars": 12},
+             "usage": {"prompt_tokens": 30, "total_tokens": 30}},
+        ]
+        body = _tokens_of(TraceService(), stages)
+        assert body["rows"] == [
+            {
+                "stage": "chat_generation", "method": None, "category": "llm", "calls": 1,
+                "prompt_tokens": 30, "total_tokens": 30,
+            },
+        ]
+
+    def test_llm_stream_top_level_usage(self):
+        # 真实写法：openai_llm / ollama_llm 的 record_stage("llm_stream", provider=..., usage=...)。
+        stages = [
+            self._kw_stage(
+                "llm_stream",
+                provider="openai",
+                model="gpt-test",
+                usage={"prompt_tokens": 5, "completion_tokens": 2, "total_tokens": 7},
+            ),
+        ]
+        body = _tokens_of(TraceService(), stages)
+        assert body["rows"] == [
+            {
+                "stage": "llm_stream", "method": None, "category": "llm", "calls": 1,
+                "prompt_tokens": 5, "completion_tokens": 2, "total_tokens": 7,
+            },
+        ]
+
+    def test_e4_dedup_with_top_level_shapes(self):
+        # E4 预扫描同口径：顶层 usage 的 chat_generation 也挡掉顶层 usage 的 llm_stream。
+        stages = [
+            self._kw_stage(
+                "llm_stream", provider="openai", model="m",
+                usage={"prompt_tokens": 500, "completion_tokens": 100, "total_tokens": 600},
+            ),
+            self._kw_stage(
+                "chat_generation", method="hybrid", chars=12, fallback=False, cancelled=False,
+                usage={"prompt_tokens": 210, "completion_tokens": 12, "total_tokens": 222},
+            ),
+        ]
+        body = _tokens_of(TraceService(), stages)
+        assert [row["stage"] for row in body["rows"]] == ["chat_generation"]
+
+    def test_mode_routing_top_level_shapes(self):
+        # 真实写法（修复后）：UsageAccumulator 形态（calls=1）在顶层，input_tokens 并存。
+        fixed = self._kw_stage(
+            "mode_routing",
+            requested="auto", decided="hybrid", candidates=["hybrid"], backend="system-one",
+            confidence=0.9, probabilities=None, fallback_reason=None,
+            input_tokens=200,
+            token_usage={
+                "calls": 1, "calls_with_usage": 1,
+                "prompt_tokens": 200, "completion_tokens": 30, "total_tokens": 230,
+            },
+        )
+        # TUS2 中间形态（已落盘兼容）：归一 usage 字典，无 calls 键 → 按 calls=1 兜底。
+        legacy_tus2 = self._kw_stage(
+            "mode_routing",
+            requested="auto", decided="hybrid", candidates=["hybrid"], backend="system-one",
+            confidence=0.9, probabilities=None, fallback_reason=None,
+            input_tokens=100,
+            token_usage={"prompt_tokens": 100, "completion_tokens": 5, "total_tokens": 105},
+        )
+        body = _tokens_of(TraceService(), [fixed, legacy_tus2])
+        assert body["rows"] == [
+            {
+                "stage": "mode_routing", "method": None, "category": "llm", "calls": 2,
+                "prompt_tokens": 300, "completion_tokens": 35, "total_tokens": 335,
+            },
+        ]
+
+    def test_mode_routing_top_level_input_tokens_historical(self):
+        # 历史 trace：只有顶层 input_tokens（system-one 输入侧）。
+        stages = [
+            self._kw_stage(
+                "mode_routing",
+                requested="auto", decided="hybrid", candidates=["hybrid"], backend="system-one",
+                confidence=None, probabilities=None, fallback_reason=None, input_tokens=120,
+            ),
+        ]
+        body = _tokens_of(TraceService(), stages)
+        assert body["rows"] == [
+            {
+                "stage": "mode_routing", "method": None, "category": "llm", "calls": 1,
+                "prompt_tokens": 120,
+            },
+        ]
+
+    def test_chat_history_and_rewrite_top_level_token_usage(self):
+        # 真实写法：engine.py 的 history_info / rewrite_info 经 ** 展开，token_usage 在顶层。
+        stages = [
+            self._kw_stage(
+                "chat_history",
+                messages_before=4, messages_after_trim=4, filter_enabled=True,
+                filter_called=True, filter_failed=False, turns_dropped=0, messages_after_filter=2,
+                token_usage=_token_usage(1, prompt=10, completion=5, total=15),
+            ),
+            self._kw_stage(
+                "chat_rewrite",
+                enabled=True, called=True, rewritten=True, failed=False, rewritten_query="改写",
+                token_usage=_token_usage(1, prompt=210, completion=12, total=222),
+            ),
+        ]
+        body = _tokens_of(TraceService(), stages)
+        assert body["rows"] == [
+            {
+                "stage": "chat_history", "method": None, "category": "llm", "calls": 1,
+                "prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15,
+            },
+            {
+                "stage": "chat_rewrite", "method": None, "category": "llm", "calls": 1,
+                "prompt_tokens": 210, "completion_tokens": 12, "total_tokens": 222,
+            },
+        ]
+
+    def test_sidecar_stages_keep_details_shape(self):
+        # 真实写法锁定：agentic_search / tree_search 的 sidecar 字段在 details 子字典。
+        stages = [
+            {
+                "stage": "agentic_search", "elapsed_ms": 1.0, "method": "fast",
+                "details": {
+                    "backend": "fast", "mode": "fast", "evidences": 3, "evidence_files": 2,
+                    "llm_call_count": 3, "total_llm_tokens": 1536, "elapsed_ms": 100.0,
+                },
+            },
+            {
+                "stage": "tree_search", "elapsed_ms": 1.0, "method": "pageindex",
+                "details": {
+                    "backend": "pageindex", "collection": "default", "scoped_paths": 1,
+                    "evidences": 2, "filtered_out": 0, "unindexed": None,
+                    "llm_call_count": 2, "total_llm_tokens": 2048, "elapsed_ms": 90.0,
+                },
+            },
+        ]
+        body = _tokens_of(TraceService(), stages)
+        assert [(row["stage"], row["calls"], row["total_tokens"]) for row in body["rows"]] == [
+            ("agentic_search", 3, 1536),
+            ("tree_search", 2, 2048),
+        ]
+
+
+class TestEvaluationNestedShape:
+    """TUS-INT 缺陷 1（核实生产者）：TUS4 的 evaluation 阶段为嵌套形态。
+
+    ``ragas_evaluator`` 写 ``details["token_usage"] = {"generation": ..., "judge":
+    ...}``，各子字典为 UsageAccumulator 形态（generation 分量可能为归一 usage
+    字典）。汇总并入同一行，calls 与 token 键分别求和。
+    """
+
+    def test_generation_and_judge_summed_into_one_row(self):
+        stages = [
+            _stage(
+                "evaluation",
+                "ragas_evaluator",
+                metrics=["faithfulness"],
+                contexts=2,
+                has_llm=True,
+                has_reference=True,
+                token_usage={
+                    "generation": {"prompt_tokens": 210, "completion_tokens": 12, "total_tokens": 222},
+                    "judge": _token_usage(3, prompt=40, completion=8, total=48),
+                },
+            ),
+        ]
+        body = _tokens_of(TraceService(), stages)
+        assert body["rows"] == [
+            {
+                "stage": "evaluation", "method": "ragas_evaluator", "category": "llm", "calls": 4,
+                "prompt_tokens": 250, "completion_tokens": 20, "total_tokens": 270,
+            },
+        ]
+
+    def test_generation_only_and_judge_only(self):
+        stages = [
+            _stage(
+                "evaluation", "ragas_evaluator",
+                token_usage={"generation": {"prompt_tokens": 10, "total_tokens": 10}},
+            ),
+            _stage(
+                "evaluation", "ragas_evaluator",
+                token_usage={"judge": _token_usage(2, prompt=5, total=5)},
+            ),
+            _stage("evaluation", "ragas_evaluator", token_usage={}),
+        ]
+        body = _tokens_of(TraceService(), stages)
+        assert body["rows"] == [
+            {
+                "stage": "evaluation", "method": "ragas_evaluator", "category": "llm", "calls": 3,
+                "prompt_tokens": 15, "total_tokens": 15,
+            },
+        ]
+
+    def test_classify_token_usage_not_double_counted(self):
+        # image_captioner：token_usage 已含判型调用（usage_acc 全量累加），
+        # classify_token_usage 是分量明细，不得再并入同一行重复计数。
+        stages = [
+            _stage(
+                "transform", "image_captioner",
+                chunks_in=1, chunks_out=1, images_captioned=1, images_degraded=0,
+                images_deduped=0, images_skipped_ocr=0, enabled=True,
+                token_usage=_token_usage(2, prompt=110, completion=51, total=161),
+                classify_token_usage=_token_usage(1, prompt=10, completion=1, total=11),
+            ),
+        ]
+        body = _tokens_of(TraceService(), stages)
+        assert body["rows"] == [
+            {
+                "stage": "transform", "method": "image_captioner", "category": "llm", "calls": 2,
+                "prompt_tokens": 110, "completion_tokens": 51, "total_tokens": 161,
+            },
+        ]
