@@ -224,12 +224,12 @@
 | 编号 | 任务 | 验收标准 | 状态 |
 |------|------|----------|------|
 | TWI0 | 前置裁决与基线：D2 / D3 裁决回填 §1.5；记录 7 个受影响测试文件基线通过数与干净 worktree 污染路径基线 | §1.5 全部决策已裁决；7 文件基线计数写入 §5.1 | 已完成（2026-12-21） |
-| TWI1 | 历史库写污染修复：`test_api_write.py`（`FakeIngestion` 注入 tmp `history`）与 `test_agentic_route_scoping.py`（显式 `FakeHistory([])`） | 两文件全绿、用例数不变；干净 worktree 运行后无 `data/db/ingestion_history.db` | 未开始 |
-| TWI2 | Chroma 与 cache 写污染修复：`test_evaluate_entry.py`（补 `RAG_PROJECT_ROOT=tmp_path`）与 `test_benchmark_runner.py`（补 `--out-dir`、`--config` 与 `RAG_PROJECT_ROOT=tmp_path`） | 两文件全绿、用例数不变；运行后无 `data/db/chroma/` 与 `cache/benchmarks/`，两文件串行无 Chroma 单例耦合错误 | 未开始 |
-| TWI3 | 白名单预建写污染修复：`test_mcp_server.py`（按 D3 方案 A 隔离 `RAG_PROJECT_ROOT`）、`test_start_api_entry.py`、`test_start_api_sidecar.py` | 三文件全绿、用例数不变；运行后无 `data/documents/` 与 `data/uploads/` | 未开始 |
-| TWI4 | 仓库写污染守卫实现与单测：按 D2 在 `tests/conftest.py`（及辅助纯函数模块）实现 `data/` 与 `cache/` 快照守卫，新增 `tests/unit/test_workspace_isolation_guard.py` | 新增离线单测全绿（覆盖零新增、新增 `data/`、新增 `cache/`、修改既有文件、启用开关非零退出）；默认未启用开关时不影响既有开发流程（若选 D2 方案 A） | 未开始 |
-| TWI5 | CI 接入与全量干净 worktree 回归：`.github/workflows/ci.yml` 的 `python` job 启用写污染守卫；干净 worktree 跑全量禁网 pytest + 红线检查 + 文档守卫 | CI 等价禁网全量套件（带写污染守卫）0 failed，运行后仓库根无 `data/` 与 `cache/`；`check_redlines.py` 0 违规；`test_docs_links.py` 与 `test_spec_structure.py` 全绿 | 未开始 |
-| TWI6 | 回写与收口：回填 §5 / §5.1 / §6，按 §7 完成文档同步并准备冻结 | §6 验收清单全勾；无坏链、MOC 登记完整；工作树干净无残留 `data/` 或 `cache/` | 未开始 |
+| TWI1 | 历史库写污染修复：`test_api_write.py`（`FakeIngestion` 注入 tmp `history`）与 `test_agentic_route_scoping.py`（显式 `FakeHistory([])`） | 两文件全绿、用例数不变；干净 worktree 运行后无 `data/db/ingestion_history.db` | 已完成（2026-12-21） |
+| TWI2 | Chroma 与 cache 写污染修复：`test_evaluate_entry.py`（补 `RAG_PROJECT_ROOT=tmp_path`）与 `test_benchmark_runner.py`（补 `--out-dir`、`--config` 与 `RAG_PROJECT_ROOT=tmp_path`） | 两文件全绿、用例数不变；运行后无 `data/db/chroma/` 与 `cache/benchmarks/`，两文件串行无 Chroma 单例耦合错误 | 已完成（2026-12-21） |
+| TWI3 | 白名单预建写污染修复：`test_mcp_server.py`（按 D3 方案 A 隔离 `RAG_PROJECT_ROOT`）、`test_start_api_entry.py`、`test_start_api_sidecar.py` | 三文件全绿、用例数不变；运行后无 `data/documents/` 与 `data/uploads/` | 已完成（2026-12-21） |
+| TWI4 | 仓库写污染守卫实现与单测：按 D2 在 `tests/conftest.py`（及辅助纯函数模块）实现 `data/` 与 `cache/` 快照守卫，新增 `tests/unit/test_workspace_isolation_guard.py` | 新增离线单测全绿（覆盖零新增、新增 `data/`、新增 `cache/`、修改既有文件、启用开关非零退出）；默认未启用开关时不影响既有开发流程（若选 D2 方案 A） | 已完成（2026-12-21） |
+| TWI5 | CI 接入与全量干净 worktree 回归：`.github/workflows/ci.yml` 的 `python` job 启用写污染守卫；干净 worktree 跑全量禁网 pytest + 红线检查 + 文档守卫 | CI 等价禁网全量套件（带写污染守卫）0 failed，运行后仓库根无 `data/` 与 `cache/`；`check_redlines.py` 0 违规；`test_docs_links.py` 与 `test_spec_structure.py` 全绿 | 已完成（2026-12-21） |
+| TWI6 | 回写与收口：回填 §5 / §5.1 / §6，按 §7 完成文档同步并准备冻结 | §6 验收清单全勾；无坏链、MOC 登记完整；工作树干净无残留 `data/` 或 `cache/` | 已完成（2026-12-21） |
 
 依赖顺序：TWI0 → TWI1 / TWI2 / TWI3（互相独立，可并行）→ TWI4 → TWI5 → TWI6。
 
@@ -256,19 +256,31 @@
 
 > 后续任务逐条回填实测数据与回归记录；全部收口后按 `docs-governance` §2.4 冻结入 `docs/frozen/`。
 
+**TWI1（2026-12-21，worker `Switchyard-twi1-wt`）**：两文件 65 例全绿（55+10，与基线一致）；修复前留证写出 `data/db/ingestion_history.db`，修复后单跑/连跑均无 `data/`、`cache/`。采用 §3.1 首选方案：`FakeIngestion` 注入真实 `SQLiteIntegrityChecker(upload_dir.parent / "history.db")`（`upload_conflicts()` 对 store 仅调 `list_processed()`，全文件无用例依赖历史表内容，行为等价）；`test_empty_scope_short_circuits_without_backend_call` 注入 `history=FakeHistory([])`（与同组 :158 一致，`_equipped` 默认懒构造语义保留）。断言零放宽，diff +10/-2。
+
+**TWI2（2026-12-21，worker `Switchyard-twi2-wt`）**：单跑 14 + 22 全绿、串行连续跑 36 例全绿（无 Chroma readonly 耦合）；修复前留证写出 `data/db/chroma/chroma.sqlite3` 与 `cache/benchmarks/<run_id>/`，修复后单跑/串行均无 `data/`、`cache/`。`test_build_runner_custom_backend` 补 `RAG_PROJECT_ROOT=tmp_path`；`test_refuses_without_gate_or_dry_run` 补 setenv + `--config`（复用文件既有 `REPO_ROOT`）+ `--out-dir`，exit 2 / exit 0 断言逐字保留。diff +9/-1。
+
+**TWI3（2026-12-21，worker `Switchyard-twi3-wt`）**：三文件 34 例全绿（7+9+18，与基线一致）；修复前留证写出 `data/documents/`、`data/uploads/`，修复后无。按 D3 方案 A 改 `_launch(tmp_path)` + `server` fixture（复制仓库配置到 `tmp_path/config/`，动态 `agentic_enabled` 契约不变，`dict(os.environ)` 继承 `RAG_LOG_ROOT` 满足 R3）。**规格外补充实证**：`test_start_api_sidecar.py::test_all_enabled_ensure_order_and_reverse_stop` 不经 `run_calls`/`inject_settings` 两夹具，单跑即在仓库根建目录——§3.1 第 7 行照抄会漏掉该用例，已给该用例补一行 setenv（断言零改动）。diff +35/-8。
+
+**TWI4（2026-12-21，worker `Switchyard-twi4-wt`）**：新增 `tests/_workspace_guard.py`（snapshot_roots/diff_snapshots/WorkspaceGuard，纯只读 lstat，不读文件内容）+ `tests/conftest.py` 尾部 5 个 hook 委托（LG1 夹具逐字未动）+ `tests/unit/test_workspace_isolation_guard.py` 24 例全绿。`pytest_addoption` 在 `tests/conftest.py` 实测可注册，`--forbid-repo-writes` CLI 选项可用（env `RAG_FORBID_REPO_WRITES=1` / `=per-test` 双机制并存，未注册时静默降级）。三组实证：正例（干净运行守卫放行 11 passed exit 0）、负例（对 §1.2.1 全部 7 个污染文件带守卫跑，135 passed 但守卫置 exit 1 并列出与 §1.2.1 一致的 13 条违规路径）、默认关（行为与改动前完全一致）。回归抽测 57 例（RA/LG 契约文件）全绿。conftest diff +35，零生产代码改动。
+
+**TWI5（2026-12-21，parent 于编排 worktree `Switchyard-orf-wt`，HEAD `115b09b`）**：`ci.yml` Offline tests 步骤追加 `--forbid-repo-writes`（D2 方案 A：CI 默认开启，本地默认关）。干净 worktree（无 `data/`、`cache/`）CI 等价禁网全量套件带守卫实测：**4315 passed, 44 skipped, 1 xfailed, 1 warning（`test_chunk_refiner_llm.py` 优雅降级路径的 pytest-socket UserWarning，既有现象）in 190.46s，exit 0，运行后无 `data/` 与 `cache/`**（守卫 0 违规）。`check_redlines.py` 0 违规；`test_docs_links.py` + `test_spec_structure.py` 41 passed。注记：仓库 `pyproject.toml` `addopts = "-q"` 与 CLI `-q` 叠加为 `-qq` 会抑制汇总计数行，计数一律以 `-o addopts=""` 单 `-q` 运行并 `| tee` 落盘为准。
+
+**集成验证（wave 1 合并后，parent）**：TWI1–TWI4 四分支合入编排分支（`68d45cd`/`e35f22e`/`5651a3e`/`7fff652`）后，7 个修复文件 + 守卫单测共 **159 例带守卫单次连跑全绿（exit 0，无守卫违规，运行后无 `data/`、`cache/`）**；`git diff 41ec0b9..HEAD -- src/ scripts/ config/` 与 `git diff fork/main...HEAD -- src/ scripts/ config/` 均为空（零生产代码改动，含本分支既有 ORF 工作）。
+
 ---
 
 ## 6. 验收清单
 
 - [x] D2 / D3 已裁决并回填 §1.5，7 个受影响测试文件基线计数已留档（§5.1）
-- [ ] `test_api_write.py` 与 `test_agentic_route_scoping.py` 全绿且不再写出仓库 `data/db/ingestion_history.db`
-- [ ] `test_evaluate_entry.py` 与 `test_benchmark_runner.py` 全绿且不再写出仓库 `data/db/chroma/` 或 `cache/benchmarks/`
-- [ ] `test_mcp_server.py`、`test_start_api_entry.py` 与 `test_start_api_sidecar.py` 全绿且不再写出仓库 `data/documents/` 或 `data/uploads/`
-- [ ] `tests/unit/test_workspace_isolation_guard.py` 全部离线用例通过，证明守卫能捕获 `data/` 与 `cache/` 的新增与修改
-- [ ] 干净 worktree 启用写污染守卫跑 CI 等价禁网全量 pytest 零失败，结束后仓库根无 `data/` 与 `cache/` 目录生成
-- [ ] `.github/workflows/ci.yml` 已接入写污染守卫，且 `python scripts/check_redlines.py` 0 违规
-- [ ] 零生产代码改动（`git diff fork/main -- src/ scripts/ config/` 为空），16 号 RA 规格既有测试全绿
-- [ ] 文档守卫 `test_docs_links.py` + `test_spec_structure.py` 全绿，回写完成（§7）
+- [x] `test_api_write.py` 与 `test_agentic_route_scoping.py` 全绿且不再写出仓库 `data/db/ingestion_history.db`
+- [x] `test_evaluate_entry.py` 与 `test_benchmark_runner.py` 全绿且不再写出仓库 `data/db/chroma/` 或 `cache/benchmarks/`
+- [x] `test_mcp_server.py`、`test_start_api_entry.py` 与 `test_start_api_sidecar.py` 全绿且不再写出仓库 `data/documents/` 或 `data/uploads/`
+- [x] `tests/unit/test_workspace_isolation_guard.py` 全部离线用例通过，证明守卫能捕获 `data/` 与 `cache/` 的新增与修改
+- [x] 干净 worktree 启用写污染守卫跑 CI 等价禁网全量 pytest 零失败，结束后仓库根无 `data/` 与 `cache/` 目录生成
+- [x] `.github/workflows/ci.yml` 已接入写污染守卫，且 `python scripts/check_redlines.py` 0 违规
+- [x] 零生产代码改动（`git diff 41ec0b9..HEAD -- src/ scripts/ config/` 与 `git diff fork/main...HEAD -- src/ scripts/ config/` 均为空），16 号 RA 规格既有测试全绿
+- [x] 文档守卫 `test_docs_links.py` + `test_spec_structure.py` 全绿，回写完成（§7）
 
 ---
 
