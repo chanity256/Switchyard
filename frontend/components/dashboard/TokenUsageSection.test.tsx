@@ -77,4 +77,68 @@ describe("TokenUsageSection", () => {
     expect(tables[0].textContent).toContain("chat_rewrite");
     expect(screen.getAllByText("Subtotal")).toHaveLength(1);
   });
+
+  it("keeps the baseline column set when no row carries extension keys (TUF3)", () => {
+    render(<TokenUsageSection summary={summary(rawThreeCategorySummary())} />);
+
+    for (const table of screen.getAllByRole("table")) {
+      const headerCells = table.querySelectorAll("th");
+      expect(Array.from(headerCells).map((th) => th.textContent)).toEqual([
+        "Stage",
+        "Method",
+        "Calls",
+        "Prompt",
+        "Completion",
+        "Total",
+      ]);
+    }
+  });
+
+  it("appends Cached/Reasoning columns when any row has extension keys; missing cells render - (TUF3)", () => {
+    const raw = rawThreeCategorySummary() as {
+      rows: Record<string, unknown>[];
+      totals: Record<string, Record<string, unknown>>;
+    };
+    // Extension keys on part of the rows only: one llm row, the llm totals; sidecar stays bare.
+    raw.rows[0].cached_prompt_tokens = 96;
+    raw.rows[0].reasoning_tokens = 4;
+    raw.totals.llm.cached_prompt_tokens = 96;
+    raw.totals.llm.reasoning_tokens = 4;
+
+    render(<TokenUsageSection summary={summary(raw)} />);
+
+    const tables = screen.getAllByRole("table");
+    expect(tables).toHaveLength(3);
+    for (const table of tables) {
+      const headerCells = table.querySelectorAll("th");
+      expect(Array.from(headerCells).map((th) => th.textContent)).toEqual([
+        "Stage",
+        "Method",
+        "Calls",
+        "Prompt",
+        "Completion",
+        "Total",
+        "Cached",
+        "Reasoning",
+      ]);
+    }
+
+    // Row that accumulated extension keys shows their values (subsets — Total stays 222).
+    const rerankCells = Array.from(
+      tables[0].querySelector("tbody")!.querySelectorAll("tr")[0].querySelectorAll("td"),
+    ).map((td) => td.textContent);
+    expect(rerankCells).toEqual(["rerank", "llm", "1", "210", "12", "222", "96", "4"]);
+
+    // Subtotal carries the accumulated extension totals.
+    const subtotalCells = Array.from(
+      tables[0].querySelector("tbody")!.querySelectorAll("tr")[2].querySelectorAll("td"),
+    ).map((td) => td.textContent);
+    expect(subtotalCells).toEqual(["Subtotal", "-", "4", "1110", "162", "1272", "96", "4"]);
+
+    // sidecar_llm never accumulated them — both new cells render "-".
+    const sidecarCells = Array.from(
+      tables[2].querySelector("tbody")!.querySelectorAll("tr")[0].querySelectorAll("td"),
+    ).map((td) => td.textContent);
+    expect(sidecarCells).toEqual(["agentic_search", "-", "3", "-", "-", "2700", "-", "-"]);
+  });
 });

@@ -424,6 +424,45 @@ def _seed_traces() -> list[dict[str, Any]]:
                 },
             ],
         },
+        {
+            # TUF3 seed: extension metering keys (D3) reach the summary through both write
+            # shapes — a caller-summed `token_usage` carrying `cached_prompt_tokens` and a raw
+            # provider usage with the OpenAI-compatible nested `completion_tokens_details`
+            # form, normalized by the real `stage_tokens()` on the server side.
+            "trace_id": "seed-query-chat-ext",
+            "trace_type": "query",
+            "started_at": "2026-01-03T10:00:00+00:00",
+            "finished_at": "2026-01-03T10:00:01+00:00",
+            "total_elapsed_ms": 900.0,
+            "metadata": {
+                "query": "Seeded extended-token question about caching",
+                "collection": None,
+            },
+            "stages": [
+                {
+                    "stage": "chat_rewrite",
+                    "elapsed_ms": 1.0,
+                    "enabled": True,
+                    "called": True,
+                    "rewritten": True,
+                    "rewritten_query": "Seeded caching rewritten query",
+                    "token_usage": {"calls": 1, "calls_with_usage": 1, "prompt_tokens": 120,
+                                    "completion_tokens": 8, "total_tokens": 128,
+                                    "cached_prompt_tokens": 64},
+                },
+                _stage("dense_retrieval", 10.0, method="dense", preview=[{"chunk_id": "chunk-guide-1", "score": 0.9}]),
+                {
+                    "stage": "chat_generation",
+                    "elapsed_ms": 700.0,
+                    "method": "llm_stream",
+                    "grounded": True,
+                    "chunks": 1,
+                    "chars": 30,
+                    "usage": {"prompt_tokens": 150, "completion_tokens": 30, "total_tokens": 180,
+                              "completion_tokens_details": {"reasoning_tokens": 20}},
+                },
+            ],
+        },
     ]
 
 

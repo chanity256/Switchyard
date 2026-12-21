@@ -29,6 +29,8 @@ interface DisplayRow {
   prompt_tokens: number | null;
   completion_tokens: number | null;
   total_tokens: number | null;
+  cached_prompt_tokens: number | null;
+  reasoning_tokens: number | null;
   subtotal?: boolean;
 }
 
@@ -41,6 +43,13 @@ const COLUMNS: Column<DisplayRow>[] = [
   { key: "total", header: "Total", render: (r) => formatValue(r.total_tokens), align: "right" },
 ];
 
+// Extension metering columns (TUF3, D3): appended only when some row carries extension keys;
+// they are subsets of prompt / completion and never contribute to the Total column.
+const EXTENSION_COLUMNS: Column<DisplayRow>[] = [
+  { key: "cached", header: "Cached", render: (r) => formatValue(r.cached_prompt_tokens), align: "right" },
+  { key: "reasoning", header: "Reasoning", render: (r) => formatValue(r.reasoning_tokens), align: "right" },
+];
+
 function toDisplayRow(row: TokenSummaryRow, index: number): DisplayRow {
   return {
     key: `${row.stage}:${row.method ?? ""}:${index}`,
@@ -50,13 +59,22 @@ function toDisplayRow(row: TokenSummaryRow, index: number): DisplayRow {
     prompt_tokens: row.prompt_tokens,
     completion_tokens: row.completion_tokens,
     total_tokens: row.total_tokens,
+    cached_prompt_tokens: row.cached_prompt_tokens ?? null,
+    reasoning_tokens: row.reasoning_tokens ?? null,
   };
+}
+
+function hasExtensionKeys(summary: TokenSummary): boolean {
+  return summary.rows.some(
+    (r) => r.cached_prompt_tokens !== undefined || r.reasoning_tokens !== undefined,
+  );
 }
 
 function CategoryTable({ spec, summary }: { spec: CategorySpec; summary: TokenSummary }) {
   const rows = summary.rows.filter((r) => r.category === spec.key);
   if (rows.length === 0) return null;
   const totals = summary.totals[spec.key];
+  const columns = hasExtensionKeys(summary) ? [...COLUMNS, ...EXTENSION_COLUMNS] : COLUMNS;
   const displayRows = rows.map(toDisplayRow);
   if (totals) {
     // Subtotal comes from the server-side totals bucket; keys the category never
@@ -69,6 +87,8 @@ function CategoryTable({ spec, summary }: { spec: CategorySpec; summary: TokenSu
       prompt_tokens: totals.prompt_tokens ?? null,
       completion_tokens: totals.completion_tokens ?? null,
       total_tokens: totals.total_tokens ?? null,
+      cached_prompt_tokens: totals.cached_prompt_tokens ?? null,
+      reasoning_tokens: totals.reasoning_tokens ?? null,
       subtotal: true,
     });
   }
@@ -76,7 +96,7 @@ function CategoryTable({ spec, summary }: { spec: CategorySpec; summary: TokenSu
     <div className="space-y-1">
       <h3 className="text-xs font-medium text-slate-500 dark:text-slate-400">{spec.label}</h3>
       <DataTable
-        columns={COLUMNS}
+        columns={columns}
         rows={displayRows}
         rowKey={(r) => r.key}
         emptyMessage={`No ${spec.label} token usage.`}

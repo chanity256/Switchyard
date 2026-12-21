@@ -6,7 +6,7 @@
 >
 > - 冻结时间：2026-12-21
 > - 完成概要：TUS0–TUS8 全部收口——调用方汇总的 `token_usage` 落进查询侧（`dense_retrieval` / `chat_history` / `chat_rewrite` / `rerank` LLM 精排 / `mode_routing`）、摄取侧（`chunk_refiner` / `metadata_enricher` / `image_captioner` 含判型分量 / `dense_encoder`）与评估链路（答案生成 + RAGAS Judge → `evaluation` 阶段与 `EvalReport`，D8）；`core/trace/token_usage.py` 归一与累加工具 + `BaseEmbedding.embed_with_usage` 取值路径 + Ollama 非流式 usage（G3）；服务端 `TraceService.stage_tokens()` 与 `GET /traces/{id}` `token_summary`（截断前基于完整记录）+ 两个 Trace 详情页按类别（llm / embedding / sidecar_llm）汇总区块；TUS7 门控真实冒烟 4/4 场景通过（用户授权，实测量级已回填任务表）。并行交付经集成修复收口（`record_stage` 顶层形态读取、`mode_routing` 计数形态、累加前归一），端到端测试锁定。全量禁网 4446 passed / 48 skipped / 1 xfailed / 0 failed，红线 0 违规，文档守卫 41 passed，前端 typecheck / lint / vitest 299 / build / Playwright 全绿。
-> - 遗留：见 [backlog/token-usage-stats-followups_backlog.md](../backlog/token-usage-stats-followups_backlog.md)（Hybrid 第三路 sidecar token、`llm_usages` 明细、扩展口径、TUS7 冒烟残留清理等 FU1–FU8）
+> - 遗留：见 [TOKEN_USAGE_FOLLOWUPS_SPEC.md](41_TOKEN_USAGE_FOLLOWUPS_SPEC_frozen.md)（原遗留台账 token-usage-stats-followups，2026-12-21 单文件晋升为 TUF 规格；Hybrid 第三路 sidecar token、`llm_usages` 明细、扩展口径、TUS7 冒烟残留清理等 FU1–FU8）
 > - 勘误（2026-12-21，PR #100 droid review 发现）：TUS6 前端交付实未完成，任务表 TUS6 行「已完成」及所引 vitest 299 / Playwright 31 数字为冻结时误记；TUS6 前端由 [39_TOKEN_USAGE_REVIEW_SPEC_frozen.md](39_TOKEN_USAGE_REVIEW_SPEC_frozen.md) TUR0 补齐交付，以其实测为准。§6 验收清单于 TUR 收口时按实测补齐勾选
 
 > 版本：0.1 — 立项版（2026-12-21）：由提案审核后晋升，并入审核勘误 8 项与新发现缺口 5 项（§1.4），提案 D1–D7 转为前置决策 D1–D10（§1.5），D1–D10 已全部裁决

@@ -79,7 +79,7 @@ function normalizeTokenRow(raw: unknown): TokenSummaryRow | null {
   const r = isRecord(raw) ? raw : null;
   const category = r ? tokenCategory(r.category) : null;
   if (!r || !category) return null;
-  return {
+  const row: TokenSummaryRow = {
     stage: str(r.stage) ?? "",
     method: str(r.method),
     category,
@@ -88,6 +88,13 @@ function normalizeTokenRow(raw: unknown): TokenSummaryRow | null {
     completion_tokens: num(r.completion_tokens),
     total_tokens: num(r.total_tokens),
   };
+  // Extension keys (TUF2/TUF3, D3): included only when the backend actually accumulated
+  // them, so old backends (and new backends' absent-as-null rows) keep the baseline shape.
+  const cached = num(r.cached_prompt_tokens);
+  const reasoning = num(r.reasoning_tokens);
+  if (cached !== null) row.cached_prompt_tokens = cached;
+  if (reasoning !== null) row.reasoning_tokens = reasoning;
+  return row;
 }
 
 /**
@@ -113,6 +120,10 @@ export function normalizeTokenSummary(raw: unknown): TokenSummary | null {
     if (prompt !== null) bucket.prompt_tokens = prompt;
     if (completion !== null) bucket.completion_tokens = completion;
     if (total !== null) bucket.total_tokens = total;
+    const cached = num(entry.cached_prompt_tokens);
+    const reasoning = num(entry.reasoning_tokens);
+    if (cached !== null) bucket.cached_prompt_tokens = cached;
+    if (reasoning !== null) bucket.reasoning_tokens = reasoning;
     totals[category] = bucket;
   }
   return { rows, totals };

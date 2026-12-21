@@ -552,3 +552,209 @@ class TestEvaluationNestedShape:
                 "prompt_tokens": 110, "completion_tokens": 51, "total_tokens": 161,
             },
         ]
+
+
+class TestHybridAgenticUsage:
+    """TUF1：``hybrid`` 阶段 ``agentic_usage`` 子字典 → ``sidecar_llm`` 行。
+
+    对应 TOKEN_USAGE_FOLLOWUPS_SPEC §3.2 汇总规则（D1）：details 存在
+    ``agentic_usage`` 时按 sidecar 原生键（``llm_call_count`` /
+    ``total_llm_tokens``）出一行，method 沿用阶段 method；无该键时与基线一致
+    不产生行。
+    """
+
+    def test_hybrid_agentic_usage_maps_to_sidecar_llm(self):
+        stages = [
+            _stage(
+                "hybrid", "hybrid_search",
+                routes={"dense": 2, "sparse": 2, "agentic": 2},
+                agentic_usage={"llm_call_count": 2, "total_llm_tokens": 1536},
+            ),
+        ]
+        body = _tokens_of(TraceService(), stages)
+        assert body["rows"] == [
+            {
+                "stage": "hybrid", "method": "hybrid_search", "category": "sidecar_llm", "calls": 2,
+                "total_tokens": 1536,
+            },
+        ]
+        assert body["totals"] == {"sidecar_llm": {"calls": 2, "total_tokens": 1536}}
+
+    def test_hybrid_without_agentic_usage_has_no_row(self):
+        # 未触发第三路 / 降级时 details 无 agentic_usage 键：不出行（基线一致）。
+        stages = [
+            _stage("hybrid", "hybrid_search", routes={"dense": 2, "sparse": 2}, degraded=[], fused=4),
+        ]
+        assert _tokens_of(TraceService(), stages) is None
+
+    def test_hybrid_agentic_usage_without_call_count_has_no_row(self):
+        # 缺 llm_call_count 时不出行（与既有 sidecar 阶段「calls 为准」口径一致）。
+        stages = [
+            _stage("hybrid", "hybrid_search", agentic_usage={"total_llm_tokens": 100}),
+        ]
+        assert _tokens_of(TraceService(), stages) is None
+
+    def test_hybrid_agentic_usage_calls_only_omits_total(self):
+        stages = [
+            _stage("hybrid", "hybrid_search", agentic_usage={"llm_call_count": 1}),
+        ]
+        body = _tokens_of(TraceService(), stages)
+        assert body["rows"] == [
+            {"stage": "hybrid", "method": "hybrid_search", "category": "sidecar_llm", "calls": 1},
+        ]
+        assert body["totals"] == {"sidecar_llm": {"calls": 1}}
+
+    def test_hybrid_agentic_usage_merges_with_sidecar_stages_by_first_occurrence(self):
+        stages = [
+            _stage("hybrid", "hybrid_search", agentic_usage={"llm_call_count": 2, "total_llm_tokens": 100}),
+            _stage("agentic_search", "fast", llm_call_count=3, total_llm_tokens=200),
+        ]
+        body = _tokens_of(TraceService(), stages)
+        assert [row["stage"] for row in body["rows"]] == ["hybrid", "agentic_search"]
+        assert body["totals"] == {"sidecar_llm": {"calls": 5, "total_tokens": 300}}
+
+    def test_hybrid_agentic_usage_invalid_values_ignored(self):
+        # 非 int（含 bool）值丢弃：无有效 calls 时不出行。
+        stages = [
+            _stage("hybrid", "hybrid_search", agentic_usage={"llm_call_count": "3", "total_llm_tokens": True}),
+        ]
+        assert _tokens_of(TraceService(), stages) is None
+
+
+class TestExtensionTokenKeys:
+    """TUF2：扩展口径键（cached_prompt_tokens / reasoning_tokens）进行与小计。
+
+    扩展键是 prompt / completion 的子集、不计入 ``total_tokens``；没有扩展键
+    时行与小计的键集与基线逐字节一致。
+    """
+
+    def test_extension_keys_accumulate_into_rows_and_totals(self):
+        stages = [
+            _stage(
+                "chat_generation",
+                usage={
+                    "prompt_tokens": 100,
+                    "completion_tokens": 50,
+                    "total_tokens": 150,
+                    "prompt_tokens_details": {"cached_tokens": 80},
+                    "completion_tokens_details": {"reasoning_tokens": 20},
+                },
+            ),
+            _stage(
+                "rerank",
+                token_usage={
+                    **_token_usage(1, prompt=10, completion=5, total=15),
+                    "cached_prompt_tokens": 6,
+                },
+            ),
+        ]
+        body = _tokens_of(TraceService(), stages)
+        assert body["rows"] == [
+            {
+                "stage": "chat_generation", "method": None, "category": "llm", "calls": 1,
+                "prompt_tokens": 100, "completion_tokens": 50, "total_tokens": 150,
+                "cached_prompt_tokens": 80, "reasoning_tokens": 20,
+            },
+            {
+                "stage": "rerank", "method": None, "category": "llm", "calls": 1,
+                "prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15,
+                "cached_prompt_tokens": 6,
+            },
+        ]
+        # 小计逐键累加；total 只含三项之和，不混入扩展键。
+        assert body["totals"] == {
+            "llm": {
+                "calls": 2, "prompt_tokens": 110, "completion_tokens": 55, "total_tokens": 165,
+                "cached_prompt_tokens": 86, "reasoning_tokens": 20,
+            },
+        }
+
+    def test_rows_without_extension_keys_keep_baseline_shape(self):
+        """无扩展键时行键集与基线一致（无 None 占位、无新键）。"""
+        stages = [
+            _stage("chat_history", token_usage=_token_usage(1, prompt=10, total=10)),
+            _stage(
+                "chat_generation",
+                usage={"prompt_tokens": 5, "completion_tokens": 1, "total_tokens": 6},
+            ),
+        ]
+        body = _tokens_of(TraceService(), stages)
+        for row in body["rows"]:
+            assert "cached_prompt_tokens" not in row
+            assert "reasoning_tokens" not in row
+        assert body["rows"] == [
+            {
+                "stage": "chat_history", "method": None, "category": "llm", "calls": 1,
+                "prompt_tokens": 10, "total_tokens": 10,
+            },
+            {
+                "stage": "chat_generation", "method": None, "category": "llm", "calls": 1,
+                "prompt_tokens": 5, "completion_tokens": 1, "total_tokens": 6,
+            },
+        ]
+
+    def test_extension_keys_not_counted_into_total_tokens(self):
+        stages = [
+            _stage(
+                "rerank",
+                token_usage={
+                    "calls": 1,
+                    "calls_with_usage": 1,
+                    "prompt_tokens": 100,
+                    "completion_tokens": 50,
+                    "total_tokens": 150,
+                    "cached_prompt_tokens": 90,
+                    "reasoning_tokens": 40,
+                },
+            ),
+        ]
+        body = _tokens_of(TraceService(), stages)
+        assert body["totals"]["llm"]["total_tokens"] == 150
+
+    def test_evaluation_nested_extension_keys_summed(self):
+        """evaluation 嵌套形态（generation / judge）的扩展键分量分别求和。"""
+        stages = [
+            _stage(
+                "evaluation",
+                token_usage={
+                    "generation": {
+                        "calls": 1, "calls_with_usage": 1,
+                        "prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15,
+                        "reasoning_tokens": 3,
+                    },
+                    "judge": {
+                        "calls": 2, "calls_with_usage": 2,
+                        "prompt_tokens": 20, "completion_tokens": 4, "total_tokens": 24,
+                        "cached_prompt_tokens": 8,
+                    },
+                },
+            ),
+        ]
+        body = _tokens_of(TraceService(), stages)
+        assert body["rows"] == [
+            {
+                "stage": "evaluation", "method": None, "category": "llm", "calls": 3,
+                "prompt_tokens": 30, "completion_tokens": 9, "total_tokens": 39,
+                "cached_prompt_tokens": 8, "reasoning_tokens": 3,
+            },
+        ]
+
+    def test_sidecar_rows_never_carry_extension_keys(self):
+        """sidecar 类只读 llm_call_count / total_llm_tokens：扩展键不产生列。"""
+        stages = [
+            _stage(
+                "agentic_search",
+                "fast",
+                llm_call_count=1,
+                total_llm_tokens=10,
+                cached_prompt_tokens=5,
+                reasoning_tokens=2,
+            ),
+        ]
+        body = _tokens_of(TraceService(), stages)
+        assert body["rows"] == [
+            {
+                "stage": "agentic_search", "method": "fast", "category": "sidecar_llm",
+                "calls": 1, "total_tokens": 10,
+            },
+        ]

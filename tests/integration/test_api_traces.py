@@ -214,20 +214,62 @@ class TestTokenSummary:
                 {
                     "stage": "chat_generation", "method": None, "category": "llm", "calls": 1,
                     "prompt_tokens": 210, "completion_tokens": 12, "total_tokens": 222,
+                    "cached_prompt_tokens": None, "reasoning_tokens": None,
                 },
                 {
                     "stage": "dense_retrieval", "method": "test", "category": "embedding", "calls": 1,
                     "prompt_tokens": 30, "completion_tokens": None, "total_tokens": 30,
+                    "cached_prompt_tokens": None, "reasoning_tokens": None,
                 },
                 {
                     "stage": "agentic_search", "method": "fast", "category": "sidecar_llm", "calls": 2,
                     "prompt_tokens": None, "completion_tokens": None, "total_tokens": 1024,
+                    "cached_prompt_tokens": None, "reasoning_tokens": None,
                 },
             ],
             "totals": {
                 "llm": {"calls": 1, "prompt_tokens": 210, "completion_tokens": 12, "total_tokens": 222},
                 "embedding": {"calls": 1, "prompt_tokens": 30, "total_tokens": 30},
                 "sidecar_llm": {"calls": 2, "total_tokens": 1024},
+            },
+        }
+
+    def test_detail_token_summary_with_extension_keys(self, tmp_path):
+        """TUF2/D3：provider 回传扩展口径键时，行与小计透出两个可选字段。"""
+        trace = _trace(
+            "t-tok-ext",
+            "2026-10-01T00:00:01",
+            [
+                {
+                    "stage": "chat_generation",
+                    "elapsed_ms": 900.0,
+                    "method": None,
+                    "details": {
+                        "usage": {
+                            "prompt_tokens": 6617, "completion_tokens": 3000, "total_tokens": 9617,
+                            "prompt_tokens_details": {"cached_tokens": 6400},
+                            "completion_tokens_details": {"reasoning_tokens": 1597},
+                        }
+                    },
+                },
+            ],
+        )
+        client = _client(_write(tmp_path / "t.jsonl", [trace]))
+
+        body = client.get("/api/v1/traces/t-tok-ext").json()
+
+        # cached / reasoning 是 prompt / completion 的子集，不计入 total_tokens。
+        assert body["token_summary"]["rows"] == [
+            {
+                "stage": "chat_generation", "method": None, "category": "llm", "calls": 1,
+                "prompt_tokens": 6617, "completion_tokens": 3000, "total_tokens": 9617,
+                "cached_prompt_tokens": 6400, "reasoning_tokens": 1597,
+            }
+        ]
+        assert body["token_summary"]["totals"] == {
+            "llm": {
+                "calls": 1, "prompt_tokens": 6617, "completion_tokens": 3000, "total_tokens": 9617,
+                "cached_prompt_tokens": 6400, "reasoning_tokens": 1597,
             },
         }
 

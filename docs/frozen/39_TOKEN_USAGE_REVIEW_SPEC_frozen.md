@@ -6,7 +6,7 @@
 >
 > - 冻结时间：2026-12-21
 > - 完成概要：TUR0–TUR10 全部交付——TUR0 补 TUS6 前端（`normalizeTokenSummary` / `TokenUsageSection` / 两详情页接入 / fake seed / vitest 297 passed 含新增 7 用例 / build 成功 / Playwright 33 passed 含新增 4 用例 / e2e_web 3 passed，汇总数字经真实 `stage_tokens()` 与 seed JSONL 一致性核对）；TUR1 rerank internal fallback 且 LLM 未响应不计 `calls`（`last_llm_responded` 区分两路径）；TUR2 `CompositeEvaluator` 聚合子级 `last_judge_usage`（judge 桶不再静默丢失）；TUR3 mode router 解析失败经 `ModeRouterError.usage` 保留记账；TUR4 TUS7 门控重试断言按成功 attempt `trace_id` 过滤（按 D4 未重跑门控）；TUR5 ragas `embed_query` 回退路径计数顺序修正；TUR6 台账编号 36→38 勘误；TUR7 38 号冻结记录头勘误行 + §6 九项按实测勾选；TUR8 token helper 单一事实源（`TOKEN_KEYS` / `token_int` 公开导出，三处副本收敛 + composite 第四份同源收敛）；TUR9 import 以修复后实际使用为准；TUR10 收口——全量禁网 **4469 passed / 48 skipped / 1 xfailed / 0 failed**、红线 0 违规、前端三件套全绿；PR #100 描述勘误与 10 条 review 线程逐条回执（2026-12-21 经用户授权）。交付经 PR [#102](https://github.com/chanity256/Switchyard/pull/102)（stacked on #100）合入 fork/main（`3c9bdc0`）。
-> - 遗留：见 [backlog/token-usage-stats-followups_backlog.md](../backlog/token-usage-stats-followups_backlog.md)（FU1–FU8 维持不动）；TUS7 类门控冒烟按 D4 由下次门控回归自然覆盖。
+> - 遗留：见 [TOKEN_USAGE_FOLLOWUPS_SPEC.md](41_TOKEN_USAGE_FOLLOWUPS_SPEC_frozen.md)（原遗留台账 token-usage-stats-followups，FU1–FU8 本规格维持不动；2026-12-21 单文件晋升为 TUF 规格）；TUS7 类门控冒烟按 D4 由下次门控回归自然覆盖。
 
 > **版本 v0.1（2026-12-21）**
 >
@@ -55,7 +55,7 @@ PR #100（TUS 系列收口）合入前经 droid review 产出 10 条发现。本
 ### 3.2 Out of Scope（明确不做）
 
 - 不改任何请求行为、重试、降级与失败语义（38 号 §2 非目标）；本规格全部 `src/` 改动只涉及统计口径与实例状态读取。
-- 不做 [token-usage-stats-followups_backlog.md](../backlog/token-usage-stats-followups_backlog.md) 台账 FU1–FU8（含 FU7 并发串线观察点——TUR3 修复不改变 `last_usage` 实例状态模式）。
+- 不做 token-usage-stats-followups 台账（已晋升为 [TOKEN_USAGE_FOLLOWUPS_SPEC.md](41_TOKEN_USAGE_FOLLOWUPS_SPEC_frozen.md)）FU1–FU8（含 FU7 并发串线观察点——TUR3 修复不改变 `last_usage` 实例状态模式）。
 - 历史 trace JSONL 不回填；不新增 provider usage 字段形态；零新依赖。
 - 不重写 38 号任务表历史行；不迁移既有测试的既有断言语义（TUR4 是唯一测试改动，属缺陷修正并留演示说明）。
 
@@ -162,7 +162,7 @@ PR #100（TUS 系列收口）合入前经 droid review 产出 10 条发现。本
 
 - [x] [MOC.md](../MOC.md)：本规格冻结时分区索引与谱系表状态回填（立项行已建；2026-12-21 本地收口状态已回填）。
 - [x] [38_TOKEN_USAGE_STATS_SPEC_frozen.md](../frozen/38_TOKEN_USAGE_STATS_SPEC_frozen.md)：TUR7 勘误行与 §6 勾选（唯一允许的冻结规格回写，按 D3 最小化；任务表历史行未改写）。
-- [x] [token-usage-stats-followups_backlog.md](../backlog/token-usage-stats-followups_backlog.md)：TUR6 编号勘误。
+- [x] token-usage-stats-followups_backlog.md（已晋升为 [TOKEN_USAGE_FOLLOWUPS_SPEC.md](41_TOKEN_USAGE_FOLLOWUPS_SPEC_frozen.md)）：TUR6 编号勘误。
 - [x] PR #100 描述与 review 线程回执。（2026-12-21 经授权执行；交付 stacked PR [#102](https://github.com/chanity256/Switchyard/pull/102)）
 - [ ] AGENTS.md：**不更新**（本规格冻结并构成某模块「编码前必读」契约时才按纪律新增条目；预计改 trace token 写入点者先读本规格的场景并入 38 号既有条目即可，届时在 38 号条目补注「review 修复见 TUR 规格」）。
 

@@ -43,6 +43,7 @@ from typing import Any, Sequence
 from core.chat.answer_generator import NOT_FOUND_MESSAGE
 from core.query_engine.hybrid_search import HybridSearch, HybridSearchError
 from core.settings import Settings
+from core.trace.token_usage import EXTENSION_TOKEN_KEYS, TOKEN_KEYS
 from core.trace.trace_context import TRACE_TYPE_QUERY, TraceContext
 from libs.evaluator.base_evaluator import BaseEvaluator
 from libs.evaluator.custom_evaluator import CustomEvaluator
@@ -77,7 +78,9 @@ class QueryEvalResult:
 
     ``token_usage``（TUS4，D8，可选）：``{"generation": TokenUsage, "judge":
     TokenUsage}``，只含实际有值的子键；无任何用量时为 ``None`` 且
-    ``to_dict()`` 不产出该键（沿用 ``answer`` 条件键先例）。
+    ``to_dict()`` 不产出该键（沿用 ``answer`` 条件键先例）。评估失败的条目
+    同样携带已在手的用量（TUF4，D4：generation 已花的部分 + judge 已计
+    部分），整批合计计入。
     """
 
     query: str
@@ -137,8 +140,8 @@ def _aggregate_token_usage(
 ) -> dict[str, dict[str, int]] | None:
     """整批 token 用量合计（TUS4，D8）：generation / judge 分列逐键求和。
 
-    键序按归一契约固定（prompt / completion / total）；全部条目无用量时
-    返回 ``None``。
+    键序按归一契约固定（三项在前、扩展键在后，TUF2/D3 单一事实源）；
+    全部条目无用量时返回 ``None``。
     """
     sums: dict[str, dict[str, int]] = {}
     for result in per_query:
@@ -155,7 +158,7 @@ def _aggregate_token_usage(
         if kind in sums:
             ordered[kind] = {
                 key: sums[kind][key]
-                for key in ("prompt_tokens", "completion_tokens", "total_tokens")
+                for key in (*TOKEN_KEYS, *EXTENSION_TOKEN_KEYS)
                 if key in sums[kind]
             }
     # 防御：未来新增 kind 不丢数据（按首现顺序追加在固定两类之后）。
@@ -345,6 +348,15 @@ class EvalRunner:
                         metrics={},
                         error=str(exc),
                         answer=answer,
+                        # 评估失败条目也带已花用量（TUF4，D4）：generation 已在
+                        # 手；judge 取评估器已计部分（RagasEvaluator 在 finally
+                        # 中取出，TUR2 组合层已聚合）。无任何用量时
+                        # _case_token_usage 返回 None，to_dict() 不出键（H3/EV3
+                        # 契约不变）。检索失败分支无 generation/judge 调用，不变。
+                        token_usage=_case_token_usage(
+                            generation_usage,
+                            getattr(self._evaluator, "last_judge_usage", None),
+                        ),
                     )
                 )
 

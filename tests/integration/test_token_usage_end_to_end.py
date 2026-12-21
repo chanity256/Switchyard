@@ -458,11 +458,15 @@ def test_api_detail_token_summary_matches_direct_summary(tmp_path):
     body = _api_client(path).get(f"/api/v1/traces/{record['trace_id']}").json()
 
     expected = _chat_expected_summary()
-    # API 序列化把行内缺失的 token 分量补为 null（method 保持 null）。
+    # API 序列化把行内缺失的 token 分量补为 null（method 保持 null）；
+    # TUF2 扩展口径键为可选字段，无扩展键 trace 序列化为 None。
     api_rows = []
     for row in expected["rows"]:
         full = dict(row)
-        for key in ("prompt_tokens", "completion_tokens", "total_tokens"):
+        for key in (
+            "prompt_tokens", "completion_tokens", "total_tokens",
+            "cached_prompt_tokens", "reasoning_tokens",
+        ):
             full.setdefault(key, None)
         api_rows.append(full)
     assert body["token_summary"] == {"rows": api_rows, "totals": expected["totals"]}
