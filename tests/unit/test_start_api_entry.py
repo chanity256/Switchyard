@@ -15,10 +15,14 @@ _spec.loader.exec_module(start_api)
 
 
 @pytest.fixture
-def run_calls(monkeypatch):
+def run_calls(monkeypatch, tmp_path):
     calls = []
     monkeypatch.setattr(uvicorn, "run", lambda app, **kwargs: calls.append(kwargs))
     monkeypatch.delenv("RAG_API_TOKEN", raising=False)
+    # TWI3：数据目录按 RAG_PROJECT_ROOT 锚定 tmp_path；默认 --config 仍指向
+    # 仓库 DEFAULT_CONFIG_PATH（绝对路径），只把 ensure_local_roots 的建目录
+    # 隔离进 tmp_path/data/。
+    monkeypatch.setenv("RAG_PROJECT_ROOT", str(tmp_path))
     return calls
 
 
