@@ -127,37 +127,37 @@ PR #100（TUS 系列收口）合入前经 droid review 产出 10 条发现。本
 
 | 编号 | 任务 | 验收标准 | 对应发现（review 线程） | 状态 |
 |------|------|----------|------------------------|------|
-| TUR0 | TUS6 前端补齐：`normalizeTokenSummary` + `TokenUsageSection` + 两详情页接入 + fake seed + 前端测试 | §4/TUR0 验收；前端三件套与 Playwright 全绿 | f-tus6-frontend-missing（r4998357053） | 未开始 |
-| TUR1 | rerank internal fallback 不计失败调用 + 单测 | §4/TUR1 验收；全量回归绿 | f-reranker-internal-fallback-counts-failed-call（r4998357063） | 未开始 |
-| TUR2 | CompositeEvaluator 聚合子级 judge 用量 + 单测 | §4/TUR2 验收；composite+ragas 用例断言 judge 桶非空 | f-composite-judge-usage-lost（r4998357078） | 未开始 |
-| TUR3 | mode router 解析失败保留 usage + 单测 | §4/TUR3 验收；answers 非法 + usage 合法仍记账 | f-mode-router-usage-lost-on-invalid-answers（r4998357084） | 未开始 |
-| TUR4 | TUS7 重试断言修正（按成功 trace 过滤） | §4/TUR4 验收；重试分支触发时断言通过 | f-tus7-retry-trace-count-assertion（r4998357099） | 未开始 |
-| TUR5 | ragas fallback `add(None)` 移到成功后 + 单测 | §4/TUR5 验收；替身抛错不计 calls | f-ragas-embed-query-fallback-counts-before-call（r4998357147） | 未开始 |
-| TUR6 | 台账头部编号 36→38 勘误 | L1 与正文/全仓引用一致 | f-followups-header-spec-number（r4998357107） | 未开始 |
-| TUR7 | 38 号冻结记录勘误行 + §6 checklist 按 TUR 收口实测勾选 | §4/TUR7 验收；对齐 34/36 号风格 | f-frozen-spec-checklist-unchecked（r4998357117） | 未开始 |
-| TUR8 | `token_usage.py` 导出共享符号，两处副本收敛 | §4/TUR8 验收；同源单测绿 | f-trace-service-duplicate-token-helpers（r4998357125） | 未开始 |
-| TUR9 | base_mode_router 未用 import 清理 | 仅 `TokenUsage`；全量回归绿 | f-base-mode-router-unused-import（r4998357136） | 未开始 |
-| TUR10 | 收口：全量禁网回归 + 红线 + 前端全套 + PR #100 描述修正与线程回执 | §5 验收门全绿；PR 描述与事实一致 | —（PR 级动作） | 未开始 |
+| TUR0 | TUS6 前端补齐：`normalizeTokenSummary` + `TokenUsageSection` + 两详情页接入 + fake seed + 前端测试 | §4/TUR0 验收；前端三件套与 Playwright 全绿 | f-tus6-frontend-missing（r4998357053） | **已完成**（2026-12-21：typecheck / lint 0 error、vitest 297 passed、build 成功、Playwright 33 passed 含 4 新增用例；两详情页汇总数字与 seed JSONL 经真实 `stage_tokens()` 核对一致） |
+| TUR1 | rerank internal fallback 不计失败调用 + 单测 | §4/TUR1 验收；全量回归绿 | f-reranker-internal-fallback-counts-failed-call（r4998357063） | **已完成**（2026-12-21：`last_llm_responded` 区分两路径；范围内 53 passed，异常路径无 token_usage / 解析失败照常计数均有单测锁定） |
+| TUR2 | CompositeEvaluator 聚合子级 judge 用量 + 单测 | §4/TUR2 验收；composite+ragas 用例断言 judge 桶非空 | f-composite-judge-usage-lost（r4998357078） | **已完成**（2026-12-21：`last_judge_usage` 聚合 property；范围内 101 passed，judge 桶非空端到端用例锁定） |
+| TUR3 | mode router 解析失败保留 usage + 单测 | §4/TUR3 验收；answers 非法 + usage 合法仍记账 | f-mode-router-usage-lost-on-invalid-answers（r4998357084） | **已完成**（2026-12-21：`ModeRouterError.usage` 携带 + `_answers` except 记账；范围内 65 passed，engine 侧零改动自动生效） |
+| TUR4 | TUS7 重试断言修正（按成功 trace 过滤） | §4/TUR4 验收；重试分支触发时断言通过 | f-tus7-retry-trace-count-assertion（r4998357099） | **已完成**（2026-12-21：按成功 attempt `trace_id` 过滤成功 trace 再断言；collect 4 例无错；未真实重跑门控（D4），由下次门控回归自然覆盖） |
+| TUR5 | ragas fallback `add(None)` 移到成功后 + 单测 | §4/TUR5 验收；替身抛错不计 calls | f-ragas-embed-query-fallback-counts-before-call（r4998357147） | **已完成**（2026-12-21：`add(None)` 移到 `embed_one` 成功返回后；范围内 72 passed，替身抛错零计数 + 成功计 calls 两用例锁定） |
+| TUR6 | 台账头部编号 36→38 勘误 | L1 与正文/全仓引用一致 | f-followups-header-spec-number（r4998357107） | **已完成**（2026-12-21，parent 直接执行） |
+| TUR7 | 38 号冻结记录勘误行 + §6 checklist 按 TUR 收口实测勾选 | §4/TUR7 验收；对齐 34/36 号风格 | f-frozen-spec-checklist-unchecked（r4998357117） | **已完成**（2026-12-21：勘误行落冻结记录头；§6 九项按实测逐项勾选附证据，任务表历史行未改写） |
+| TUR8 | `token_usage.py` 导出共享符号，两处副本收敛 | §4/TUR8 验收；同源单测绿 | f-trace-service-duplicate-token-helpers（r4998357125） | **已完成**（2026-12-21：公开名 `TOKEN_KEYS` / `token_int` 入 `__all__`，trace_service / ragas_evaluator 改 import；范围内 106 passed 含 3 例同源断言；集成时顺手收敛 composite_evaluator 第四份 `_JUDGE_TOKEN_KEYS`） |
+| TUR9 | base_mode_router 未用 import 清理 | 仅 `TokenUsage`；全量回归绿 | f-base-mode-router-unused-import（r4998357136） | **已完成**（2026-12-21：与 TUR3 同 worker 执行；修复后 `normalize_usage` 在 except 分支实际使用故保留，ruff F401 零告警，取舍理由见报告） |
+| TUR10 | 收口：全量禁网回归 + 红线 + 前端全套 + PR #100 描述修正与线程回执 | §5 验收门全绿；PR 描述与事实一致 | —（PR 级动作） | **部分完成**（2026-12-21：全量禁网 4469 passed / 48 skipped / 1 xfailed / 0 failed、红线 0 违规、前端三件套全绿 + TUR0 的 build / Playwright 33 passed 证据；PR #100 描述修正与线程回执待用户授权执行） |
 
 ## 7 验收清单
 
-- [ ] TUR0：两个 Trace 详情页渲染 token 汇总区块，数字与 trace JSONL 阶段 details 一致（Playwright 断言）。
-- [ ] TUR1/TUR5：失败调用不计 `calls`、已收到响应的解析失败照常计入——38 号 §3.2 两种口径均有单测锁定。
-- [ ] TUR2：composite+ragas 组合下 `EvalReport.token_usage.judge` 非空。
-- [ ] TUR3：mode router 解析失败仍记 `mode_routing.token_usage`。
-- [ ] TUR4：门控冒烟测试重试分支触发时断言通过。
-- [ ] TUR6/TUR7：编号引用全仓一致（36→38）；38 号冻结记录勘误行落地；§6 按实测勾选。
-- [ ] TUR8：token 键元组与取值函数单一来源，三处同源单测绿。
-- [ ] TUR9：无未用 import。
-- [ ] 全量禁网 `pytest tests -q` 全绿、`check_redlines.py` 0 违规、前端三件套 + e2e 全绿。
-- [ ] PR #100 描述修正并逐线程回执处置结论。
+- [x] TUR0：两个 Trace 详情页渲染 token 汇总区块，数字与 trace JSONL 阶段 details 一致（Playwright 断言）。（2026-12-21 实测：Playwright 33 passed，逐行/小计与真实 `stage_tokens()` 核对一致；无 token 数据 seed 区块不渲染）
+- [x] TUR1/TUR5：失败调用不计 `calls`、已收到响应的解析失败照常计入——38 号 §3.2 两种口径均有单测锁定。（TUR1 三口径用例 + TUR5 替身抛错零计数/成功计 calls）
+- [x] TUR2：composite+ragas 组合下 `EvalReport.token_usage.judge` 非空。（端到端 fake 用例锁定）
+- [x] TUR3：mode router 解析失败仍记 `mode_routing.token_usage`。（router 级 `last_usage` 保留断言 + `engine._route` 既有记账路径零改动）
+- [x] TUR4：门控冒烟测试重试分支触发时断言通过。（按成功 attempt `trace_id` 过滤；未真实重跑，D4）
+- [x] TUR6/TUR7：编号引用全仓一致（36→38）；38 号冻结记录勘误行落地；§6 按实测勾选。
+- [x] TUR8：token 键元组与取值函数单一来源，三处同源单测绿。（公开名 `TOKEN_KEYS` / `token_int`；`is` 同源断言 3 例；composite 第四份一并收敛）
+- [x] TUR9：无未用 import。（修复后 `normalize_usage` 实际使用故保留，ruff F401 零告警）
+- [x] 全量禁网 `pytest tests -q` 全绿、`check_redlines.py` 0 违规、前端三件套 + e2e 全绿。（2026-12-21：4469 passed / 48 skipped / 1 xfailed / 0 failed；红线 0 违规；typecheck / lint 0 error、vitest 297 passed、build 成功、Playwright 33 passed）
+- [ ] PR #100 描述修正并逐线程回执处置结论。（**待用户授权**：对外写操作，收口时逐次确认）
 
 ## 8 回写清单（收口时执行）
 
-- [ ] [MOC.md](../MOC.md)：本规格冻结时分区索引与谱系表状态回填（立项行已建）。
-- [ ] [38_TOKEN_USAGE_STATS_SPEC_frozen.md](../frozen/38_TOKEN_USAGE_STATS_SPEC_frozen.md)：TUR7 勘误行与 §6 勾选（唯一允许的冻结规格回写，按 D3 最小化）。
-- [ ] [token-usage-stats-followups_backlog.md](../backlog/token-usage-stats-followups_backlog.md)：TUR6 编号勘误。
-- [ ] PR #100 描述与 review 线程回执。
+- [x] [MOC.md](../MOC.md)：本规格冻结时分区索引与谱系表状态回填（立项行已建；2026-12-21 本地收口状态已回填）。
+- [x] [38_TOKEN_USAGE_STATS_SPEC_frozen.md](../frozen/38_TOKEN_USAGE_STATS_SPEC_frozen.md)：TUR7 勘误行与 §6 勾选（唯一允许的冻结规格回写，按 D3 最小化；任务表历史行未改写）。
+- [x] [token-usage-stats-followups_backlog.md](../backlog/token-usage-stats-followups_backlog.md)：TUR6 编号勘误。
+- [ ] PR #100 描述与 review 线程回执。（待用户授权）
 - [ ] AGENTS.md：**不更新**（本规格冻结并构成某模块「编码前必读」契约时才按纪律新增条目；预计改 trace token 写入点者先读本规格的场景并入 38 号既有条目即可，届时在 38 号条目补注「review 修复见 TUR 规格」）。
 
 隐私注记：不适用——无新公开路由、无新增外发第三方边界（仅统计口径与 UI 汇总）。
