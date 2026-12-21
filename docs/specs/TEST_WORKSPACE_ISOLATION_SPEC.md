@@ -96,8 +96,10 @@
 | 编号 | 决策 | 当前状态 | 选项与建议 |
 |------|------|----------|-----------|
 | D1 | 总体治理路线 | **已裁决（2026-12-21，用户拍板：方案 A）** | **方案 A（已采纳）**：纯测试层点修 7 个文件 + 仓库写污染守卫，零生产代码改动，不新增 `RAG_DATA_ROOT`，不触碰 16 号 RA 规格契约。**方案 B（已否决）**：新增 `RAG_DATA_ROOT` 并在 `conftest.py` 全局兜底（需豁免 `api.static_dir: ./frontend/out` 且与 `RAG_PROJECT_ROOT` 优先级冲突） |
-| D2 | 仓库写污染守卫的启用策略 | 待裁决（TWI0 确认） | **方案 A（推荐）**：`tests/conftest.py` 提供由 CLI 选项 `--forbid-repo-writes` 或环境变量 `RAG_FORBID_REPO_WRITES=1` 启用的会话级写污染守卫，在 `.github/workflows/ci.yml` 的 `python` job 默认开启；本地主工作树默认不拦截并发进程（如本机运行中的 Web UI / sidecar）对 `data/` 的写入，干净 worktree 验收时显式开启。**方案 B**：`tests/conftest.py` 无条件默认开启（会话前后做 `data/` 与 `cache/` 快照差集，仅对本轮新增/变更报错）。B 本地兜底更强，但在主工作树边跑服务边跑 pytest 时可能偶发误报 |
-| D3 | `test_mcp_server.py` 子进程配置隔离方式 | 待裁决（TWI0 确认） | **方案 A（推荐）**：`_launch(tmp_path)` 在 `tmp_path / "config" / "settings.yaml"` 复制仓库的 `config/settings.yaml`，子进程注入 `RAG_PROJECT_ROOT=str(tmp_path)` 且 `cwd=str(tmp_path)`。完整保留 `test_tools_list_and_unknown_method` 随仓库 `agentic_search.enabled` 动态推导工具列表的既有契约，同时 `ensure_local_roots` 只在 `tmp_path/data/` 建目录。**方案 B**：写入固定 `agentic_search.enabled: false` 的最小配置——会改变用例对仓库真实配置的动态校验语义，不推荐 |
+| D2 | 仓库写污染守卫的启用策略 | **已裁决（2026-12-21，用户拍板：方案 A）** | **方案 A（已采纳）**：`tests/conftest.py` 提供由 CLI 选项 `--forbid-repo-writes` 或环境变量 `RAG_FORBID_REPO_WRITES=1` 启用的会话级写污染守卫，在 `.github/workflows/ci.yml` 的 `python` job 默认开启；本地主工作树默认不拦截并发进程（如本机运行中的 Web UI / sidecar）对 `data/` 的写入，干净 worktree 验收时显式开启。**方案 B（已否决）**：`tests/conftest.py` 无条件默认开启（会话前后做 `data/` 与 `cache/` 快照差集）——B 本地兜底更强，但在主工作树边跑服务边跑 pytest 时可能偶发误报 |
+| D3 | `test_mcp_server.py` 子进程配置隔离方式 | **已裁决（2026-12-21，用户拍板：方案 A）** | **方案 A（已采纳）**：`_launch(tmp_path)` 在 `tmp_path / "config" / "settings.yaml"` 复制仓库的 `config/settings.yaml`，子进程注入 `RAG_PROJECT_ROOT=str(tmp_path)` 且 `cwd=str(tmp_path)`。完整保留 `test_tools_list_and_unknown_method` 随仓库 `agentic_search.enabled` 动态推导工具列表的既有契约，同时 `ensure_local_roots` 只在 `tmp_path/data/` 建目录。**方案 B（已否决）**：写入固定 `agentic_search.enabled: false` 的最小配置——会改变用例对仓库真实配置的动态校验语义 |
+
+> 波次补充裁决（2026-12-21，用户拍板）：TWI4 与 TWI1–TWI3 触碰文件两两不相交（TWI4 只改 `tests/conftest.py` + 新增 `tests/_workspace_guard.py` 与 `tests/unit/test_workspace_isolation_guard.py`），经批准 TWI4 提前至与 TWI1–3 同波并行，规格 §5 的依赖顺序行据此按波次执行记录（TWI0 → {TWI1∥TWI2∥TWI3∥TWI4} → TWI5 → TWI6）。
 
 ---
 
@@ -221,7 +223,7 @@
 
 | 编号 | 任务 | 验收标准 | 状态 |
 |------|------|----------|------|
-| TWI0 | 前置裁决与基线：D2 / D3 裁决回填 §1.5；记录 7 个受影响测试文件基线通过数与干净 worktree 污染路径基线 | §1.5 全部决策已裁决；7 文件基线计数写入 §5.1 | 未开始 |
+| TWI0 | 前置裁决与基线：D2 / D3 裁决回填 §1.5；记录 7 个受影响测试文件基线通过数与干净 worktree 污染路径基线 | §1.5 全部决策已裁决；7 文件基线计数写入 §5.1 | 已完成（2026-12-21） |
 | TWI1 | 历史库写污染修复：`test_api_write.py`（`FakeIngestion` 注入 tmp `history`）与 `test_agentic_route_scoping.py`（显式 `FakeHistory([])`） | 两文件全绿、用例数不变；干净 worktree 运行后无 `data/db/ingestion_history.db` | 未开始 |
 | TWI2 | Chroma 与 cache 写污染修复：`test_evaluate_entry.py`（补 `RAG_PROJECT_ROOT=tmp_path`）与 `test_benchmark_runner.py`（补 `--out-dir`、`--config` 与 `RAG_PROJECT_ROOT=tmp_path`） | 两文件全绿、用例数不变；运行后无 `data/db/chroma/` 与 `cache/benchmarks/`，两文件串行无 Chroma 单例耦合错误 | 未开始 |
 | TWI3 | 白名单预建写污染修复：`test_mcp_server.py`（按 D3 方案 A 隔离 `RAG_PROJECT_ROOT`）、`test_start_api_entry.py`、`test_start_api_sidecar.py` | 三文件全绿、用例数不变；运行后无 `data/documents/` 与 `data/uploads/` | 未开始 |
@@ -233,13 +235,32 @@
 
 ### 5.1 进度备注
 
-> 待 TWI0 起逐任务回填实测数据、基线计数与回归记录；全部收口后按 `docs-governance` §2.4 冻结入 `docs/frozen/`。
+**TWI0 基线留档（2026-12-21，本规格立项 worktree `Switchyard-orf-wt`，HEAD `da2cdba`，无 `data/`、无 `cache/`）**：
+
+- 运行方式：CI 等价禁网参数（`NO_PROXY='*'` + `--disable-socket --allow-unix-socket --allow-hosts=127.0.0.1,localhost,::1`），7 个受影响文件单进程一次连续运行，exit 0 全绿（无 Chroma readonly 耦合崩溃；耦合崩溃仅在运行中途删除 `data/` 时复现，见 §1.2.1）。
+- 基线用例数（`--collect-only -q` 计数，与通过数一致）：
+
+| 测试文件 | 基线用例数 |
+|---|---:|
+| `tests/integration/test_api_write.py` | 55 |
+| `tests/unit/test_agentic_route_scoping.py` | 10 |
+| `tests/unit/test_evaluate_entry.py` | 14 |
+| `tests/unit/test_benchmark_runner.py` | 22 |
+| `tests/integration/test_mcp_server.py` | 7 |
+| `tests/unit/test_start_api_entry.py` | 9 |
+| `tests/unit/test_start_api_sidecar.py` | 18 |
+| **合计** | **135** |
+
+- 污染复现基线（与 §1.2.1 一致）：运行后仓库根新增 `data/db/ingestion_history.db`、`data/db/chroma/chroma.sqlite3`、`data/documents/`、`data/uploads/`、`cache/benchmarks/<run_id>/`（run_id `20261221-170516`；`-wal`/`-shm` 未留存，SQLite 正常关闭后已合并）。
+- 仓库注记：本机 `pytest -q`（`pyproject.toml` `addopts = "-q"`）的最终汇总计数行未在管道输出中出现，基线计数以 `--collect-only` 为准；worker 回归汇总一律 `| tee` 落盘后从日志取（本规格 TWI4+ 的守卫输出亦同）。
+
+> 后续任务逐条回填实测数据与回归记录；全部收口后按 `docs-governance` §2.4 冻结入 `docs/frozen/`。
 
 ---
 
 ## 6. 验收清单
 
-- [ ] D2 / D3 已裁决并回填 §1.5，7 个受影响测试文件基线计数已留档（§5.1）
+- [x] D2 / D3 已裁决并回填 §1.5，7 个受影响测试文件基线计数已留档（§5.1）
 - [ ] `test_api_write.py` 与 `test_agentic_route_scoping.py` 全绿且不再写出仓库 `data/db/ingestion_history.db`
 - [ ] `test_evaluate_entry.py` 与 `test_benchmark_runner.py` 全绿且不再写出仓库 `data/db/chroma/` 或 `cache/benchmarks/`
 - [ ] `test_mcp_server.py`、`test_start_api_entry.py` 与 `test_start_api_sidecar.py` 全绿且不再写出仓库 `data/documents/` 或 `data/uploads/`
