@@ -2,6 +2,12 @@
 
 # 图表分型提示词规格 (IMAGE_CAPTION_TYPE_PROMPTS_SPEC)
 
+> **📌 冻结记录**
+>
+> - 冻结时间：2026-12-21
+> - 完成概要：CTP0 立项门实测完成（88 图人工标注：判型准确率 93.2% 达标、专用类零混淆，但通用 caption 要素缺失率 0/17 推翻提案前提、同轮延迟比 61% 超门槛），D8 判定不通过、止于分析；CTP1–CTP4 实现已合入并经两轮 LMR 复验（9 条发现全 fix-now），`type_aware_prompts` 代码缺省与仓库配置均关闭、无行为回归；CTP5 / CTP6 不执行；40 题分型题集随绑定分析存档备重开复用。
+> - 遗留：重开规格须先修 `classify_max_tokens` 缺省值（16 在 reasoning 端点完全不可用，128 仅 43% 解析、256 达 90%）；可选收尾为 USAGE_GUIDE 补一行「实验性、默认关闭」说明（未做）。实测详情与题集见 [image-caption-type-ctp0_frozen.md](image-caption-type-ctp0_frozen.md)。
+
 > 版本：0.1 — 立项版（2026-12-20）：由提案审核后晋升，并入审核勘误 5 项（§1.4），提案 Q1–Q6 转为前置决策 D1–D8（§1.5）与 CTP0 立项门实测
 >
 > 起源与决策依据：由 backlog/image-caption-type-prompts_backlog.md 单文件晋升，原文见 git 历史。起源为会话讨论（2026-12-19，用户反馈 Captioner 对所有图片共用一条通用 prompt；非文件来源）；方向裁决（方案 B 两阶段「先判型、后分型 prompt」）由用户于 2026-12-19 做出。提案三问的答案并入 §1.3
@@ -226,7 +232,7 @@ ingestion:
 
 | 编号 | 任务 | 验收标准 | 状态 |
 |------|------|----------|------|
-| CTP0 | 立项门实测（一次性脚本，不进 `src/`；需用户授权真实图片外发与 Vision 费用）：① ≥ 40 张真实语料图片人工标注类型，用草拟判型 prompt 测准确率与混淆矩阵；② 用现有通用 prompt 抽样 caption，按类统计要素缺失率（table：无关键取值；chart：无方向或对比词；diagram：无节点对）；③ 判型调用 token / 延迟（含 reasoning 情况与 `max_tokens` 取值）；④ 构建分型题集（每类 ≥ 10 题，与 golden set、MRI0 题集不相交）；D1–D8 裁决回填 §1.5 | 实测表与题集落盘绑定分析 `docs/analysis/image-caption-type-ctp0.md`；按 D8 写明继续或止于分析 | 已完成（2026-12-21）：92 图下载 / 88 图人工标注（table 18、chart 2、diagram 56、other 12，用户逐张确认）；D8 ① 判型准确率 93.2%（✅，专用类零混淆，误判集中 other→diagram）、② 要素缺失率 0/17 = 0%（❌，通用 caption 要素齐全、提案前提在该 Vision 端点被推翻）、③ 同轮延迟比 61%（❌，对 MRI7 基线 33%）；`max_tokens` 敏感曲线：16/32/64 全不可用、128 仅 43% 解析、256 达 90%（R3 实锤）；分型题集 40 题落盘。**D8 判定不通过，止于分析**，详见绑定分析 §5 |
+| CTP0 | 立项门实测（一次性脚本，不进 `src/`；需用户授权真实图片外发与 Vision 费用）：① ≥ 40 张真实语料图片人工标注类型，用草拟判型 prompt 测准确率与混淆矩阵；② 用现有通用 prompt 抽样 caption，按类统计要素缺失率（table：无关键取值；chart：无方向或对比词；diagram：无节点对）；③ 判型调用 token / 延迟（含 reasoning 情况与 `max_tokens` 取值）；④ 构建分型题集（每类 ≥ 10 题，与 golden set、MRI0 题集不相交）；D1–D8 裁决回填 §1.5 | 实测表与题集落盘绑定分析（已随本规格冻结为 `frozen/image-caption-type-ctp0_frozen.md`）；按 D8 写明继续或止于分析 | 已完成（2026-12-21）：92 图下载 / 88 图人工标注（table 18、chart 2、diagram 56、other 12，用户逐张确认）；D8 ① 判型准确率 93.2%（✅，专用类零混淆，误判集中 other→diagram）、② 要素缺失率 0/17 = 0%（❌，通用 caption 要素齐全、提案前提在该 Vision 端点被推翻）、③ 同轮延迟比 61%（❌，对 MRI7 基线 33%）；`max_tokens` 敏感曲线：16/32/64 全不可用、128 仅 43% 解析、256 达 90%（R3 实锤）；分型题集 40 题落盘。**D8 判定不通过，止于分析**，详见绑定分析 §5 |
 | CTP1 | 配置节：`TypeAwarePromptsConfig` + 解析校验 + 白名单；`config/settings.yaml` 写入注释块（`enabled: false`） | §4 CTP1 用例全绿；整节缺失与 `enabled: false` 时 Settings 对象行为与基线一致 | 已完成（2026-12-20）：`test_ingestion_config.py` 新增 16 例全绿（文件 76 passed，含参数化 11 例 fail-fast），既有 Captioner 测试 42 例回归全绿；settings.yaml 注释块按 §3.6 外形写入 |
 | CTP2 | 判型阶段：判型 prompt 加载与兜底、调用与解析、`type_cache`、`image_types` metadata、trace 新键 | §4 CTP2 用例全绿；开关关闭时既有 Captioner 测试全绿且调用次数不变 | 已完成（2026-12-20）：新增 `tests/unit/test_image_captioner_type_aware.py` 38 例，验收 6 文件合计 86 passed；开关关闭时既有 Captioner 测试全绿且调用次数不变；`classifications_deduped` 缓存命中分支经一轮修复后全绿 |
 | CTP3 | 分型 prompt：三个模板文件、按类型选择、兜底链、构造参数注入、D5 失败语义 | §4 CTP3 用例全绿；注入格式与 MRI4 用例不变 | 已完成（2026-12-20）：三个分型模板文件落地（无 `#` 注释行）、按类型选择与兜底链、`type_prompts=` / `classify_prompt=` 注入、D5 失败语义；`test_image_captioner_inject.py` 9 例 MRI4 回归全绿 |
@@ -243,7 +249,7 @@ ingestion:
 >
 > 2026-12-20 LMR 复验（两轮）：实现 commit 拆分为 `[CTP1]`–`[CTP4]` 任务标签 commit 后按 LMR 流程审查。第一轮（run `20261220-174737`，4 单位全 LGTM，6 P2 + 3 P3）出 9 条发现（R-CTP1-01 / 02、R-CTP2-01 / 02 / 03、R-CTP3-01 / 02 / 03，其中 R-CTP4-01 与 R-CTP1-01 同源），用户裁决全部 fix-now（commit `cadf593` / `659e541`：type_aware_prompts falsy 值与 classify_prompt_path 类型校验、判型词边界解析、失败日志脱敏、判型失败缓存口径统一、`_image_type` 返回元组消除竞态、模板加载与 trace 键按开关门控）。第二轮复验（run `20261220-203243`，4 单位全 LGTM，1 P3）出 R-CTP2-04（判型枚举单一来源），fix-now 落地：`_TYPE_WORD_RE` 改由 `_IMAGE_TYPES` 生成。
 >
-> 2026-12-21 CTP0 补记：经用户授权执行真实下载 + Vision 实测（一次脚本，不进仓库）。88 图人工标注 + 判型实测：准确率 93.2% 达标但通用 caption 要素缺失率 0/17（提案前提被推翻）、同轮判型/描述延迟比 61% 超门槛，**D8 判定不通过，止于分析**；`classify_max_tokens` 缺省 16 在 reasoning 端点（`deepseek-v4.1-flash`）完全不可用，128 仅 43% 解析、256 达 90%（R3 实锤，若重开规格须先修缺省值）。CTP5 / CTP6 不执行；已合入实现保持默认关闭无回归；实测详情、混淆矩阵与 40 题分型题集见 [绑定分析](../analysis/image-caption-type-ctp0.md)。
+> 2026-12-21 CTP0 补记：经用户授权执行真实下载 + Vision 实测（一次脚本，不进仓库）。88 图人工标注 + 判型实测：准确率 93.2% 达标但通用 caption 要素缺失率 0/17（提案前提被推翻）、同轮判型/描述延迟比 61% 超门槛，**D8 判定不通过，止于分析**；`classify_max_tokens` 缺省 16 在 reasoning 端点（`deepseek-v4.1-flash`）完全不可用，128 仅 43% 解析、256 达 90%（R3 实锤，若重开规格须先修缺省值）。CTP5 / CTP6 不执行；已合入实现保持默认关闭无回归；实测详情、混淆矩阵与 40 题分型题集见 [绑定分析](image-caption-type-ctp0_frozen.md)。
 
 ## 6. 验收清单
 
@@ -258,7 +264,7 @@ ingestion:
 ## 7. 实现合入后的回写清单
 
 - **立项时（本次晋升完成）**：提案 `git mv` 为本文件；`docs/MOC.md` specs/ 分区登记本规格、backlog/ 分区移除提案、谱系表 CTP 行更新；`docs/backlog/README.md`「当前候选」移除提案。
-- **CTP0 时**：绑定分析 `docs/analysis/image-caption-type-ctp0.md` 新建并登记 MOC（本规格冻结时随之冻结为 `frozen/image-caption-type-ctp0_frozen.md`）。
+- **CTP0 时**：绑定分析新建并登记 MOC（已随本规格冻结为 [frozen/image-caption-type-ctp0_frozen.md](image-caption-type-ctp0_frozen.md)）。
 - **交付时**：`docs/reference/USAGE_GUIDE.md` 图片描述相关章节补分型开关、类型枚举、成本与存量重摄说明；`config/settings.yaml` 注释块；`src/ingestion/transform/image_captioner.py` 与 `src/core/settings.py` 的模块 / 类文档字符串。
 - **冻结时**：本规格移入 frozen/ 并分配编号；AGENTS.md 只在本规格对 Captioner 构成「编码前必读」契约时追加一行，不回填进度。
 

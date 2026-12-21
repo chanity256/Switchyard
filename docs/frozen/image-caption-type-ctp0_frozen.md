@@ -1,9 +1,9 @@
 <!-- 文档定位：CTP0 立项门实测报告 + 分型题集（IMAGE_CAPTION_TYPE_PROMPTS_SPEC §5 CTP0 交付物）。
-绑定型分析：只服务 IMAGE_CAPTION_TYPE_PROMPTS_SPEC；若该规格冻结，本文件随之冻结。 -->
+绑定型分析：只服务 IMAGE_CAPTION_TYPE_PROMPTS_SPEC，已于 2026-12-21 随该规格冻结（docs/frozen/36_IMAGE_CAPTION_TYPE_PROMPTS_SPEC_frozen.md）。 -->
 
 # 图表分型提示词立项门实测与分型题集（CTP0）
 
-版本：1.0（2026-12-21）｜起源：[IMAGE_CAPTION_TYPE_PROMPTS_SPEC.md](../specs/IMAGE_CAPTION_TYPE_PROMPTS_SPEC.md) §5 CTP0 / §1.5 D7、D8
+版本：1.0（2026-12-21）｜起源：[36_IMAGE_CAPTION_TYPE_PROMPTS_SPEC_frozen.md](36_IMAGE_CAPTION_TYPE_PROMPTS_SPEC_frozen.md) §5 CTP0 / §1.5 D7、D8
 
 实测方式：一次性脚本（不进仓库，结果保留于本文档）。图片抽样自真实语料 `data/documents/大模型应用学习路线拆解/` 的 29 个 Markdown 远程图片引用（94 个去重 URL，与 MRI0 同源语料），真实下载 + 真实 Vision 端点（`vision_llm` 配置的 OpenCode Go `deepseek-v4.1-flash`）。用户于 2026-12-21 逐次授权本次真实下载与 Vision 调用（沿用 MRI0/MRI7 授权方式）。
 
