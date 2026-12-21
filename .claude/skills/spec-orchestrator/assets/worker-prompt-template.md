@@ -1,10 +1,14 @@
 <!--
 Worker 提示词契约模板。parent 按 {{占位符}} 实例化后存入
-/tmp/spec-fleet/<run-id>/prompts/<TASK_ID>.txt,再经 rex send 以
-droid "$(cat <路径>)" 启动。方括号段按任务增删,其余为硬性契约,不得删。
+/tmp/spec-fleet/<run-id>/prompts/<TASK_ID>.txt,再经 rex send 以非交互
+droid exec --auto medium -f <路径> 启动
+(参数基线见 SKILL.md §5.1,模型用 droid 默认;需人工审批/插话的任务才退回交互式 droid 启动)。
+方括号段按任务增删,其余为硬性契约,不得删。
 -->
 
 你是 {{REPO_NAME}} 仓库的规格驱动开发 agent。开始工作前,先调用 {{SKILLS_TO_ACTIVATE}} 这些 skill,按它们的流程执行。
+
+运行模式:WORKER_MODE(spec-orchestrator 编排启动)。auto-builder 按 SKILL.md「Worker mode（编排模式）」执行:只做本任务,不 commit / 不回填规格 / 不跑 sync_spec / 不做门控询问;计划、Fix-Rounds、测试汇总与门控待办全部写入报告文件。
 
 任务规格:@{{SPEC_RELATIVE_PATH}}
 工作目录(git worktree):{{WORKTREE_PATH}},分支 {{BRANCH}}
