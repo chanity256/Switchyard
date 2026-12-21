@@ -7,6 +7,8 @@
 - 指标名冲突时以 ``{evaluator_name}.{metric}`` 前缀消歧（确定性）。
 - 单个 evaluator 异常隔离（降级），不阻断其余 evaluator，
   异常记录在 ``last_errors``（每次调用重置）。
+- 聚合含 ``last_judge_usage`` 属性成员（如 RagasEvaluator）的 judge 用量，
+  暴露同名 property 供 ``EvalRunner`` 统一读取（TUR2，D8 承诺路径）。
 """
 
 from __future__ import annotations
@@ -24,6 +26,9 @@ __all__ = ["CompositeEvaluator"]
 #: 并行执行线程数上限。
 _MAX_WORKERS = 4
 
+#: judge 用量键的固定输出顺序（对齐归一契约；其余键按首现顺序追加在后）。
+_JUDGE_TOKEN_KEYS = ("prompt_tokens", "completion_tokens", "total_tokens")
+
 
 class CompositeEvaluator(BaseEvaluator):
     """组合评估器：多后端并行执行，metrics 合并汇总。"""
@@ -37,6 +42,8 @@ class CompositeEvaluator(BaseEvaluator):
         self.evaluators = evaluators
         #: 最近一次 evaluate 中各 evaluator 的异常（name -> error msg），逐次重置。
         self.last_errors: dict[str, str] = {}
+        #: 最近一次 evaluate 中各成员 judge 用量合计（TUR2），逐次重置。
+        self._last_judge_usage: dict[str, int] | None = None
 
     @classmethod
     def from_settings(cls, settings: Settings) -> "CompositeEvaluator":
@@ -46,6 +53,17 @@ class CompositeEvaluator(BaseEvaluator):
     @property
     def name(self) -> str:
         return "composite"
+
+    @property
+    def last_judge_usage(self) -> dict[str, int] | None:
+        """最近一次 :meth:`evaluate` 各成员 judge 用量合计（TUR2，D8）。
+
+        对含 ``last_judge_usage`` 属性的成员（如 RagasEvaluator）逐键求和；
+        本轮失败成员不计（与 metrics 合并口径一致），无任何成员上报时为
+        ``None``。实例状态，与精排 ``last_token_usage`` / 路由 ``last_usage``
+        同先例（并发串线为台账 FU7 观察点，不在此处理）。
+        """
+        return self._last_judge_usage
 
     def evaluate(
         self,
@@ -58,6 +76,7 @@ class CompositeEvaluator(BaseEvaluator):
         **kwargs: Any,
     ) -> dict[str, float]:
         self.last_errors = {}
+        self._last_judge_usage = None
         per_evaluator: dict[str, list[str]] = {}
         all_metrics: list[tuple[str, dict[str, Any]]] = []
 
@@ -89,6 +108,28 @@ class CompositeEvaluator(BaseEvaluator):
             assert metrics is not None
             per_evaluator[name] = sorted(metrics)
             all_metrics.append((name, metrics))
+
+        # judge 用量聚合（TUR2，D8）：并行执行已在 pool.map 处同步收齐，此刻
+        # 读取各成员的 last_judge_usage 是安全的；失败成员本轮不计。
+        judge_sums: dict[str, int] = {}
+        for evaluator in self.evaluators:
+            if evaluator.name in self.last_errors:
+                continue
+            usage = getattr(evaluator, "last_judge_usage", None)
+            if not usage:
+                continue
+            for key, value in usage.items():
+                try:
+                    judge_sums[key] = judge_sums.get(key, 0) + int(value)
+                except (TypeError, ValueError):
+                    continue
+        ordered_judge: dict[str, int] = {
+            key: judge_sums[key] for key in _JUDGE_TOKEN_KEYS if key in judge_sums
+        }
+        for key, value in judge_sums.items():
+            if key not in ordered_judge:
+                ordered_judge[key] = value
+        self._last_judge_usage = ordered_judge or None
 
         if trace is not None:
             trace.record_stage(
