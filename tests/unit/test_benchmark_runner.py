@@ -546,9 +546,14 @@ class TestRunBenchmark:
 class TestCliGating:
     def test_refuses_without_gate_or_dry_run(self, monkeypatch, tmp_path):
         monkeypatch.delenv("RAG_BENCHMARK_LIVE", raising=False)
+        # 隔离：--dry-run 仍会经 PageSpanMapper 打开 Chroma，锚定到 tmp_path；
+        # --out-dir 防止快照写出仓库 cache/benchmarks/。
+        monkeypatch.setenv("RAG_PROJECT_ROOT", str(tmp_path))
         suite = _suite_file(tmp_path, [])
         code = bench.main([
-            "--suite", f"S={suite}", "--collection", "S=lb_x", "--dry-run",
+            "--suite", f"S={suite}", "--collection", "S=lb_x",
+            "--config", str(REPO_ROOT / "config" / "settings.yaml"),
+            "--out-dir", str(tmp_path / "out"), "--dry-run",
         ])
         assert code == 0  # --dry-run 放行
 
