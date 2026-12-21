@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { normalizeOverview, normalizeTraceDetail, normalizeTracePage } from "./normalize";
+import { normalizeOverview, normalizeTokenSummary, normalizeTraceDetail, normalizeTracePage } from "./normalize";
 
 describe("normalizeTracePage", () => {
   it("fills defaults for a sparse payload", () => {
@@ -38,6 +38,56 @@ describe("normalizeTraceDetail", () => {
     const trace = normalizeTraceDetail({ trace_id: "t", total_elapsed_ms: "fast", stages: "nope" });
     expect(trace.total_elapsed_ms).toBeNull();
     expect(trace.stages).toEqual([]);
+  });
+});
+
+describe("normalizeTokenSummary", () => {
+  it("returns null for older backends that omit the field", () => {
+    expect(normalizeTokenSummary(undefined)).toBeNull();
+    expect(normalizeTokenSummary(null)).toBeNull();
+    expect(normalizeTokenSummary("nope")).toBeNull();
+    expect(normalizeTraceDetail({ trace_id: "legacy" }).token_summary).toBeNull();
+  });
+
+  it("returns null when no row survives normalization", () => {
+    expect(normalizeTokenSummary({ rows: "nope", totals: {} })).toBeNull();
+    expect(normalizeTokenSummary({ rows: [{ stage: "rerank", category: "unknown" }], totals: {} })).toBeNull();
+    expect(normalizeTokenSummary({ rows: [] })).toBeNull();
+  });
+
+  it("normalizes rows and per-category totals of a three-category payload", () => {
+    const summary = normalizeTokenSummary({
+      rows: [
+        { stage: "rerank", method: "llm", category: "llm", calls: 1, prompt_tokens: 210, completion_tokens: 12, total_tokens: 222 },
+        { stage: "embedding", method: "dense_encoder", category: "embedding", calls: 2, prompt_tokens: 96, total_tokens: 96 },
+        { stage: "agentic_search", method: null, category: "sidecar_llm", calls: 3, total_tokens: 2700 },
+        { stage: "bad", category: 42 },
+      ],
+      totals: {
+        llm: { calls: 1, prompt_tokens: 210, completion_tokens: 12, total_tokens: 222 },
+        embedding: { calls: 2, prompt_tokens: 96, total_tokens: 96 },
+        sidecar_llm: { calls: 3, total_tokens: 2700 },
+      },
+    });
+    expect(summary).not.toBeNull();
+    expect(summary!.rows).toEqual([
+      { stage: "rerank", method: "llm", category: "llm", calls: 1, prompt_tokens: 210, completion_tokens: 12, total_tokens: 222 },
+      { stage: "embedding", method: "dense_encoder", category: "embedding", calls: 2, prompt_tokens: 96, completion_tokens: null, total_tokens: 96 },
+      { stage: "agentic_search", method: null, category: "sidecar_llm", calls: 3, prompt_tokens: null, completion_tokens: null, total_tokens: 2700 },
+    ]);
+    expect(summary!.totals).toEqual({
+      llm: { calls: 1, prompt_tokens: 210, completion_tokens: 12, total_tokens: 222 },
+      embedding: { calls: 2, prompt_tokens: 96, total_tokens: 96 },
+      sidecar_llm: { calls: 3, total_tokens: 2700 },
+    });
+  });
+
+  it("survives a malformed totals bucket", () => {
+    const summary = normalizeTokenSummary({
+      rows: [{ stage: "rerank", category: "llm", calls: 1 }],
+      totals: { llm: "fast" },
+    });
+    expect(summary?.totals).toEqual({});
   });
 });
 

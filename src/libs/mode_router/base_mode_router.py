@@ -12,6 +12,7 @@ import abc
 from typing import Any
 
 from core.chat.retriever import RoutingDecision
+from core.trace.token_usage import TokenUsage, normalize_usage
 from libs.mode_router.routing_question import DEFAULT_WORDING
 
 __all__ = ["ROUTER_ERROR_REASONS", "ModeRouterError", "BaseModeRouter"]
@@ -20,13 +21,19 @@ ROUTER_ERROR_REASONS = ("timeout", "unreachable", "invalid_output", "low_confide
 
 
 class ModeRouterError(Exception):
-    """决策失败；``reason`` ∈ :data:`ROUTER_ERROR_REASONS`。"""
+    """决策失败；``reason`` ∈ :data:`ROUTER_ERROR_REASONS`。
 
-    def __init__(self, reason: str, message: str) -> None:
+    ``usage``（TUR3）：后端已收到响应并提取到原始 usage、但答案校验失败时
+    挂在异常上（``dict | None``）——token 已花掉，调用方据此照常记账
+    （38 号 §3.2）。传输失败、非 JSON 等未拿到 usage 的路径为 ``None``。
+    """
+
+    def __init__(self, reason: str, message: str, usage: dict[str, Any] | None = None) -> None:
         if reason not in ROUTER_ERROR_REASONS:
             raise ValueError(f"unknown ModeRouterError reason: {reason!r}")
         super().__init__(message)
         self.reason = reason
+        self.usage = usage
 
 
 def _is_number(value: Any) -> bool:
@@ -55,6 +62,9 @@ class BaseModeRouter(abc.ABC):
         self.wording_lang = wording_lang
         #: 最近一次 decide 的输入 token 数（后端返回 usage 时），供 MR3 trace 使用。
         self.last_input_tokens: int | None = None
+        #: 最近一次 decide 的归一用量（后端返回 usage 时，TUS2 / §3.3）；与
+        #: ``last_input_tokens`` 同时机赋值与重置，供引擎写 ``mode_routing.token_usage``。
+        self.last_usage: TokenUsage | None = None
         #: 后端标识（trace ``mode_routing.backend`` 用）；子类以**类属性**覆写
         #:（如 ``CloudflareWorkersAIRouter.backend_name``），此处取类属性而非写死
         #: 实例属性——否则实例属性会遮蔽子类类属性，真实后端在 trace 里全记 ``unknown``。
@@ -76,7 +86,20 @@ class BaseModeRouter(abc.ABC):
         if not candidates:
             raise ModeRouterError("invalid_output", "candidate set is empty")
         self.last_input_tokens = None
-        answer = self._answers(query, tuple(candidates))
+        self.last_usage = None
+        try:
+            answer = self._answers(query, tuple(candidates))
+        except ModeRouterError as exc:
+            # TUR3：拿到响应但解析失败的调用照常记账（38 号 §3.2——token 已花掉）。
+            # 后端把原始 usage 挂在 ModeRouterError.usage 上，这里与成功路径同口径
+            # 赋 last_input_tokens / last_usage，供 engine._route except 分支读取。
+            usage = exc.usage
+            if isinstance(usage, dict):
+                tokens = usage.get("input_tokens")
+                if isinstance(tokens, int) and not isinstance(tokens, bool):
+                    self.last_input_tokens = tokens
+                self.last_usage = normalize_usage(usage)
+            raise
 
         choice = answer.get("choice")
         if choice not in candidates:

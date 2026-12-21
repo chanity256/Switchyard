@@ -26,6 +26,7 @@ import time
 from typing import Sequence
 
 from core.settings import Settings
+from core.trace.token_usage import UsageAccumulator
 from core.trace.trace_context import TraceContext
 from core.types import RetrievalResult
 from libs.reranker import BaseReranker, RerankCandidate, RerankerFactory
@@ -134,6 +135,15 @@ class Reranker:
                 )
             )
         elapsed_ms = round((time.perf_counter() - started) * 1000, 3)
+        # 失败的调用不计入 calls（38 号 §3.2）：internal fallback 时仅当后端已收到
+        # LLM 响应（如解析失败，token 已花掉）才读用量；LLM 调用本身失败（无响应）
+        # 不写 token_usage，与 _fallback 异常路径口径一致。
+        if internal_fallback and not bool(
+            getattr(self._backend, "last_llm_responded", False)
+        ):
+            token_usage = None
+        else:
+            token_usage = self._backend_token_usage()
         self._record(
             trace,
             len(candidates_in),
@@ -142,6 +152,7 @@ class Reranker:
             elapsed_ms=elapsed_ms,
             before=candidates_in,
             after=out,
+            token_usage=token_usage,
         )
         if self.last_fallback:
             self._logger.warning(
@@ -185,6 +196,23 @@ class Reranker:
         )
         return list(results)
 
+    def _backend_token_usage(self) -> dict[str, int] | None:
+        """读取 LLM 精排后端本次调用的归一用量（TUS2/G1）。
+
+        仅后端暴露 ``last_token_usage``（如 ``LLMReranker``）时返回 UsageAccumulator
+        形态（调用成功即计数；provider 未返回 usage 时只出 calls 两键，D6）；
+        cross-encoder 等非 LLM 后端没有该属性，返回 None 不写键。仅在
+        ``backend.rerank`` 成功返回后的路径调用（失败/空候选路径不读，避免带上
+        上一次调用的残留状态）；internal fallback 下由调用方先确认后端已收到
+        LLM 响应（``last_llm_responded``，解析失败路径）才调用——LLM 调用本身
+        失败（无响应）不计入 calls（38 号 §3.2）。
+        """
+        if not hasattr(self._backend, "last_token_usage"):
+            return None
+        accumulator = UsageAccumulator()
+        accumulator.add(getattr(self._backend, "last_token_usage", None))
+        return accumulator.to_details()
+
     def _record(
         self,
         trace: TraceContext | None,
@@ -196,6 +224,7 @@ class Reranker:
         elapsed_ms: float = 0.0,
         before: Sequence[RetrievalResult] | None = None,
         after: Sequence[RetrievalResult] | None = None,
+        token_usage: dict[str, int] | None = None,
     ) -> None:
         if trace is None:
             return
@@ -218,4 +247,6 @@ class Reranker:
                 {"chunk_id": item.chunk_id, "score": float(item.score)}
                 for item in list(after)[:8]
             ]
+        if token_usage is not None:
+            details["token_usage"] = token_usage
         trace.record_stage("rerank", method="reranker", details=details)

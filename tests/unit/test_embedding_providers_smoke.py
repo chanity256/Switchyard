@@ -334,3 +334,48 @@ def test_response_reordered_by_index(tmp_path, registered):
     emb = registered.create(settings, transport=transport)
     vecs = emb.embed(["a", "b"])
     assert vecs == [[0.1, 0.2], [0.3, 0.4]]
+
+
+# ---------------------------------------------------------------------------
+# embed_with_usage（TUS1）：解析响应 usage（Azure 继承 OpenAI 实现）
+# ---------------------------------------------------------------------------
+
+
+def test_openai_embed_with_usage_parses_usage(tmp_path, registered):
+    # _ok_response 自带 usage {"prompt_tokens": 5, "total_tokens": 5}
+    transport = _FakeTransport(_ok_response([[0.1, 0.2]]))
+    settings = _settings(tmp_path, provider="openai", model="text-embedding-3-small", api_key="sk-test")
+    emb = registered.create(settings, transport=transport)
+    result = emb.embed_with_usage(["hello"])
+    assert result.vectors == [[0.1, 0.2]]
+    assert result.usage == {"prompt_tokens": 5, "total_tokens": 5}
+
+
+def test_openai_embed_with_usage_none_when_usage_absent(tmp_path, registered):
+    transport = _FakeTransport({"model": "text-embedding-3-small", "data": [{"index": 0, "embedding": [0.1]}]})
+    settings = _settings(tmp_path, provider="openai", model="text-embedding-3-small")
+    emb = registered.create(settings, transport=transport)
+    result = emb.embed_with_usage(["hello"])
+    assert result.vectors == [[0.1]]
+    assert result.usage is None
+
+
+def test_openai_embed_return_value_unchanged_when_usage_present(tmp_path, registered):
+    transport = _FakeTransport(_ok_response([[0.1, 0.2]]))
+    settings = _settings(tmp_path, provider="openai", model="text-embedding-3-small", api_key="sk-test")
+    emb = registered.create(settings, transport=transport)
+    # embed() 委托 embed_with_usage 后契约不变：只返回向量列表
+    assert emb.embed(["hello"]) == [[0.1, 0.2]]
+
+
+def test_azure_embed_with_usage_inherits_openai_parsing(tmp_path, registered):
+    settings = _settings(
+        tmp_path, provider="azure",
+        azure_endpoint="https://example.openai.azure.com",
+        api_key="az-key", api_version="2024-10-01-preview",
+    )
+    transport = _FakeTransport(_ok_response([[0.1]]))
+    emb = registered.create(settings, transport=transport)
+    result = emb.embed_with_usage(["hello"])
+    assert result.vectors == [[0.1]]
+    assert result.usage == {"prompt_tokens": 5, "total_tokens": 5}

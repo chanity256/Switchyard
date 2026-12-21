@@ -29,14 +29,38 @@ from __future__ import annotations
 
 import importlib.util
 import math
+from collections.abc import Mapping
 from typing import Any, Callable, Sequence
 
+from core.trace.token_usage import TOKEN_KEYS, TokenUsage, UsageAccumulator
 from core.trace.trace_context import TraceContext
 from libs.evaluator.base_evaluator import BaseEvaluator
 
 __all__ = ["RAGAS_INSTALL_HINT", "RagasEvaluator", "is_ragas_available"]
 
 RAGAS_INSTALL_HINT = 'pip install -e ".[eval]"'
+
+#: 累加器 details 合并时的键序（对齐 token_usage 归一契约，TUS4）。
+_USAGE_DETAILS_KEY_ORDER = (
+    "calls",
+    "calls_with_usage",
+    "prompt_tokens",
+    "completion_tokens",
+    "total_tokens",
+)
+
+
+def _merge_judge_details(accumulators: list[UsageAccumulator]) -> dict[str, int] | None:
+    """合并多个 judge 累加器的 details；全部无调用时返回 ``None``（D6 不出键）。"""
+    details_list = [d for d in (acc.to_details() for acc in accumulators) if d]
+    if not details_list:
+        return None
+    merged: dict[str, int] = {}
+    for key in _USAGE_DETAILS_KEY_ORDER:
+        values = [d[key] for d in details_list if key in d]
+        if values:
+            merged[key] = sum(values)
+    return merged
 
 
 def is_ragas_available() -> bool:
@@ -135,10 +159,19 @@ class RagasEvaluator(BaseEvaluator):
         self._using_default_metrics = metrics_fn is None
         self._metrics_fn = metrics_fn or _default_metrics_fn
         self._evaluate_fn = evaluate_fn or _default_evaluate_fn
+        # judge 用量（TUS4，D8）：最近一次 evaluate 的 judge LLM+Embedding 归一
+        # 合计；失败或未挂载累加器时为 None。实例状态，与精排 last_token_usage
+        # 同先例（R3）；EvalRunner 逐题读取后写入 QueryEvalResult.token_usage.judge。
+        self._last_judge_usage: TokenUsage | None = None
 
     @property
     def name(self) -> str:
         return "ragas"
+
+    @property
+    def last_judge_usage(self) -> TokenUsage | None:
+        """最近一次 :meth:`evaluate` 的 judge 用量（归一 TokenUsage，TUS4）。"""
+        return self._last_judge_usage
 
     def evaluate(
         self,
@@ -219,19 +252,52 @@ class RagasEvaluator(BaseEvaluator):
         if self._embeddings is not None:
             eval_kwargs["embeddings"] = self._embeddings
 
-        raw = self._evaluate_fn(**eval_kwargs) or {}
-        metrics = self._extract_metrics(raw)
+        # judge 用量累加（TUS4，G4/D8）：每题新建累加器，经 set_usage_accumulator
+        # 钩子挂到桥接适配器（duck-typing：fake/注入对象无钩子时零影响）；适配器
+        # 内部经 asyncio.to_thread 并发调用，累加器自身加锁。结束后复位并合并。
+        judge_accumulators: list[UsageAccumulator] = []
+        tracked_adapters: list[Any] = []
+        for judge in (self._llm, self._embeddings):
+            if judge is not None and callable(getattr(judge, "set_usage_accumulator", None)):
+                accumulator = UsageAccumulator()
+                judge.set_usage_accumulator(accumulator)  # type: ignore[attr-defined]
+                judge_accumulators.append(accumulator)
+                tracked_adapters.append(judge)
+
+        self._last_judge_usage = None
+        try:
+            raw = self._evaluate_fn(**eval_kwargs) or {}
+            metrics = self._extract_metrics(raw)
+            judge_details = _merge_judge_details(judge_accumulators)
+            if judge_details is not None:
+                self._last_judge_usage = {
+                    key: judge_details[key] for key in TOKEN_KEYS if key in judge_details
+                }
+        finally:
+            for adapter in tracked_adapters:
+                adapter.set_usage_accumulator(None)  # type: ignore[attr-defined]
 
         if trace is not None:
+            details: dict[str, Any] = {
+                "metrics": sorted(metrics),
+                "contexts": len(considered_contexts),
+                "has_llm": self._llm is not None,
+                "has_reference": has_reference,
+            }
+            # token_usage（D8）：generation 由运行器经 kwargs 传入；judge 为本题
+            # judge LLM+Embedding 累加合计。只增键；两侧皆无值时整键不写（D6）。
+            token_usage: dict[str, Any] = {}
+            generation_usage = kwargs.get("generation_token_usage")
+            if isinstance(generation_usage, Mapping) and generation_usage:
+                token_usage["generation"] = dict(generation_usage)
+            if judge_details is not None:
+                token_usage["judge"] = dict(judge_details)
+            if token_usage:
+                details["token_usage"] = token_usage
             trace.record_stage(
                 "evaluation",
                 method="ragas_evaluator",
-                details={
-                    "metrics": sorted(metrics),
-                    "contexts": len(considered_contexts),
-                    "has_llm": self._llm is not None,
-                    "has_reference": has_reference,
-                },
+                details=details,
             )
         return metrics
 

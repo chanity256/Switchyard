@@ -809,3 +809,74 @@ def test_trace_total_elapsed_covers_generation_even_if_retriever_finishes_trace(
     trace = h.persisted[0]
     assert trace.total_elapsed_ms >= 60
     assert trace.stages[-1]["stage"] == "chat_generation"
+
+
+# ---------------------------------------------------------------------------
+# TUS2：chat_history / chat_rewrite 阶段 token_usage
+# ---------------------------------------------------------------------------
+
+
+class _UsageChatLLM(FakeLLM):
+    """chat()（相关性过滤 / 查询改写路径）返回带 usage 的响应。"""
+
+    def __init__(self, stream_plans=None, *, chat_usage=None, **kwargs):
+        super().__init__(stream_plans, **kwargs)
+        self._chat_usage = chat_usage
+
+    def chat(self, messages, *, trace=None, **kwargs):
+        prompt = messages[-1].content
+        self.chat_prompts.append(prompt)
+        reply = self.relevance if "Return the numbers" in prompt else self.rewrite
+        if isinstance(reply, Exception):
+            raise reply
+        return ChatResponse(content=reply, usage=self._chat_usage)
+
+
+def _run_two_turns(h):
+    sid = h.run("第一问")[0]["session_id"]
+    h.run("第二问", session_id=sid)
+    return h.persisted[0], h.persisted[1]
+
+
+def test_filter_and_rewrite_stages_record_token_usage(store):
+    h = Harness(
+        store,
+        llm=_UsageChatLLM(chat_usage={"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15}),
+    )
+    first, second = _run_two_turns(h)
+    # 首轮无历史：过滤与改写都未发起调用，不写 token_usage（D6）
+    assert "token_usage" not in first.get_stage("chat_history")
+    assert "token_usage" not in first.get_stage("chat_rewrite")
+    # 次轮有历史：过滤、改写各一次调用，calls 等于实际调用次数
+    expected = {
+        "calls": 1,
+        "calls_with_usage": 1,
+        "prompt_tokens": 10,
+        "completion_tokens": 5,
+        "total_tokens": 15,
+    }
+    assert second.get_stage("chat_history")["token_usage"] == expected
+    assert second.get_stage("chat_rewrite")["token_usage"] == expected
+
+
+def test_filter_and_rewrite_stages_count_calls_without_usage(store):
+    """fake 不返回 usage：既有键不变，token_usage 只写 calls / calls_with_usage（D6）。"""
+    h = Harness(store)
+    _, second = _run_two_turns(h)
+    history_stage = second.get_stage("chat_history")
+    rewrite_stage = second.get_stage("chat_rewrite")
+    assert history_stage["token_usage"] == {"calls": 1, "calls_with_usage": 0}
+    assert rewrite_stage["token_usage"] == {"calls": 1, "calls_with_usage": 0}
+    # 既有键仍在其原位置（token_usage 之前），逐字节不变
+    assert list(history_stage)[: 8 + 1] == [
+        "stage", "elapsed_ms", "messages_before", "messages_after_trim", "filter_enabled",
+        "filter_called", "filter_failed", "turns_dropped", "messages_after_filter",
+    ]
+    assert list(rewrite_stage)[:4] == ["stage", "elapsed_ms", "enabled", "called"]
+
+
+def test_filter_and_rewrite_disabled_stages_have_no_token_usage(store):
+    h = Harness(store, settings=ChatSettings(relevance_filter=False, query_rewrite=False))
+    _, second = _run_two_turns(h)
+    assert "token_usage" not in second.get_stage("chat_history")
+    assert "token_usage" not in second.get_stage("chat_rewrite")

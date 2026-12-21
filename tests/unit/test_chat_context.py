@@ -135,3 +135,62 @@ def test_custom_templates_and_kwargs():
     proc.filter_history(_history()[:2], "qq")
     assert llm.prompts[0].startswith("H=[1] User:") and llm.prompts[0].endswith("|Q=qq")
     assert llm.kwargs[0] == {"max_tokens": 16}
+
+
+# ---- usage 透传（TUS2）-------------------------------------------------------
+
+class UsageScriptedLLM(ScriptedLLM):
+    """chat 返回带 usage 的 ChatResponse（模拟 provider 返回用量）。"""
+
+    def __init__(self, reply: str | Exception = "", usage=None):
+        super().__init__(reply)
+        self._usage = usage
+
+    def chat(self, messages, *, trace=None, **kwargs):
+        self.prompts.append(messages[-1].content)
+        self.kwargs.append(kwargs)
+        if isinstance(self.reply, Exception):
+            raise self.reply
+        return ChatResponse(content=self.reply, usage=self._usage)
+
+
+def test_filter_outcome_carries_normalized_usage():
+    llm = UsageScriptedLLM("[1]", usage={"input_tokens": 10, "output_tokens": 2})
+    out = ContextProcessor(llm).filter_history(_history(), "它的公式是什么？")
+    assert out.called and out.responded and not out.failed
+    assert out.usage == {"prompt_tokens": 10, "completion_tokens": 2, "total_tokens": 12}
+
+
+def test_filter_parse_failure_still_records_usage():
+    """响应已拿到（token 已花掉），解析失败照常计入用量（§3.2）。"""
+    llm = UsageScriptedLLM("no idea", usage={"prompt_tokens": 7})
+    out = ContextProcessor(llm).filter_history(_history(), "q")
+    assert out.failed and out.responded and out.called
+    assert out.usage == {"prompt_tokens": 7}
+
+
+def test_filter_llm_exception_does_not_respond():
+    """异常路径（无响应）：不计入用量，responded=False。"""
+    out = ContextProcessor(ScriptedLLM(RuntimeError("boom"))).filter_history(_history(), "q")
+    assert out.failed and out.called
+    assert out.responded is False and out.usage is None
+
+
+def test_filter_empty_history_has_no_usage():
+    out = ContextProcessor(ScriptedLLM("[1]")).filter_history([], "q")
+    assert out.called is False and out.responded is False and out.usage is None
+
+
+def test_rewrite_outcome_carries_normalized_usage():
+    llm = UsageScriptedLLM(
+        "改写后的查询", usage={"prompt_tokens": 20, "completion_tokens": 4, "total_tokens": 24}
+    )
+    out = ContextProcessor(llm).rewrite_query("它的公式是什么？", _history()[:2])
+    assert out.rewritten and out.responded and not out.failed
+    assert out.usage == {"prompt_tokens": 20, "completion_tokens": 4, "total_tokens": 24}
+
+
+def test_rewrite_exception_does_not_respond():
+    out = ContextProcessor(ScriptedLLM(RuntimeError("down"))).rewrite_query("原句", _history())
+    assert out.failed and not out.rewritten
+    assert out.responded is False and out.usage is None

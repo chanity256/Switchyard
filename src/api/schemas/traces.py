@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from observability.dashboard.services.trace_service import TraceService
 
-__all__ = ["StageRecord", "StageTiming", "TraceDetail", "TraceSummary"]
+__all__ = ["StageRecord", "StageTiming", "TokenSummary", "TokenSummaryRow", "TraceDetail", "TraceSummary"]
 
 
 class StageRecord(BaseModel):
@@ -30,6 +30,33 @@ class StageRecord(BaseModel):
 class StageTiming(BaseModel):
     stage: str
     elapsed_ms: float
+
+
+class TokenSummaryRow(BaseModel):
+    """token 汇总单行：同阶段 + 同 method + 同类别的合并计数（TUS5 §3.4）。
+
+    token 键只在该行实际累加到时非空（如 ``sidecar_llm`` 类没有 prompt /
+    completion 拆分，序列化为 ``null``，前端显示 ``-``）。
+    """
+
+    stage: str
+    method: str | None = None
+    category: Literal["llm", "embedding", "sidecar_llm"]
+    calls: int
+    prompt_tokens: int | None = None
+    completion_tokens: int | None = None
+    total_tokens: int | None = None
+
+
+class TokenSummary(BaseModel):
+    """整条 trace 的 token 用量汇总（截断前基于完整记录计算，28 号 D2 口径）。
+
+    ``totals`` 按类别小计、不跨类合计（D3：三类计量口径不同）；token 键只在该
+    类别实际累加到时出现（对齐 D6「只出累加到的键」）。
+    """
+
+    rows: list[TokenSummaryRow] = Field(default_factory=list)
+    totals: dict[str, dict[str, int]] = Field(default_factory=dict)
 
 
 class TraceSummary(BaseModel):
@@ -90,3 +117,8 @@ class TraceDetail(TraceSummary):
     returned_stage_count: int = 0
     omitted_stage_count: int = 0
     timings: list[StageTiming] = Field(default_factory=list)
+    token_summary: TokenSummary | None = Field(
+        default=None,
+        description="Token usage summary computed from the full record before stage truncation; "
+        "null when the trace has no token data (TUS5)",
+    )

@@ -16,9 +16,12 @@ from core.chat.answer_generator import NOT_FOUND_MESSAGE
 from core.query_engine.hybrid_search import HybridSearchError
 from core.types import RetrievalResult
 from libs.evaluator.custom_evaluator import CustomEvaluator
+from observability.evaluation.composite_evaluator import CompositeEvaluator
 from observability.evaluation.eval_runner import (
+    EvalReport,
     EvalRunner,
     GoldenTestCase,
+    QueryEvalResult,
     load_golden_test_set,
 )
 
@@ -311,3 +314,250 @@ class TestExpectedAnswerParsing:
         )
         with pytest.raises(ValueError, match="expected_answer"):
             load_golden_test_set(path)
+
+
+# ---------------------------------------------------------------------------
+# TUS4（TOKEN_USAGE_STATS_SPEC D8）：token_usage 报告字段（只在有值时出键）
+# ---------------------------------------------------------------------------
+
+
+_GEN_USAGE = {"prompt_tokens": 10, "completion_tokens": 2, "total_tokens": 12}
+_JUDGE_USAGE = {"prompt_tokens": 6, "completion_tokens": 2, "total_tokens": 8}
+
+
+class _GenWithUsage:
+    """鸭子类型答案生成器：generate 后置 last_usage（模拟 AnswerGenerator TUS4 行为）。"""
+
+    def __init__(self, answer: str = "gen answer", usage: dict[str, int] | None = _GEN_USAGE):
+        self.answer = answer
+        self.usage = usage
+        self.last_usage: dict[str, int] | None = None
+
+    def select(self, results):
+        return list(results)
+
+    def generate(self, question, results, *, trace=None, **kwargs):
+        self.last_usage = dict(self.usage) if self.usage else None
+        return self.answer
+
+
+class _RagasLikeEvaluator(CustomEvaluator):
+    """CustomEvaluator + last_judge_usage 置位（模拟 RagasEvaluator TUS4 行为）。"""
+
+    def __init__(self, usage: dict[str, int] | None = _JUDGE_USAGE):
+        super().__init__()
+        self.usage = usage
+        self.last_judge_usage: dict[str, int] | None = None
+
+    def evaluate(self, query, retrieved_ids, golden_ids, *, top_k=None, trace=None, **kwargs):
+        self.last_judge_usage = dict(self.usage) if self.usage else None
+        return super().evaluate(query, retrieved_ids, golden_ids, top_k=top_k, trace=trace, **kwargs)
+
+
+class TestTokenUsageReporting:
+    def test_query_result_to_dict_without_usage_has_baseline_keys(self):
+        result = QueryEvalResult(
+            query="q", retrieved_ids=["a"], expected_chunk_ids=["a"], metrics={"hit_rate": 1.0}
+        )
+        data = result.to_dict()
+        assert set(data.keys()) == {"query", "retrieved_ids", "expected_chunk_ids", "metrics", "error"}
+
+    def test_query_result_to_dict_with_token_usage_conditional_key(self):
+        result = QueryEvalResult(
+            query="q",
+            retrieved_ids=["a"],
+            expected_chunk_ids=["a"],
+            metrics={},
+            answer="ans",
+            token_usage={"generation": dict(_GEN_USAGE), "judge": dict(_JUDGE_USAGE)},
+        )
+        data = result.to_dict()
+        assert set(data.keys()) == {
+            "query",
+            "retrieved_ids",
+            "expected_chunk_ids",
+            "metrics",
+            "error",
+            "answer",
+            "token_usage",
+        }
+        assert data["token_usage"] == {"generation": _GEN_USAGE, "judge": _JUDGE_USAGE}
+        json.dumps(data)  # 报告 JSON 可序列化
+
+    def test_report_to_dict_without_usage_has_baseline_keys(self, tmp_path):
+        path = _write_test_set(tmp_path, [{"query": "q1", "expected_chunk_ids": ["a"]}])
+        report = EvalRunner(
+            settings=object(),
+            hybrid_search=FakeHybridSearch({"q1": ["a"]}),
+            evaluator=CustomEvaluator(),
+        ).run(path)
+        data = report.to_dict()
+        assert set(data.keys()) == {"total", "evaluated", "failed", "metrics", "per_query"}
+        assert report.token_usage is None
+
+    def test_runner_collects_generation_and_judge_usage(self, tmp_path):
+        path = _write_test_set(tmp_path, [{"query": "q1", "expected_chunk_ids": ["a"]}])
+        gen = _GenWithUsage()
+        evaluator = _RagasLikeEvaluator()
+        report = EvalRunner(
+            settings=object(),
+            hybrid_search=FakeHybridSearch({"q1": ["a", "b"]}),
+            evaluator=evaluator,
+            answer_generator=gen,
+        ).run(path)
+        detail = report.per_query[0]
+        assert detail.token_usage == {"generation": _GEN_USAGE, "judge": _JUDGE_USAGE}
+        assert report.token_usage == {"generation": _GEN_USAGE, "judge": _JUDGE_USAGE}
+        json.dumps(report.to_dict())
+
+    def test_runner_aggregates_token_usage_across_cases(self, tmp_path):
+        path = _write_test_set(
+            tmp_path,
+            [
+                {"query": "q1", "expected_chunk_ids": ["a"]},
+                {"query": "q2", "expected_chunk_ids": ["b"]},
+            ],
+        )
+        report = EvalRunner(
+            settings=object(),
+            hybrid_search=FakeHybridSearch({"q1": ["a"], "q2": ["b"]}),
+            evaluator=_RagasLikeEvaluator(),
+            answer_generator=_GenWithUsage(),
+        ).run(path)
+        assert report.token_usage == {
+            "generation": {
+                "prompt_tokens": 20,
+                "completion_tokens": 4,
+                "total_tokens": 24,
+            },
+            "judge": {"prompt_tokens": 12, "completion_tokens": 4, "total_tokens": 16},
+        }
+
+    def test_runner_without_usage_report_matches_baseline(self, tmp_path):
+        """生成器无 last_usage 属性 + 评估器无 last_judge_usage 属性：报告与基线一致。"""
+        path = _write_test_set(tmp_path, [{"query": "q1", "expected_chunk_ids": ["a"]}])
+        report = EvalRunner(
+            settings=object(),
+            hybrid_search=FakeHybridSearch({"q1": ["a"]}),
+            evaluator=CustomEvaluator(),
+            answer_generator=_FakeAnswerGenerator(),
+        ).run(path)
+        assert report.per_query[0].token_usage is None
+        assert report.token_usage is None
+        assert set(report.to_dict().keys()) == {"total", "evaluated", "failed", "metrics", "per_query"}
+
+    def test_runner_generation_usage_without_judge(self, tmp_path):
+        """judge 无钩子（custom）：只出 generation 子键。"""
+        path = _write_test_set(tmp_path, [{"query": "q1", "expected_chunk_ids": ["a"]}])
+        report = EvalRunner(
+            settings=object(),
+            hybrid_search=FakeHybridSearch({"q1": ["a"]}),
+            evaluator=CustomEvaluator(),
+            answer_generator=_GenWithUsage(),
+        ).run(path)
+        assert report.per_query[0].token_usage == {"generation": _GEN_USAGE}
+        assert report.token_usage == {"generation": _GEN_USAGE}
+
+    def test_runner_empty_retrieval_does_not_inherit_stale_generation_usage(self, tmp_path):
+        """空检索短路不读 last_usage：共享生成器上一题残留不串到本条。"""
+        path = _write_test_set(
+            tmp_path,
+            [
+                {"query": "q1", "expected_chunk_ids": ["a"]},
+                {"query": "q2", "expected_chunk_ids": ["b"]},
+            ],
+        )
+        gen = _GenWithUsage()
+        report = EvalRunner(
+            settings=object(),
+            hybrid_search=FakeHybridSearch({"q1": ["a"], "q2": []}),  # q2 空检索
+            evaluator=_RagasLikeEvaluator(),
+            answer_generator=gen,
+        ).run(path)
+        assert report.per_query[1].answer == NOT_FOUND_MESSAGE
+        assert report.per_query[1].token_usage == {"judge": _JUDGE_USAGE}  # 无 generation
+
+    def test_runner_evaluation_failure_has_no_token_usage(self, tmp_path):
+        """评估阶段失败：本条不携带 token_usage（错误条目保持 EV3 容错语义）。"""
+        path = _write_test_set(tmp_path, [{"query": "q1", "expected_chunk_ids": ["a"]}])
+        report = EvalRunner(
+            settings=object(),
+            hybrid_search=FakeHybridSearch({"q1": ["a"]}),
+            evaluator=_FailingEvaluator(),
+            answer_generator=_GenWithUsage(),
+        ).run(path)
+        assert report.failed == 1
+        assert report.per_query[0].token_usage is None
+        assert report.token_usage is None
+
+    def test_runner_forwards_generation_usage_to_evaluator_kwargs(self, tmp_path):
+        """generation 用量经 generation_token_usage kwarg 传给评估器（trace details 用）。"""
+        path = _write_test_set(tmp_path, [{"query": "q1", "expected_chunk_ids": ["a"]}])
+        evaluator = _CapturingEvaluator()
+        EvalRunner(
+            settings=object(),
+            hybrid_search=FakeHybridSearch({"q1": ["a"]}),
+            evaluator=evaluator,
+            answer_generator=_GenWithUsage(),
+        ).run(path)
+        assert evaluator.captured[0]["generation_token_usage"] == _GEN_USAGE
+
+    def test_runner_does_not_forward_generation_usage_when_absent(self, tmp_path):
+        """无用量时不新增 kwarg（CustomEvaluator 收到的键与基线一致）。"""
+        path = _write_test_set(tmp_path, [{"query": "q1", "expected_chunk_ids": ["a"]}])
+        evaluator = _CapturingEvaluator()
+        EvalRunner(
+            settings=object(),
+            hybrid_search=FakeHybridSearch({"q1": ["a"]}),
+            evaluator=evaluator,
+            answer_generator=_GenWithUsage(usage=None),
+        ).run(path)
+        assert "generation_token_usage" not in evaluator.captured[0]
+
+    def test_runner_composite_ragas_judge_usage_reaches_report(self, monkeypatch, tmp_path):
+        """composite+ragas 组合：judge 桶不再静默丢失（TUR2，38 号 D8 承诺路径）。
+
+        CompositeEvaluator 聚合成员 RagasEvaluator 的 last_judge_usage，运行器
+        经顶层 getattr 统一读取；assembly.py ragas.enabled=true 时正是本组合。
+        """
+        from observability.evaluation.ragas_adapters import (
+            build_ragas_embeddings,
+            build_ragas_llm,
+        )
+        from observability.evaluation.ragas_evaluator import RagasEvaluator
+        from tests.unit.test_ragas_adapters import (
+            FakePromptValue,
+            _UsageEmbedding,
+            _UsageLLM,
+            _install_ragas_stubs,
+        )
+
+        _install_ragas_stubs(monkeypatch)
+        llm_adapter = build_ragas_llm(
+            _UsageLLM(usage={"prompt_tokens": 3, "completion_tokens": 1, "total_tokens": 4})
+        )
+        emb_adapter = build_ragas_embeddings(_UsageEmbedding(usage={"total_tokens": 2}))
+
+        def evaluate_fn(**kwargs):
+            llm_adapter.generate_text(FakePromptValue("judge prompt"), n=2)
+            emb_adapter.embed_documents(["a", "bb"])
+            return {"faithfulness": 0.9}
+
+        ragas = RagasEvaluator(
+            llm=llm_adapter,
+            embeddings=emb_adapter,
+            metrics_fn=lambda: ["faithfulness"],
+            evaluate_fn=evaluate_fn,
+        )
+        composite = CompositeEvaluator([ragas, CustomEvaluator()])
+        path = _write_test_set(tmp_path, [{"query": "q1", "expected_chunk_ids": ["a"]}])
+        report = EvalRunner(
+            settings=object(),
+            hybrid_search=FakeHybridSearch({"q1": ["a"]}),
+            evaluator=composite,
+            answer_generator=_GenWithUsage(),
+        ).run(path)
+        judge_bucket = {"prompt_tokens": 6, "completion_tokens": 2, "total_tokens": 10}
+        assert report.per_query[0].token_usage["judge"] == judge_bucket
+        assert report.token_usage["judge"] == judge_bucket
+        json.dumps(report.to_dict())  # 报告 JSON 可序列化

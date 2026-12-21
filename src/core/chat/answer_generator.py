@@ -13,13 +13,16 @@
 
 from __future__ import annotations
 
-from typing import Any, Iterator, Sequence
+from typing import TYPE_CHECKING, Any, Iterator, Sequence
 
 from core.chat.prompts import PROMPT_ANSWER, load_prompt
 from core.response.citation_generator import Citation, CitationGenerator
 from core.response.response_builder import EMPTY_RESULT_MESSAGE
 from core.types import RetrievalResult
 from libs.llm.base_llm import BaseLLM, ChatMessage
+
+if TYPE_CHECKING:
+    from core.trace.token_usage import TokenUsage
 
 __all__ = ["AnswerGenerator", "NOT_FOUND_MESSAGE"]
 
@@ -54,6 +57,10 @@ class AnswerGenerator:
         self._max_context_chunks = max_context_chunks
         self._prompt_template = prompt_template if prompt_template is not None else load_prompt(PROMPT_ANSWER)
         self._citation_generator = citation_generator or CitationGenerator()
+        #: 最近一次 :meth:`generate` 的归一 token 用量（TUS4；每次调用前重置为
+        #: ``None``，LLM 失败或空检索短路时保持 ``None``）。流式 :meth:`stream`
+        #: 不写此状态（生产 Chat 走流式路径，用量由调用方从终帧取）。
+        self.last_usage: TokenUsage | None = None
 
     def select(self, results: Sequence[RetrievalResult]) -> list[RetrievalResult]:
         """应用 ``max_context_chunks`` 截断，返回实际进入上下文（也应进入引用）的结果。"""
@@ -135,6 +142,10 @@ class AnswerGenerator:
         非空则复用 :meth:`build_messages` 组装消息后调 ``BaseLLM.chat()``，
         返回完整答案文本（保留 ``[n]`` 引用标记，与生产行为同源）。
 
+        用量记录（TUS4）：``last_usage`` 在每次调用前重置为 ``None``；拿到
+        ``ChatResponse`` 后取其 ``usage`` 经 :func:`normalize_usage` 归一。
+        只增状态、不改返回值与请求行为。
+
         Raises:
             ValueError: ``question`` 为空。
             TypeError: ``results`` 类型不符。
@@ -142,8 +153,14 @@ class AnswerGenerator:
         """
         if not isinstance(question, str) or not question.strip():
             raise ValueError("question must be a non-empty string")
+        # 延迟导入：``core.trace`` 包初始化会连带加载 ``observability.logger``，
+        # 违反 core.chat 分层守卫（与 engine.py 同款守卫）。
+        from core.trace.token_usage import normalize_usage
+
+        self.last_usage = None
         if not self.select(results):
             return NOT_FOUND_MESSAGE
         messages = self.build_messages(question, results, history=history)
         response = self._llm.chat(messages, trace=trace, **llm_kwargs)
+        self.last_usage = normalize_usage(getattr(response, "usage", None))
         return response.content

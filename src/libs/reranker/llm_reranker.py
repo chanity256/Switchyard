@@ -19,7 +19,8 @@ from pathlib import Path
 from typing import Any, Sequence
 
 from core.settings import RerankConfig
-from libs.llm.base_llm import BaseLLM
+from core.trace.token_usage import TokenUsage, normalize_usage
+from libs.llm.base_llm import BaseLLM, ChatMessage
 from libs.reranker.base_reranker import BaseReranker, RerankCandidate
 
 __all__ = ["LLMReranker", "RerankerParseError", "register_llm_provider"]
@@ -65,6 +66,13 @@ class LLMReranker(BaseReranker):
             self._prompt_template = _load_prompt_template(prompt_path)
         self._extra_kwargs = kwargs
         self.last_fallback: bool = False  # 供调用方检查是否发生了回退
+        # 最近一次 rerank 的归一 token 用量（chat 成功返回后赋值；与 last_fallback
+        # 同时机重置，供 Reranker._record 写 rerank.details.token_usage，TUS2/G1）。
+        self.last_token_usage: TokenUsage | None = None
+        # 最近一次 rerank 的 LLM 调用是否收到了响应（解析失败也保持 True）：
+        # 供 Reranker 区分「LLM 调用失败（无响应，不计 calls）」与「已收到响应但
+        # 解析失败（token 已花掉，照常计数）」两种 internal fallback（38 号 §3.2）。
+        self.last_llm_responded: bool = False
 
     # -- prompt 构建 ------------------------------------------------------
 
@@ -150,6 +158,8 @@ class LLMReranker(BaseReranker):
         **kwargs: Any,
     ) -> list[RerankCandidate]:
         self.last_fallback = False
+        self.last_token_usage = None
+        self.last_llm_responded = False
         if not isinstance(candidates, (list, tuple)):
             raise ValueError(f"candidates must be a list, got {type(candidates).__name__}")
         if len(candidates) == 0:
@@ -158,14 +168,23 @@ class LLMReranker(BaseReranker):
         # 截取 top_m
         truncated = list(candidates[: self._top_m])
 
-        # 构建 prompt 并调用 LLM
+        # 构建 prompt 并调用 LLM。与 BaseLLM.chat_text(prompt, trace=trace) 逐字等价
+        # 的消息构造（单条 user 消息 + kwargs 透传），改为直调 chat() 以取回 usage。
         prompt = self._build_prompt(query, truncated)
         try:
-            content = self._llm.chat_text(prompt, trace=trace, **kwargs)
+            response = self._llm.chat(
+                [ChatMessage("user", prompt)], trace=trace, **kwargs
+            )
         except Exception as exc:
-            # LLM 调用失败 → 回退原序
+            # LLM 调用失败（无响应）→ 回退原序；失败的调用不计入用量，
+            # last_token_usage 保持 None、last_llm_responded 保持 False
             self.last_fallback = True
             return truncated
+        # 已收到响应：后续即使解析失败，token 也已花掉（last_llm_responded 保持
+        # True，供 Reranker 对该 internal fallback 照常计数，38 号 §3.2）。
+        self.last_llm_responded = True
+        content = response.content
+        self.last_token_usage = normalize_usage(response.usage)
 
         # 解析响应
         try:

@@ -187,6 +187,75 @@ def test_generate_and_stream_same_messages():
     assert llm_a.chat_calls[0]["messages"] == llm_b.stream_calls[0]["messages"]
 
 
+# -- TUS4（TOKEN_USAGE_STATS_SPEC）：generate 的 last_usage 取值路径 -----------
+
+
+class _UsageLLM(BaseLLM):
+    """按预定序列返回带/不带 usage 的 ChatResponse 的假 LLM。"""
+
+    def __init__(self, responses: list[ChatResponse]):
+        self.responses = list(responses)
+        self.calls = 0
+
+    def chat(self, messages, *, trace=None, **kwargs) -> ChatResponse:
+        response = self.responses[self.calls]
+        self.calls += 1
+        return response
+
+
+def test_last_usage_initially_none():
+    assert AnswerGenerator(_UsageLLM([ChatResponse(content="a")])).last_usage is None
+
+
+def test_generate_captures_normalized_usage():
+    llm = _UsageLLM(
+        [ChatResponse(content="a [1]", usage={"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15})]
+    )
+    gen = AnswerGenerator(llm)
+    assert gen.generate("q", _results(1)) == "a [1]"
+    assert gen.last_usage == {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15}
+
+
+def test_generate_normalizes_ollama_style_usage():
+    """Ollama 形态（prompt_eval_count / eval_count）经 normalize_usage 归一。"""
+    llm = _UsageLLM([ChatResponse(content="a", usage={"prompt_eval_count": 7, "eval_count": 3})])
+    gen = AnswerGenerator(llm)
+    gen.generate("q", _results(1))
+    assert gen.last_usage == {"prompt_tokens": 7, "completion_tokens": 3, "total_tokens": 10}
+
+
+def test_generate_without_usage_resets_last_usage_to_none():
+    """每次调用前重置：上一题有 usage，本题 provider 未返回 → last_usage 为 None。"""
+    llm = _UsageLLM(
+        [
+            ChatResponse(content="a", usage={"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2}),
+            ChatResponse(content="b"),
+        ]
+    )
+    gen = AnswerGenerator(llm)
+    gen.generate("q", _results(1))
+    assert gen.last_usage is not None
+    gen.generate("q", _results(1))
+    assert gen.last_usage is None
+
+
+def test_generate_empty_retrieval_last_usage_stays_none():
+    """空检索短路不调 LLM：last_usage 保持 None（生成器未产生调用）。"""
+    llm = _UsageLLM([ChatResponse(content="should not be used", usage={"prompt_tokens": 9})])
+    gen = AnswerGenerator(llm)
+    assert gen.generate("q", []) == NOT_FOUND_MESSAGE
+    assert llm.calls == 0
+    assert gen.last_usage is None
+
+
+def test_stream_does_not_touch_last_usage():
+    """流式路径不写 last_usage（生产 Chat 用量走终帧，归 TUS2 语义）。"""
+    llm = _UsageLLM([ChatResponse(content="whole [1]", usage={"prompt_tokens": 3, "completion_tokens": 2, "total_tokens": 5})])
+    gen = AnswerGenerator(llm)
+    assert list(gen.stream("q", _results(1))) == ["whole [1]"]
+    assert gen.last_usage is None
+
+
 # -- prompt 文件 -------------------------------------------------------------
 
 

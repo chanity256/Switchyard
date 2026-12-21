@@ -343,13 +343,18 @@ def _seed_traces() -> list[dict[str, Any]]:
             "trace_type": "ingestion",
             "started_at": "2026-01-05T09:30:00+00:00",
             "finished_at": "2026-01-05T09:30:01+00:00",
-            "total_elapsed_ms": 120.5,
+            "total_elapsed_ms": 150.5,
             "metadata": {"source_path": "/docs/guide.md", "collection": "e2e-docs"},
             "stages": [
                 _stage("integrity", 1.0, skipped=False),
                 _stage("load", 10.0, source_path="/docs/guide.md"),
                 _stage("split", 5.0, chunks=3),
-                _stage("embed", 60.0, chunks=3),
+                _stage("transform", 30.0, method="chunk_refiner", refined=2,
+                       token_usage={"calls": 3, "calls_with_usage": 3, "prompt_tokens": 900,
+                                    "completion_tokens": 150, "total_tokens": 1050}),
+                _stage("embedding", 60.0, method="dense_encoder", chunks=3, dimension=8,
+                       token_usage={"calls": 2, "calls_with_usage": 2, "prompt_tokens": 96,
+                                    "total_tokens": 96}),
                 _stage("store", 40.0, chunks=3, images=1),
             ],
         },
@@ -386,9 +391,17 @@ def _seed_traces() -> list[dict[str, Any]]:
                 "retrieval": "hybrid",
                 "session_id": "seed-session",
             },
-            # The real ChatEngine records chat_* fields at the stage's top level (not under `details`).
+            # The real ChatEngine records chat_* fields at the stage's top level (not under `details`);
+            # token data follows the same shape (usage / token_usage read from either side).
             "stages": [
-                {"stage": "chat_history", "elapsed_ms": 1.0, "messages_before": 4, "messages_after_filter": 2},
+                {
+                    "stage": "chat_history",
+                    "elapsed_ms": 1.0,
+                    "messages_before": 4,
+                    "messages_after_filter": 2,
+                    "token_usage": {"calls": 1, "calls_with_usage": 1, "prompt_tokens": 210,
+                                    "completion_tokens": 12, "total_tokens": 222},
+                },
                 {
                     "stage": "chat_rewrite",
                     "elapsed_ms": 1.0,
@@ -396,6 +409,8 @@ def _seed_traces() -> list[dict[str, Any]]:
                     "called": True,
                     "rewritten": True,
                     "rewritten_query": "Seeded rewritten query",
+                    "token_usage": {"calls": 1, "calls_with_usage": 1, "prompt_tokens": 120,
+                                    "completion_tokens": 8, "total_tokens": 128},
                 },
                 _stage("dense_retrieval", 12.0, method="dense", preview=[{"chunk_id": "chunk-guide-1", "score": 0.9}]),
                 {
@@ -405,6 +420,7 @@ def _seed_traces() -> list[dict[str, Any]]:
                     "grounded": True,
                     "chunks": 1,
                     "chars": 42,
+                    "usage": {"prompt_tokens": 150, "completion_tokens": 30, "total_tokens": 180},
                 },
             ],
         },

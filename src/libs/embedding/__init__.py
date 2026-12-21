@@ -3,7 +3,7 @@
 导入本包即触发各 provider 的注册（``openai`` / ``azure``）。
 """
 
-from libs.embedding.base_embedding import BaseEmbedding
+from libs.embedding.base_embedding import BaseEmbedding, EmbeddingResult
 from libs.embedding.embedding_factory import EmbeddingFactory
 
 # 触发 provider 注册。
@@ -15,4 +15,4 @@ _azure_embedding.register_azure_provider()
 _ollama_embedding.register_ollama_provider()
 _openai_embedding.register_openai_provider()
 
-__all__ = ["BaseEmbedding", "EmbeddingFactory"]
+__all__ = ["BaseEmbedding", "EmbeddingFactory", "EmbeddingResult"]
