@@ -263,3 +263,51 @@ def test_response_count_mismatch_raises(tmp_path, registered):
     with pytest.raises(EmbeddingRequestError) as exc_info:
         emb.embed(["a", "b"])
     assert "count" in str(exc_info.value)
+
+
+# ---------------------------------------------------------------------------
+# embed_with_usage（TUS1）：解析响应 token 用量
+# ---------------------------------------------------------------------------
+
+
+def test_ollama_embed_with_usage_parses_top_level_eval_counts(tmp_path, registered):
+    response = _ok_response([[0.1, 0.2]])
+    response["prompt_eval_count"] = 7
+    response["eval_count"] = 3
+    transport = _FakeTransport(response)
+    settings = _settings(tmp_path, provider="ollama")
+    emb = registered.create(settings, transport=transport)
+    result = emb.embed_with_usage(["hello"])
+    assert result.vectors == [[0.1, 0.2]]
+    assert result.usage == {"prompt_tokens": 7, "completion_tokens": 3, "total_tokens": 10}
+
+
+def test_ollama_embed_with_usage_reads_usage_subdict(tmp_path, registered):
+    response = _ok_response([[0.1]])
+    response["usage"] = {"prompt_tokens": 4, "total_tokens": 4}
+    transport = _FakeTransport(response)
+    settings = _settings(tmp_path, provider="ollama")
+    emb = registered.create(settings, transport=transport)
+    result = emb.embed_with_usage(["hello"])
+    assert result.vectors == [[0.1]]
+    assert result.usage == {"prompt_tokens": 4, "total_tokens": 4}
+
+
+def test_ollama_embed_with_usage_none_without_usage(tmp_path, registered):
+    transport = _FakeTransport(_ok_response([[0.1]]))
+    settings = _settings(tmp_path, provider="ollama")
+    emb = registered.create(settings, transport=transport)
+    result = emb.embed_with_usage(["hello"])
+    assert result.vectors == [[0.1]]
+    assert result.usage is None
+
+
+def test_ollama_embed_return_value_unchanged_when_usage_present(tmp_path, registered):
+    response = _ok_response([[0.1, 0.2]])
+    response["prompt_eval_count"] = 7
+    response["eval_count"] = 3
+    transport = _FakeTransport(response)
+    settings = _settings(tmp_path, provider="ollama")
+    emb = registered.create(settings, transport=transport)
+    # embed() 委托 embed_with_usage 后契约不变：只返回向量列表
+    assert emb.embed(["hello"]) == [[0.1, 0.2]]

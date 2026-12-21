@@ -20,7 +20,8 @@ import urllib.request
 from typing import Any, Callable, Sequence
 
 from core.settings import EmbeddingConfig
-from libs.embedding.base_embedding import BaseEmbedding
+from core.trace.token_usage import normalize_usage
+from libs.embedding.base_embedding import BaseEmbedding, EmbeddingResult
 
 __all__ = ["EmbeddingRequestError", "OpenAICompatibleEmbedding", "OpenAIEmbedding", "register_openai_provider"]
 
@@ -126,13 +127,19 @@ class OpenAICompatibleEmbedding(BaseEmbedding):
 
     # -- 主流程 -----------------------------------------------------------
 
-    def embed(
+    def embed_with_usage(
         self,
         texts: Sequence[str],
         *,
         trace: Any | None = None,
         **kwargs: Any,
-    ) -> list[list[float]]:
+    ) -> EmbeddingResult:
+        """批量向量化并解析响应 ``usage``（TUS1，覆盖缺省实现）。
+
+        请求构建、响应解析与错误语义与 ``embed`` 完全一致；在解析成功的响应上
+        额外把 ``usage`` 经 ``core.trace.token_usage.normalize_usage`` 归一
+        （endpoint 未返回 usage / usage 形态不识别时为 ``None``，不影响向量结果）。
+        """
         prepared = self._prepare_texts(texts)
         body: dict[str, Any] = {
             "model": kwargs.pop("model", self.emb_config.model),
@@ -151,7 +158,22 @@ class OpenAICompatibleEmbedding(BaseEmbedding):
                 self.provider, str(exc).replace("[unknown] ", ""), status=exc.status, body=exc.body
             ) from exc
 
-        return self._parse_response(resp, expected=len(prepared))
+        vectors = self._parse_response(resp, expected=len(prepared))
+        usage = normalize_usage(resp.get("usage")) if isinstance(resp, dict) else None
+        return EmbeddingResult(vectors=vectors, usage=usage)
+
+    def embed(
+        self,
+        texts: Sequence[str],
+        *,
+        trace: Any | None = None,
+        **kwargs: Any,
+    ) -> list[list[float]]:
+        """批量向量化，返回 ``list[list[float]]``（契约与 TUS1 前逐字一致）。
+
+        委托 :meth:`embed_with_usage` 取 ``vectors``；不改变请求行为与返回值。
+        """
+        return self.embed_with_usage(texts, trace=trace, **kwargs).vectors
 
     def _parse_response(self, resp: dict[str, Any], *, expected: int) -> list[list[float]]:
         if not isinstance(resp, dict):
