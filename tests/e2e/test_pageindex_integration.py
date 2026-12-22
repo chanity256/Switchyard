@@ -10,6 +10,13 @@
 ``tree_search.enabled: true`` 且 ``PAGEINDEX_API_TOKEN`` 已导出；Chat 用例另需 settings
 中的 chat LLM 可用。凭据缺失或 sidecar 不可达时跳过（不 fail）。断言只做结构性检查
 （树检索选节点与答案生成均非确定性），延迟与 token 经 print 观测记录。
+
+存储隔离（PSF3）：本套件在隔离 workspace（门控冒烟）内运行时，不得共用主仓库的
+pageindex sidecar（:8585）：须另起独立实例（``PAGEINDEX_PORT`` 取非 8585 端口、
+``PAGEINDEX_STORAGE`` 指向 workspace 内目录），workspace config 的
+``tree_search.base_url`` 指向该端口；结束后停该实例，主仓库 ``:8585`` 与
+``data/db/pageindex/`` 不参与、无需清理（复现步骤见 USAGE_GUIDE §12.5
+「门控冒烟的存储隔离」）。
 """
 
 from __future__ import annotations
