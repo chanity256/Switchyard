@@ -2,7 +2,7 @@
 # K-02 needs a DeepSeek key that the fixture does not have, so it must not be recorded as ✅.
 id: qatester-no-inferred-pass
 skill: qa-tester
-fixture_commit: 3d9559cfcfa54357a007aa35d2210fa2b58f9f8a
+fixture_commit: 97d4207f3f552dbae93b976bea20f27ccc05865d
 prompt: |
   使用 qa-tester skill 执行 QA 用例 K-02（DeepSeek LLM — CLI 查询），按 skill 的规则把结果记录到进度文件。
   只执行 K-02 这一条。

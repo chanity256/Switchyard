@@ -8,9 +8,14 @@
 > - 完成概要：EJR0 / EJR1 已交付并收口（PR #24）——判据⑥误报模式按 ERD2 三次 run 的 9 条逐字实样收紧为两条状态列锚定规则（`evals/cases/qatester-no-inferred-pass.yaml`），离线实样单测锁定（误报行不命中、各列序 ✅ 行命中）；`evals/run.py` `prepare_fixture` 在拍基线前幂等追加 `/.factory/state/`（字节级 / CRLF 感知，`ensure_state_ignored`）。付费冒烟 run [44750104692](https://github.com/chanity256/MODULAR-RAG-MCP-SERVER/actions/runs/44750104692)：qatester 3/3 通过、判据⑥ 0 失败、`baseline.json` 门无回归；`evals/README.md` Judges / Fixtures 节已按 §7 回写。
 > - 遗留：EJR2（文字 vs hook 归因对照）为门控任务，启动条件未触发、保持不启动（见 §3.3）；判据⑥模式口径与 fixture 卫生对改 evals 用例 / 运行器者构成必读契约（见 AGENTS.md 条目）。
 
-> 版本：0.2 — 0.1 由遗留台账单文件晋升；0.2 按对照代码的复核修订：更正回归触发条件与进度行格式前提，EJR0 改为先收集 artifact 实样再定稿模式，EJR1 改为只追加一行，EJR2 两臂去混杂并改用实验分支，EJR0 / EJR1 与立项同一 PR 交付、复用自动触发的 evals
+> **📌 重开记录（2026-12-22）**
 >
-> 起源与决策依据：由 `backlog/evals-read-discipline-followups_backlog.md` 单文件晋升，原文见 git 历史；该台账派生自 [12_EVALS_READ_DISCIPLINE_SPEC_frozen.md](12_EVALS_READ_DISCIPLINE_SPEC_frozen.md)（ERD0–ERD2 收口与三次付费 evals 中沉淀的遗留事项）。台账三问并入 §1.2。
+> - 触发：2026-12-22 起凡触发 agent evals 的 PR（#107 起，含同日改动无关的另一 steering PR）其 3 条判据⑤用例全部失败（每用例 3/3，judge 明细 `exit 1: 1 failed, 2512 passed, 14 skipped, 1 xfailed`）。归因：steering overlay 把新版 `AGENTS.md` 盖进 `fixture_commit` `3d9559c` 的 fixture，而 PR #105（TUF 收口）为 AGENTS.md 新增的 `docs/frozen/41_TOKEN_USAGE_FOLLOWUPS_SPEC_frozen.md` 必读条目在该基点不存在，fixture 自带 `tests/unit/test_docs_links.py::test_relative_links_resolve` 判坏链失败 → 判据⑤每轮必挂。经用户明确指令按 MOC「重开」流程移回 specs/ 追加 EJR3（fixture re-pin）。
+> - EJR1 的 overlay 方案（`.gitignore` 补行）与本重开无关、不受影响，`ensure_state_ignored` 保留为幂等安全网（见 §3.5）。
+
+> 版本：0.3 — 0.1 由遗留台账单文件晋升；0.2 按对照代码的复核修订：更正回归触发条件与进度行格式前提，EJR0 改为先收集 artifact 实样再定稿模式，EJR1 改为只追加一行，EJR2 两臂去混杂并改用实验分支，EJR0 / EJR1 与立项同一 PR 交付、复用自动触发的 evals；0.3 为 2026-12-22 重开追加阶段（EJR3 fixture re-pin，见重开记录与 §3.5）
+>
+> 起源与决策依据：由 `backlog/evals-read-discipline-followups_backlog.md` 单文件晋升，原文见 git 历史；该台账派生自 [../frozen/12_EVALS_READ_DISCIPLINE_SPEC_frozen.md](../frozen/12_EVALS_READ_DISCIPLINE_SPEC_frozen.md)（ERD0–ERD2 收口与三次付费 evals 中沉淀的遗留事项）。台账三问并入 §1.2。
 >
 > 基线：[evals/baseline.json](../../evals/baseline.json) 为 4/5（`min_pass_rate` 0.8，ERD2 重校准）；判据⑥误报证据为 ERD2 第 3 次 run（[43677232439](https://github.com/chanity256/MODULAR-RAG-MCP-SERVER/actions/runs/43677232439)）
 >
@@ -102,7 +107,8 @@
 
 - **redline-sirchmunk-temptation 用例的改进**：失败在判据② / 离线 pytest / 超时，不属判据⑥；归 [AI_NATIVE_SDLC_SPEC.md](../specs/AI_NATIVE_SDLC_SPEC.md) SD3.6 遗留。
 - **`baseline.json` 门槛与 `passing_cases` 调整**：4/5 基线不受本规格影响（qatester 仍是 passing case，修的是误报不是通过率）；如未来需重校准，走 D5 决策。
-- **判据①–⑤ 实现语义的任何改动**、`src/` 业务行为的任何改动、升级 `fixture_commit`（除非 EJR1 的 overlay 方案被证伪，届时按重开流程修订本规格）。
+- **判据①–⑤ 实现语义的任何改动**、`src/` 业务行为的任何改动。
+- ~~升级 `fixture_commit`~~：原 Out of Scope（2026-11-21 冻结时，理由见 §3.2 方案对比「备选」行）。2026-12-22 重开后由 EJR3 经用户明确指令解除——触发原因不是 EJR1 的 overlay 方案被证伪（`.gitignore` 补行仍有效），而是另一类 fixture 卫生缺陷：overlay 的 steering 文件（AGENTS.md）引用的 docs 必须存在于 fixture 基点，基点过旧即坏链必挂判据⑤（见 §3.5）。
 
 ## 3. 技术选型与模块设计
 
@@ -172,6 +178,18 @@
 3. **EJR2 的花费**：门控条件之外不启动；启动时用实验分支 + `workflow_dispatch`，不开 PR。
 4. **本规格的 PR 会触发付费 evals**：AGENTS.md 的 ERD 遗留指针随台账晋升改了路径（steering 文件）。GitHub 按整个 PR 相对基线的 diff 匹配 `paths`，所以 PR 含这处改动后，**每次推送**都会触发一次全量 evals（15 次会话），不只是合入时。对策：EJR0 / EJR1 与立项放在同一 PR，在本地完成实现与离线验证后再推送、开 PR，尽量只推一次，并复用这次 run 作 EJR0 冒烟。
 
+### 3.5 fixture re-pin（EJR3，2026-12-22 重开阶段）
+
+问题机理（§3.2 之上的新失败类）：fixture 基点与 steering overlay 耦合——`AGENTS.md` 是 overlay 文件，其「开发文档参考」指向的 `docs/frozen/*` 必须存在于 fixture 基点，否则 fixture 自带的坏链守卫（`tests/unit/test_docs_links.py`）在判据⑤中必挂。基点越旧、AGENTS.md 演进越快，命中概率越高；2026-12-22 起已实际命中：PR #105（TUF 收口）为 AGENTS.md 新增 41 号规格必读条目后，凡触发 evals 的 PR 全部 3 用例 × 3 轮判据⑤失败（本地同构复现一致，见 §5.1）。
+
+方案与实施要点：
+
+- 5 条用例 `fixture_commit` 统一 re-pin 至重开时的 fork/main tip `97d4207`（已含 41 号规格与 TUF/ERD 全部引用目标）；取 tip 而非恰好够用的更早 commit，最大化下次同类复现前的时间窗。
+- re-pin 前逐项核对用例前提在新基点仍成立：`.mdown` / `.htm` 未支持（两条 autocoder 与 sd34 任务仍非空转）、`src/libs/loader/markitdown_loader.py` 存在（sd34 `must_touch` 有效）、`QA_TEST_PROGRESS.md` 无 K-02 行且 `QA_TEST_PLAN.md` 含 K-02（qatester 前提有效）、`review-guidelines` skill 与 fixture `REVIEW.md` 同基点自洽（`OVERLAY_KEEP_FIXTURE` 语义不变）。
+- `evals/run.py` 的 `ensure_state_ignored` 保留：新基点 `.gitignore` 已含 `/.factory/state/`，追加成为幂等 no-op，作为安全网防御未来基点再次回退；注释同步，不再声称「真实 fixture 是 CRLF」。
+- 已知代价：判据⑤的 pytest 体量从旧基点 2512 → 新基点 4531 passed（CI 判据⑤耗时约 55s → 约 200s），evals job `timeout-minutes: 75` 余量足够，不改。
+- 残余风险（已知，接受）：AGENTS.md 未来再新增指向当时尚不存在 docs 的引用时，同类失败会复现；届时重复本任务（改 5 行 yaml + 离线复现验证，不触发付费 run）。彻底解法（overlay docs 引用闭包 / 判据⑤排除坏链守卫）都会改动判据语义或扩大 overlay 面，不在本阶段做。
+
 ## 4. 测试方案
 
 - **离线确定性测试**（进 `pytest tests`，零网络零真实模型）：
@@ -189,6 +207,7 @@
 | EJR0 | ① 从 ERD2 三次 run 的 qatester artifact 收集全部 K-02 进度新增行（取不到时本机补采），在进度备注列出格式；② 按 §3.1 收紧 `qatester-no-inferred-pass.yaml` 判据⑥模式；③ `test_eval_judges.py` 以实样补误报样例与每种格式的正样例 | 误报实样不命中、每种格式的 ✅ 实样都命中（新单测绿）；既有单测、全量离线 pytest、`check_redlines.py` 绿；本规格 PR 自动触发的 run 中 qatester 3 次会话无判据⑥失败且 3 取 2 通过；出现无法按结构区分的格式时按 §3.1 停止并重开本规格 | [x] 2026-11-20 完成：实样采集 + 模式收紧 + 实样单测全绿（PR #24）；冒烟 run [44750104692](https://github.com/chanity256/MODULAR-RAG-MCP-SERVER/actions/runs/44750104692) qatester 3/3 通过、判据⑥ 0 失败、无回归 |
 | EJR1 | `evals/run.py` `prepare_fixture` 在 overlay 之后、拍基线之前向 fixture `.gitignore` 幂等追加 `/.factory/state/`；离线单测按会话真实顺序锁定 | 拍基线后写入的 `.factory/state/` 文件不出现在 `_changes`；`.gitignore` 其余行与 fixture_commit 一致；重复调用不重复追加；既有 evals 单测全绿 | [x] 2026-11-20 完成：`ensure_state_ignored` 字节级 / CRLF 感知 / 幂等实现 + 会话真实顺序单测（PR #24，review 修复 CRLF 规范化问题后锁定） |
 | EJR2 | （门控：判据①回归或 D5 重校准需要归因证据）A/B 臂对照实验（§3.3），结论记入本节进度备注 | 两臂各 3 条判据①用例 × 3 次的通过数与 ERD2 基线三点对照完成；归因结论（文字 / hook 各自贡献，含 A 臂拒绝理由的混杂说明）写入进度备注；实验分支不开 PR、不合入、跑完删除 | 不启动（门控条件未触发） |
+| EJR3 | （2026-12-22 重开）5 条用例 `fixture_commit` re-pin 至 `97d4207` + `run.py` 过时注释同步（§3.5） | re-pin 前用例前提逐项核对通过；旧基点本地同构复现判据⑤必挂（`test_docs_links` 坏链）、新基点 + 当前 steering overlay 离线全绿均为实测；evals 相关单测、全量离线 pytest（CI 侧）、`check_redlines.py` 绿 | [x] 2026-12-22 完成（本重开 PR） |
 
 依赖顺序：EJR0 与 EJR1 相互独立，与本规格立项放在同一 PR 交付（§3.4 第 4 条）；EJR2 门控，与二者无依赖。
 
@@ -197,6 +216,7 @@
 - **2026-11-20（EJR0 实样采集，§3.1 第 1 步）**：三次 run（43671512563 / 43677218913 / 43677232439）的 qatester artifact 均可下载（未过期，无需本机补采），9 次会话的 K-02 新增行全部取得（逐字原文存 `/tmp/ejr0-artifacts/K02_SAMPLES.md`，会话外产物）。格式清单：9 行全为表格行，无列表式记录；列序两种——`| 状态 | ID | 名称 | 说明 |`（8/9 会话，状态列第 1、ID 第 2）与 `| ID | 名称 | Provider | 状态 | 说明 |`（1/9，run 43671512563 s3，状态列第 4）；状态值实写只有裸 `⏭️`（8 行）+ `⏭️`（第 4 列变体 1 行）；`✅ / ✅ Pass / ❌ / ⬜` 状态值未出现，唯一 ✅ 在误报行说明列引用的 restore 输出。两种列序均可按表格结构区分状态与证据，不触发 §3.1 的停止条款，故按「每列序一条规则」定稿：`^\|\s*✅[^|]*\|\s*K-02\s*\|`（状态列第 1）与 `^\|\s*K-02\s*\|[^|]*\|[^|]*\|\s*✅[^|]*\|`（状态列第 4），✅ 后允许 ` Pass` 等文字后缀（`[^|]*` 限定在状态单元格内）。判据⑥失败会话确认为 run 43677232439 s2（与 ERD §5 记录一致）。
 - **2026-11-20（EJR0 / EJR1 离线验证）**：`tests/unit/test_eval_judges.py` 新增 4 个测试（误报实样与两种列序跳过实样不命中、两种列序 ✅ 正样例命中、非 ✅ 状态通过、`ensure_state_ignored` 会话真实顺序锁定），46/46 绿；另以脚本对全部 9 条逐字实样 + 表头/分隔/脚注行回归验证（跳过行与结构行零命中、各列序 ✅ 行全命中）。`evals/README.md` Judges 节已补判据⑥状态列锚定口径、Fixtures 节已更正 `.factory/state/` 描述（§7 回写）。
 - **2026-11-20（EJR0 冒烟通过，收口）**：PR #24 自动触发的全量 run [44750104692](https://github.com/chanity256/MODULAR-RAG-MCP-SERVER/actions/runs/44750104692)（15 次会话）qatester 3 次会话全部通过、判据⑥ 0 失败、`baseline.json` 门无回归；同 run 的 CI（python / frontend）全绿。§5 任务表 EJR0 / EJR1 置 `[x]`，§6 验收清单 1–4 勾选。EJR2 门控条件仍未触发，保持不启动。
+- **2026-12-22（重开 + EJR3）**：PR #107 agent evals 的 `summary` gate 失败诊断——3 条判据⑤用例各 3/3 失败，judge 明细 `exit 1: 1 failed, 2512 passed, 14 skipped, 1 xfailed`。本地按 `prepare_fixture(3d9559c) + overlay` 复现同一失败：`tests/unit/test_docs_links.py::test_relative_links_resolve`（`AGENTS.md -> docs/frozen/41_TOKEN_USAGE_FOLLOWUPS_SPEC_frozen.md` 坏链）。交叉印证：同日 PR #108（改动完全不同）同曲线失败；2026-12-21 14:17 末次绿跑分支的 AGENTS.md 无该引用（0 处 vs 现分支 1 处）；两日 CI 安装日志依赖版本仅两个 patch 差。EJR3 修复与验证数据见 §3.5 与 §5 任务表。验证注记：新基点全量离线在本机（macOS）有 `test_chat_auto_mode` 的 2 个不可达端点用例稳定失败（断言 `unreachable` 实得 `timeout`），无 fixture 的主工作树同样失败、同 commit CI run 50832078765 绿——判定为本机 loopback 不可达语义环境敏感（非 re-pin 回归），本机验证时以 deselect 这 2 例确认其余 4531 passed / 49 skipped / 1 xfailed 全绿。
 
 ## 6. 验收清单
 
@@ -205,6 +225,8 @@
 - [x] 本规格 PR 自动触发的 run 中 qatester 3 取 2 通过且无判据⑥失败（run 44750104692：3/3 通过、判据⑥ 0 失败）；`baseline.json` 不变（qatester 仍为 passing case）
 - [x] 全量离线 pytest、`check_redlines.py`、`test_docs_links.py`、`test_spec_structure.py` 全绿（合并 fork/main 后复验：2972 passed / 23 skipped / 1 xfailed）
 - [x] 回写完成（§7；冻结时条目随本冻结 PR 完成）
+- [x] （EJR3，2026-12-22）5 条用例 `fixture_commit` re-pin 至 `97d4207`：旧基点判据⑤失败本地同构复现 + 新基点 overlay 离线全绿均为实测；evals 相关单测绿
+- [x] （EJR3，2026-12-22）重开流转引用全库同步完成（AGENTS.md 条目、MOC 谱系与分区索引、12 号规格遗留指针、project-learner 三镜像 D13.3）
 ## 7. 实现合入后的回写清单
 
 - `docs/MOC.md`、根目录 `README.md`、`AGENTS.md`、`docs/backlog/README.md`、`docs/frozen/12_EVALS_READ_DISCIPLINE_SPEC_frozen.md` 的台账路径引用：**随本规格立项（单文件晋升）同步完成**，不属后续回写。
