@@ -2,7 +2,13 @@
 
 # PageIndex sidecar 遗留收口规格 (PAGEINDEX_SIDECAR_FOLLOWUPS_SPEC)
 
-> 版本：0.2 — 决策裁决版（2026-12-22）：由遗留台账审核后晋升；台账勘误 E1–E6 与漏登事项 G1–G5 并入 §1.4，前置决策 D1–D7 已裁决（§1.5）
+> **📌 冻结记录**
+>
+> - 冻结时间：2026-12-22
+> - 完成概要：PSF0–PSF8 全部收口——PSF1 `delete()` 共享保护按文件名（`storage_gc.derived_shared` 单一来源）、PSF2 跨路径同内容复用（`reuse_peer` 纯决策 + `index()` 接线，真实 sidecar 实测 `llm_tokens=0`、DocStore 目录数不变、改名链路零 token 零孤儿）、PSF3 门控冒烟存储隔离约定（USAGE_GUIDE §12.5 + 门控用例文件头）、PSF4 pageindex `0.7.4`→`0.8.13` 对照表（结论不升级，唯一前瞻破坏点 `get_page_content` 键改名垫片）、PSF5 上游跟踪接手与草稿处置（401→500 草稿关闭，去重草稿保留）、PSF6 TUF5 残留清理（docs = records = 28，trash 与 tuf1 经用户逐项确认删除）、PSF7 真实 sidecar 验证（含 `RAG_PAGEINDEX_INTEGRATION` 四用例 4 passed）、PSF8 回写与收口；第 1 轮 LMR 审查（run `20261222-110226`）PSF1 = LGTM 零发现；全量禁网回归 4560 passed / 49 skipped / 1 xfailed，redlines 0 违规。
+> - 遗留：见 [backlog/pageindex-sidecar-upstream-tracking_backlog.md](../backlog/pageindex-sidecar-upstream-tracking_backlog.md)（§10.2 未关闭的上游跟踪条目：PR #188 / #189、pageindex 去重草稿、生产检出同步注意）
+
+> 版本：1.0 — 收口冻结版（2026-12-22）：PSF0–PSF8 全部交付（PSF6 / PSF7 门控实测通过），第 1 轮 LMR 审查 LGTM，全量回归全绿，冻结为 42 号规格；§10.2 未关闭条目转入派生台账 pageindex-sidecar-upstream-tracking
 >
 > 起源与决策依据：由 backlog/pageindex-sidecar-followups_backlog.md 单文件晋升，原文见 git 历史（纯移动提交 `48e8b9e`）。台账起源为 [33_PAGEINDEX_FOLLOWUPS_SPEC_frozen.md](../frozen/33_PAGEINDEX_FOLLOWUPS_SPEC_frozen.md) §14 冻结条款（第 1、2、4 类及第 3 类未关闭的记录类条目）；立项审核另补 [41_TOKEN_USAGE_FOLLOWUPS_SPEC_frozen.md](../frozen/41_TOKEN_USAGE_FOLLOWUPS_SPEC_frozen.md) §10.2 FU5 与 TUF5 门控冒烟留下的存储残留、[sirchmunk-hybrid-benchmark-followups_backlog_frozen.md](../frozen/sirchmunk-hybrid-benchmark-followups_backlog_frozen.md) 冻结后无人接手的上游 PR 跟踪。台账三问的答案并入 §1.3
 >
@@ -274,6 +280,8 @@ storage_gc（纯函数，主 venv 可离线单测）
 | —（漏登） | TUF5 残留、冒烟写主仓库存储、`delete()` 共享判定、上游版本差距、#188 补丁保全 | G1–G5 → PSF6 / PSF3 / PSF1 / PSF4 / PSF5 |
 
 ### 10.2 上游跟踪表（PSF5，首轮核对 2026-12-22）
+
+> 冻结注（2026-12-22）：下表未关闭条目（PR #188 / #189、pageindex 去重草稿）随冻结转入 [pageindex-sidecar-upstream-tracking 台账](../backlog/pageindex-sidecar-upstream-tracking_backlog.md) 跟踪；本表保留为冻结时点快照，不再更新。auth middleware 一行已随 401→500 草稿关闭而闭环，仅余「生产检出同步后现象消失」的时点记录义务。
 
 | 条目 | 上游 | 状态（核对日期） | 本项目侧影响 | 关闭条件 |
 |------|------|------------------|--------------|----------|
