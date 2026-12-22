@@ -812,6 +812,23 @@ RAG_PAGEINDEX_INTEGRATION=1 pytest tests/e2e/test_pageindex_integration.py -v -s
 
 门控覆盖：sidecar `/status`、MD 检索证据带「章节 · 行号」且 `source_path` 回映射原 MD、PDF 检索证据带页码、Chat `longdoc` 端到端出答案与引用（trace 记 `tree_search` 阶段且不泄漏 token）。运行时把延迟与 token 观测记录回规格任务表。
 
+#### 门控冒烟的存储隔离（PSF3，2026-12-22）
+
+凡在**临时 workspace**（TUS / PSF 类门控冒烟的隔离 workspace）内建树，**不得共用主仓库的 pageindex sidecar（:8585）**：主 sidecar 的 `PAGEINDEX_STORAGE` 指向主仓库 `data/db/pageindex/`，workspace 内 `pageindex_sync.py` 建出的树会落进主仓库存储（TUS7 / TUF5 两次实际发生；40 号写污染守卫监视的是执行 pytest 的仓库根，看不到另一个进程的写入）。正确做法是另起一个**独立 sidecar 实例**（沿用 31 号 SPE5 `:8594` 独立端口先例），可按以下步骤复现：
+
+1. **独立 env 文件**：`cp scripts/pageindex/env.example <workspace>/.env-pageindex-smoke`。LLM 端点项（`LLM_MODEL` / `LLM_API_BASE` / `LLM_API_KEY` 等）与主 sidecar 相同，另改三项：
+   - `PAGEINDEX_PORT=8594`——任取非 8585 端口（仍只绑 loopback）；
+   - `PAGEINDEX_STORAGE=<workspace>/data/db/pageindex`——**写绝对路径**（`start_sidecar.sh` 会把相对路径按仓库根解析）；
+   - `PAGEINDEX_API_TOKEN`——与 workspace config 的 `tree_search.api_token` 用同一值（可复用主 token）。
+2. **启动独立实例**（复用同一个 `.venv-pageindex`，版本同源；主 `:8585` 可继续运行，两者互不影响）：
+
+   ```bash
+   bash scripts/pageindex/start_sidecar.sh .venv-pageindex <workspace>/.env-pageindex-smoke
+   ```
+
+3. **workspace config 指向独立实例**：workspace 的 `config/settings.yaml` 中 `tree_search.base_url` 设为 `http://127.0.0.1:8594`。
+4. **收尾**：冒烟结束后停该实例（前台 Ctrl-C，或 `lsof -ti :8594 | xargs kill`）。树与派生 PDF 全部落在 workspace 内的 `PAGEINDEX_STORAGE`，主仓库 `:8585` 与 `data/db/pageindex/` 全程不参与、**结束后无需清理**；稳妥起见可在主仓库跑 `python scripts/pageindex_sync.py --purge-orphans --dry-run`，复核计数与开跑前一致。
+
 ## 13. 本地 Cross-Encoder 精排
 
 `config/settings.yaml` 的 `rerank` 节默认配置为 `backend: cross_encoder` + `model: BAAI/bge-reranker-v2-m3` + `top_m: 10` + 顶层键 `max_length: 1024`（自由键收进 `rerank.extra`，注意**不嵌套** `extra:` 子字典；RMU 系列 D1 终裁 2026-12-03；设计契约见 DEV_SPEC D6 / B7.8，交付规格见 [20_CROSS_ENCODER_RERANKER_SPEC_frozen](../frozen/20_CROSS_ENCODER_RERANKER_SPEC_frozen.md) 与 [24_RERANKER_MULTILINGUAL_UPGRADE_SPEC_frozen](../frozen/24_RERANKER_MULTILINGUAL_UPGRADE_SPEC_frozen.md)）。精排在 RRF 融合之后执行，只对 `top_m` 条候选打分重排。
