@@ -2,6 +2,12 @@
 
 # Agentic `llm_usages` 逐调用明细进 Trace 规格 (AGENTIC_LLM_USAGES_DETAIL_SPEC)
 
+> **📌 冻结记录**
+>
+> - 冻结时间：2026-12-22
+> - 完成概要：ALU0–ALU5 全部交付（验收清单 7/7）——`AgenticSearchResponse.llm_usages` 逐调用归一明细契约与解析（含 TUF5 真实 7 键形态 fixture）、`agentic_search.trace_llm_usages` 配置开关（缺省 false）、`agentic_search.details.llm_usages` 与 `hybrid.details.agentic_usage.llm_usages` 两个 trace 写入点（截断 32 条、开关关闭与基线逐字节一致、`stage_tokens()` 零改动）、ALU4 门控真实冒烟（FAST Σ=2796==total、`query.py --agentic` Σ=2692==total，守恒成立，明细含 `cached_prompt_tokens`）、USAGE_GUIDE §2.8 与模块 docstring 回写；终局禁网全量 4574 passed / 51 skipped / 1 xfailed、红线 0 违规、文档守卫 45 passed、前端 vitest 302 passed。交付后经 3 轮本地多 Agent 审查（5 + 3 + 1 单位）：第 1 轮 4 P3、第 2 轮 1 P2 + 1 P3（P3 实测否决）、第 3 轮 1 P3，全部 fix-now 落地、无 fix-later 遗留（见 §5.1–§5.3）。
+> - 遗留：DEEP 单题门控冒烟可选项按 D8 裁决暂缓（本轮预算控制，未建台账；后续需要时按 41 号 §1.5 同类流程单独授权）。
+
 > 版本：0.1 — 立项版（2026-12-22）：由提案审查后单文件晋升；提案勘误 E1–E8 并入 §1.4；D1–D8 已于 2026-12-22 裁决（全部按起草建议；D8 本轮仅必做项、DEEP 暂缓），见 §1.5
 >
 > 起源与决策依据：由 backlog/agentic-llm-usages-detail_backlog.md 单文件晋升，原文见 git 历史（纯移动提交 `174f7c7`）。提案起源为 [41_TOKEN_USAGE_FOLLOWUPS_SPEC_frozen.md](../frozen/41_TOKEN_USAGE_FOLLOWUPS_SPEC_frozen.md) §1.5 D2 的重开条件（「TUF5 门控顺带抓取一次真实响应，若逐调用含 prompt / completion 拆分且用户需要，再按章节追加任务」）与 TUF5 任务行的抓取结论。提案三问的答案并入 §1.3
