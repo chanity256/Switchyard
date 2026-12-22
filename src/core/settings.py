@@ -482,6 +482,9 @@ class AgenticSearchConfig:
     allowed_roots: list[str] = field(default_factory=list)
     # 白名单内的强制排除子串（fail-closed，宁可误拒）。
     denied_substrings: list[str] = field(default_factory=lambda: [".env", ".git", "data/db"])
+    # ALU2/D4：开启后 agentic trace 阶段 details 追加逐调用 llm_usages 归一明细
+    # （诊断用，不进 stage_tokens() 汇总）；关闭（默认）时 trace 与基线逐字节一致。
+    trace_llm_usages: bool = False
     extra: dict[str, Any] = field(default_factory=dict)
 
 
@@ -1346,6 +1349,9 @@ def _build_agentic_search(sec: dict[str, Any]) -> AgenticSearchConfig:
     enable_dir_scan = _opt(sec, "enable_dir_scan", True)
     if not isinstance(enable_dir_scan, bool):
         raise ConfigError("config field 'agentic_search.enable_dir_scan' must be a boolean")
+    trace_llm_usages = _opt(sec, "trace_llm_usages", False)
+    if not isinstance(trace_llm_usages, bool):
+        raise ConfigError("config field 'agentic_search.trace_llm_usages' must be a boolean")
 
     # 触发策略（S2.2）：策略名非法 fail-fast；阈值/下限字段即使当前
     # 策略用不到也照常校验，保证配置整体一致。
@@ -1387,7 +1393,8 @@ def _build_agentic_search(sec: dict[str, Any]) -> AgenticSearchConfig:
     known = {
         "enabled", "backend", "base_url", "api_token", "mode", "allow_deep",
         "timeout_s", "top_k_files", "max_loops", "max_token_budget",
-        "max_depth", "enable_dir_scan", "trigger", "trigger_score_threshold", "trigger_min_results",
+        "max_depth", "enable_dir_scan", "trace_llm_usages",
+        "trigger", "trigger_score_threshold", "trigger_min_results",
         "allowed_roots", "denied_substrings",
     }
     return AgenticSearchConfig(
@@ -1403,6 +1410,7 @@ def _build_agentic_search(sec: dict[str, Any]) -> AgenticSearchConfig:
         max_token_budget=max_token_budget,
         max_depth=max_depth,
         enable_dir_scan=enable_dir_scan,
+        trace_llm_usages=trace_llm_usages,
         trigger=trigger,
         trigger_score_threshold=float(trigger_score_threshold),
         trigger_min_results=trigger_min_results,

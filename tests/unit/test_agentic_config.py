@@ -228,3 +228,40 @@ class TestPositiveIntErrorText:
             match=rf"config field 'agentic_search\.{key}' must be a positive integer",
         ):
             load_settings(_write(tmp_path, f"agentic_search:\n  {key}: true\n"))
+
+
+class TestTraceLlmUsagesConfig:
+    """ALU2（AGENTIC_LLM_USAGES_DETAIL_SPEC D4）：trace_llm_usages 开关，
+    缺失走默认 false（= 基线）、非 bool fail-fast、仓库配置可解析且为 false。"""
+
+    def test_default_false_when_missing(self, tmp_path: Path):
+        config = load_settings(_write(tmp_path, "")).agentic_search
+        assert config.trace_llm_usages is False
+        assert "trace_llm_usages" not in config.extra
+
+    def test_explicit_true_loaded(self, tmp_path: Path):
+        yaml = "agentic_search:\n  trace_llm_usages: true\n"
+        config = load_settings(_write(tmp_path, yaml)).agentic_search
+        assert config.trace_llm_usages is True
+        assert "trace_llm_usages" not in config.extra
+
+    @pytest.mark.parametrize(
+        "section",
+        [
+            "agentic_search:\n  trace_llm_usages: 'yes'\n",
+            "agentic_search:\n  trace_llm_usages: 1\n",
+            "agentic_search:\n  trace_llm_usages: 0\n",
+            "agentic_search:\n  trace_llm_usages: 'on'\n",
+        ],
+    )
+    def test_non_bool_fail_fast(self, tmp_path: Path, section: str):
+        with pytest.raises(ConfigError, match="trace_llm_usages"):
+            load_settings(_write(tmp_path, section))
+
+    def test_repo_settings_yaml_trace_llm_usages_false(self):
+        """仓库 config/settings.yaml 该键为 false（缺省 = 基线）。"""
+        repo_yaml = Path(__file__).resolve().parents[2] / "config/settings.yaml"
+        import yaml as _yaml
+
+        section = _yaml.safe_load(repo_yaml.read_text(encoding="utf-8"))["agentic_search"]
+        assert section["trace_llm_usages"] is False
