@@ -2,7 +2,7 @@
 
 # Agentic `llm_usages` 逐调用明细进 Trace 规格 (AGENTIC_LLM_USAGES_DETAIL_SPEC)
 
-> 版本：0.1 — 立项版（2026-12-22）：由提案审查后单文件晋升；提案勘误 E1–E8 并入 §1.4，前置决策 D1–D8 待裁决（§1.5）
+> 版本：0.1 — 立项版（2026-12-22）：由提案审查后单文件晋升；提案勘误 E1–E8 并入 §1.4；D1–D8 已于 2026-12-22 裁决（全部按起草建议；D8 本轮仅必做项、DEEP 暂缓），见 §1.5
 >
 > 起源与决策依据：由 backlog/agentic-llm-usages-detail_backlog.md 单文件晋升，原文见 git 历史（纯移动提交 `174f7c7`）。提案起源为 [41_TOKEN_USAGE_FOLLOWUPS_SPEC_frozen.md](../frozen/41_TOKEN_USAGE_FOLLOWUPS_SPEC_frozen.md) §1.5 D2 的重开条件（「TUF5 门控顺带抓取一次真实响应，若逐调用含 prompt / completion 拆分且用户需要，再按章节追加任务」）与 TUF5 任务行的抓取结论。提案三问的答案并入 §1.3
 >
@@ -78,14 +78,14 @@
 
 | 编号 | 决策 | 当前状态 | 起草建议 |
 |------|------|----------|----------|
-| D1 | 作用范围 | 待裁决 | `agentic_search` 阶段（经 `AgenticSearchTool._record_trace` 一处覆盖 MCP / Chat / Playground）+ `hybrid` 第三路，两处同一开关。替代方案：只做第三路（提案原写法）——该路径只有 `query.py --agentic` 触发，日常使用几乎拿不到明细 |
-| D2 | 明细形态 | 待裁决 | 逐条经 `normalize_usage` 归一（三项 + 可选 `cached_prompt_tokens` / `reasoning_tokens`，键序与 `TOKEN_KEYS` + `EXTENSION_TOKEN_KEYS` 一致）；无法归一的条目（非 dict、三项全缺）跳过，因此条数可能少于 `llm_call_count`，差值本身可见。`prompt_cache_miss_tokens` 可由 prompt − cached 推出，不单独保留。替代方案：原样透传 provider 字段——键名随 provider 变、嵌套结构不可控，违背 38 号 D1「provider 原始 usage 包不逐次透传」 |
-| D3 | 落位与键名 | 待裁决 | `agentic_search` 阶段 details 追加 `llm_usages`（与 `llm_call_count` / `total_llm_tokens` 同层）；`hybrid` 阶段写进既有 `agentic_usage` 子字典的第三个可选键 `llm_usages`（41 号 D1 两键不变，`stage_tokens()` 只读两键，汇总不受影响）。只在开关开启且归一后列表非空时出键。替代方案：`hybrid` 顶层另起 `agentic_llm_usages`——语义上与 `agentic_usage` 割裂 |
-| D4 | 开关与默认值 | 待裁决 | 新增 `agentic_search.trace_llm_usages: bool`，代码缺省 `false`（= 基线）、仓库 `config/settings.yaml` 同为 `false`，分析时手动开启；非 bool 值 fail-fast（对齐 `enable_dir_scan` 校验）。开关只控制 trace 写入，响应对象上的解析结果恒存在（内存态，不影响任何输出） |
-| D5 | 汇总与展示 | 待裁决 | 一期不从明细派生汇总：`stage_tokens()` 的 `sidecar_llm` 行仍只有 calls / total（38 号 TUS5 口径不变）；前端零改动，明细经既有阶段 details JSON 视图可见。替代方案：派生 prompt / completion / 扩展键进 `sidecar_llm` 行——改变 38 号口径与前端「sidecar 两个分量列显示 `-`」的约定，另立任务 |
-| D6 | 条数上限 | 待裁决 | 每个阶段最多写 32 条（实测 DEEP ≤ 10，留 3 倍余量）；超出时只写前 32 条并追加 `llm_usages_truncated: true`。替代方案：不设上限——上游循环参数（`max_loops`）调大时 JSONL 体积不受控 |
-| D7 | 守恒不成立时的口径 | 待裁决 | 汇总以 sidecar 回传的 `total_llm_tokens` 为准（口径不变），明细只作诊断；代码不做守恒校验、不改写任一方。ALU4 记录 Σ 与总量的差值：相等写入验收；不等记入 §9 风险并在 USAGE_GUIDE 注明「明细之和可能不等于汇总」，不阻塞收口 |
-| D8 | ALU4 门控范围与预算 | 待裁决 | 必做：Agentic FAST 单题（约 2.6K）+ `scripts/query.py --agentic` 单次（约 2.6K）；可选：DEEP 单题（受 `max_token_budget` 32000 封顶）。上限 4 万 token（含 DEEP）或 1 万 token（不含）；复用 `RAG_TOKEN_USAGE_INTEGRATION=1` 门控 |
+| D1 | 作用范围 | 已裁决（2026-12-22，按起草建议执行） | `agentic_search` 阶段（经 `AgenticSearchTool._record_trace` 一处覆盖 MCP / Chat / Playground）+ `hybrid` 第三路，两处同一开关。替代方案：只做第三路（提案原写法）——该路径只有 `query.py --agentic` 触发，日常使用几乎拿不到明细 |
+| D2 | 明细形态 | 已裁决（2026-12-22，按起草建议执行） | 逐条经 `normalize_usage` 归一（三项 + 可选 `cached_prompt_tokens` / `reasoning_tokens`，键序与 `TOKEN_KEYS` + `EXTENSION_TOKEN_KEYS` 一致）；无法归一的条目（非 dict、三项全缺）跳过，因此条数可能少于 `llm_call_count`，差值本身可见。`prompt_cache_miss_tokens` 可由 prompt − cached 推出，不单独保留。替代方案：原样透传 provider 字段——键名随 provider 变、嵌套结构不可控，违背 38 号 D1「provider 原始 usage 包不逐次透传」 |
+| D3 | 落位与键名 | 已裁决（2026-12-22，按起草建议执行） | `agentic_search` 阶段 details 追加 `llm_usages`（与 `llm_call_count` / `total_llm_tokens` 同层）；`hybrid` 阶段写进既有 `agentic_usage` 子字典的第三个可选键 `llm_usages`（41 号 D1 两键不变，`stage_tokens()` 只读两键，汇总不受影响）。只在开关开启且归一后列表非空时出键。替代方案：`hybrid` 顶层另起 `agentic_llm_usages`——语义上与 `agentic_usage` 割裂 |
+| D4 | 开关与默认值 | 已裁决（2026-12-22，按起草建议执行） | 新增 `agentic_search.trace_llm_usages: bool`，代码缺省 `false`（= 基线）、仓库 `config/settings.yaml` 同为 `false`，分析时手动开启；非 bool 值 fail-fast（对齐 `enable_dir_scan` 校验）。开关只控制 trace 写入，响应对象上的解析结果恒存在（内存态，不影响任何输出） |
+| D5 | 汇总与展示 | 已裁决（2026-12-22，按起草建议执行） | 一期不从明细派生汇总：`stage_tokens()` 的 `sidecar_llm` 行仍只有 calls / total（38 号 TUS5 口径不变）；前端零改动，明细经既有阶段 details JSON 视图可见。替代方案：派生 prompt / completion / 扩展键进 `sidecar_llm` 行——改变 38 号口径与前端「sidecar 两个分量列显示 `-`」的约定，另立任务 |
+| D6 | 条数上限 | 已裁决（2026-12-22，按起草建议执行） | 每个阶段最多写 32 条（实测 DEEP ≤ 10，留 3 倍余量）；超出时只写前 32 条并追加 `llm_usages_truncated: true`。替代方案：不设上限——上游循环参数（`max_loops`）调大时 JSONL 体积不受控 |
+| D7 | 守恒不成立时的口径 | 已裁决（2026-12-22，按起草建议执行） | 汇总以 sidecar 回传的 `total_llm_tokens` 为准（口径不变），明细只作诊断；代码不做守恒校验、不改写任一方。ALU4 记录 Σ 与总量的差值：相等写入验收；不等记入 §9 风险并在 USAGE_GUIDE 注明「明细之和可能不等于汇总」，不阻塞收口 |
+| D8 | ALU4 门控范围与预算 | 已裁决（2026-12-22）：本轮只做必做项（Agentic FAST 单题 + `scripts/query.py --agentic` 单次，上限 1 万 token）；DEEP 可选项本轮不做（预算控制），留待后续单独授权 | 必做：Agentic FAST 单题（约 2.6K）+ `scripts/query.py --agentic` 单次（约 2.6K）；可选：DEEP 单题（受 `max_token_budget` 32000 封顶）。上限 4 万 token（含 DEEP）或 1 万 token（不含）；复用 `RAG_TOKEN_USAGE_INTEGRATION=1` 门控 |
 
 ## 2. 核心目标与范围
 
