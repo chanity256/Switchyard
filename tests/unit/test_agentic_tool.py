@@ -314,3 +314,77 @@ class TestLlmUsagesFiltered:
         tool = AgenticSearchTool(search=fake, settings=env["settings"])
         result = tool({"query": "q"})
         json.dumps(result)  # 明细不进 agentic meta / citations，结构仍 JSON 安全
+
+
+# ALU3：trace 写入点开关两态（AGENTIC_LLM_USAGES_DETAIL_SPEC §3.4，D1 / D3 / D6）
+class TestTraceLlmUsages:
+    _USAGES = [
+        {"prompt_tokens": 100, "completion_tokens": 20, "total_tokens": 120, "cached_prompt_tokens": 64},
+        {"prompt_tokens": 50, "completion_tokens": 10, "total_tokens": 60, "reasoning_tokens": 7},
+    ]
+    _BASELINE_KEYS = [
+        "backend", "mode", "evidences", "evidence_files",
+        "llm_call_count", "total_llm_tokens", "elapsed_ms", "agentic_telemetry",
+    ]
+
+    def _tool(self, env, *, trace_llm_usages: bool, usages=None) -> AgenticSearchTool:
+        config = _config(trace_llm_usages=trace_llm_usages, allowed_roots=[str(env["docs"])])
+        settings = _Settings(config, env["log_file"])
+        fake = FakeAgenticSearch(
+            evidences=[AgenticEvidence(source_path=str(env["docs"] / "a.md"), snippet="s", score=0.9)],
+            source_files=[str(env["docs"] / "a.md")],
+            llm_usages=usages,
+        )
+        return AgenticSearchTool(search=fake, settings=settings)
+
+    @staticmethod
+    def _stage_details(env, tool) -> dict:
+        tool({"query": "q"})
+        trace = json.loads(Path(env["log_file"]).read_text(encoding="utf-8").strip().splitlines()[-1])
+        stage = next(s for s in trace["stages"] if s["stage"] == "agentic_search")
+        return stage["details"]
+
+    def test_switch_on_appends_llm_usages_after_baseline_keys(self, env):
+        details = self._stage_details(env, self._tool(env, trace_llm_usages=True, usages=self._USAGES))
+        # D3：既有键与键序不变，llm_usages 追加在末尾；明细逐条透传（已是归一形态）。
+        assert list(details.keys()) == self._BASELINE_KEYS + ["llm_usages"]
+        assert details["llm_usages"] == self._USAGES
+        assert details["llm_call_count"] == 2 and details["total_llm_tokens"] == 1024
+
+    def test_switch_on_truncates_beyond_limit_and_marks(self, env):
+        usages = [{"prompt_tokens": i, "completion_tokens": 0, "total_tokens": i} for i in range(40)]
+        details = self._stage_details(env, self._tool(env, trace_llm_usages=True, usages=usages))
+        # D6：只写前 32 条并追加截断标记；键序为 llm_usages → llm_usages_truncated。
+        assert len(details["llm_usages"]) == 32
+        assert details["llm_usages"][0] == usages[0] and details["llm_usages"][-1] == usages[31]
+        assert details["llm_usages_truncated"] is True
+        assert list(details.keys()) == self._BASELINE_KEYS + ["llm_usages", "llm_usages_truncated"]
+
+    def test_switch_on_without_usages_keeps_baseline_details(self, env):
+        baseline = self._stage_details(env, self._tool(env, trace_llm_usages=False, usages=None))
+        details = self._stage_details(env, self._tool(env, trace_llm_usages=True, usages=None))
+        assert details == baseline
+        assert "llm_usages" not in details
+
+    def test_switch_off_details_byte_identical_to_baseline_even_with_usages(self, env):
+        baseline = self._stage_details(env, self._tool(env, trace_llm_usages=False, usages=None))
+        details = self._stage_details(env, self._tool(env, trace_llm_usages=False, usages=self._USAGES))
+        # 关键验收：开关关闭时 details 与基线逐字节一致（响应带明细也不出键）。
+        assert details == baseline
+        assert list(details.keys()) == self._BASELINE_KEYS
+        assert baseline == {
+            "backend": "fake",
+            "mode": "FAST",
+            "evidences": 1,
+            "evidence_files": 1,
+            "llm_call_count": 2,
+            "total_llm_tokens": 1024,
+            "elapsed_ms": None,
+            "agentic_telemetry": None,
+        }
+
+    def test_switch_on_usages_survive_persisted_json_key_order(self, env):
+        self._tool(env, trace_llm_usages=True, usages=self._USAGES)({"query": "q"})
+        raw = Path(env["log_file"]).read_text(encoding="utf-8").strip().splitlines()[-1]
+        stage = next(s for s in json.loads(raw)["stages"] if s["stage"] == "agentic_search")
+        assert list(stage["details"].keys()) == self._BASELINE_KEYS + ["llm_usages"]

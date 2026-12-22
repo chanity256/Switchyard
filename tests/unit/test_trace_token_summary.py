@@ -758,3 +758,32 @@ class TestExtensionTokenKeys:
                 "calls": 1, "total_tokens": 10,
             },
         ]
+
+
+# ALU3：逐调用明细（llm_usages）不进汇总——开关两态下 stage_tokens() 输出相同
+# （AGENTIC_LLM_USAGES_DETAIL_SPEC D5；stage_tokens() 对明细零读取）
+class TestLlmUsagesDetailDoesNotAffectSummary:
+    def test_agentic_llm_usages_detail_does_not_change_stage_tokens(self):
+        usages = [
+            {"prompt_tokens": 100, "completion_tokens": 20, "total_tokens": 120, "cached_prompt_tokens": 64},
+            {"prompt_tokens": 50, "completion_tokens": 10, "total_tokens": 60, "reasoning_tokens": 7},
+        ]
+        with_detail = [_stage("agentic_search", "fast", llm_call_count=2, total_llm_tokens=180, llm_usages=usages)]
+        without_detail = [_stage("agentic_search", "fast", llm_call_count=2, total_llm_tokens=180)]
+        service = TraceService()
+        assert service.stage_tokens(_trace(with_detail)) == service.stage_tokens(_trace(without_detail))
+
+    def test_hybrid_agentic_usage_llm_usages_does_not_change_stage_tokens(self):
+        usages = [{"prompt_tokens": 10, "completion_tokens": 2, "total_tokens": 12}]
+        with_detail = [
+            _stage(
+                "hybrid",
+                "hybrid_search",
+                agentic_usage={"llm_call_count": 1, "total_llm_tokens": 12, "llm_usages": usages},
+            ),
+        ]
+        without_detail = [
+            _stage("hybrid", "hybrid_search", agentic_usage={"llm_call_count": 1, "total_llm_tokens": 12}),
+        ]
+        service = TraceService()
+        assert service.stage_tokens(_trace(with_detail)) == service.stage_tokens(_trace(without_detail))

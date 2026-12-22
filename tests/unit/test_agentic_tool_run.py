@@ -100,3 +100,46 @@ def test_call_error_path_keeps_legacy_no_persist(env):
     tool = AgenticSearchTool(search=_fake(env, error=AgenticSearchBackendError("down")), settings=env["settings"])
     assert tool({"query": "q"})["isError"] is True
     assert not env["log_file"].exists()
+
+
+# ALU3：注入 trace 路径（Chat）的逐调用明细落位与开关两态
+# （AGENTIC_LLM_USAGES_DETAIL_SPEC §3.4，D1 / D3 / D6）
+_USAGES = [
+    {"prompt_tokens": 100, "completion_tokens": 20, "total_tokens": 120, "cached_prompt_tokens": 64},
+    {"prompt_tokens": 50, "completion_tokens": 10, "total_tokens": 60, "reasoning_tokens": 7},
+]
+
+
+def _usage_settings(env, *, on: bool) -> _Settings:
+    config = AgenticSearchConfig(enabled=True, trace_llm_usages=on, allowed_roots=[str(env["docs"])])
+    return _Settings(config, str(env["log_file"]))
+
+
+def test_injected_trace_records_llm_usages_when_switch_on(env):
+    tool = AgenticSearchTool(search=_fake(env, llm_usages=_USAGES), settings=_usage_settings(env, on=True))
+    trace = _trace()
+
+    tool.run({"query": "q"}, trace=trace)
+
+    details = trace.get_stage("agentic_search")["details"]
+    assert details["llm_usages"] == _USAGES
+    # 既有键不受影响；注入 trace 依旧不 finish、不落盘。
+    assert details["evidences"] == 1 and details["mode"] == "FAST"
+    assert trace.total_elapsed_ms is None
+    assert not env["log_file"].exists()
+
+
+def test_injected_trace_switch_off_details_identical_to_baseline(env):
+    baseline_tool = AgenticSearchTool(search=_fake(env), settings=_usage_settings(env, on=False))
+    baseline_trace = _trace()
+    baseline_tool.run({"query": "q"}, trace=baseline_trace)
+
+    tool = AgenticSearchTool(search=_fake(env, llm_usages=_USAGES), settings=_usage_settings(env, on=False))
+    trace = _trace()
+    tool.run({"query": "q"}, trace=trace)
+
+    details = trace.get_stage("agentic_search")["details"]
+    baseline = baseline_trace.get_stage("agentic_search")["details"]
+    # 开关关闭：响应带明细也不出键，details 与基线（无明细 fake）逐字段一致。
+    assert details == baseline
+    assert "llm_usages" not in details

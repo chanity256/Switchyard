@@ -478,3 +478,102 @@ def test_untriggered_details_byte_identical_with_stale_adapter_state(settings):
     r2 = hybrid.search("query", 5, trace=t2)
     assert r1 == r2
     assert _trace_stages_normalized(t1) == _trace_stages_normalized(t2)
+
+
+# ---------------------------------------------------------------------------
+# ALU3：hybrid.agentic_usage 逐调用明细（AGENTIC_LLM_USAGES_DETAIL_SPEC §3.4，D3/D6）
+# ---------------------------------------------------------------------------
+
+
+def _enabled_usages(settings, *, trigger: str):
+    """在 ``_enabled`` 基础上再开 trace_llm_usages（不动既有 helper 语义）。"""
+    base = _enabled(settings, trigger=trigger)
+    return replace(base, agentic_search=replace(base.agentic_search, trace_llm_usages=True))
+
+
+_USAGE = [{"prompt_tokens": 10, "completion_tokens": 2, "total_tokens": 12, "cached_prompt_tokens": 4}]
+
+
+def test_triggered_agentic_usage_llm_usages_written_when_switch_on(settings):
+    agentic = _FakeAgenticAdapter(
+        response={"llm_call_count": 1, "total_llm_tokens": 12, "llm_usages": _USAGE}
+    )
+    hybrid = _make(_enabled_usages(settings, trigger=TRIGGER_ALWAYS), agentic=agentic)
+    trace = TraceContext()
+    hybrid.search("query", 10, trace=trace)
+    details = trace.get_stage("hybrid")["details"]
+    # D3：llm_usages 追加进既有 agentic_usage 子字典，两键原样保留。
+    assert details["agentic_usage"] == {
+        "llm_call_count": 1, "total_llm_tokens": 12, "llm_usages": _USAGE,
+    }
+    assert details["routes"]["agentic"] == 2  # 既有 agentic 字段不受影响
+
+
+def test_triggered_agentic_usage_llm_usages_truncates_beyond_limit(settings):
+    usages = [{"prompt_tokens": i, "completion_tokens": 0, "total_tokens": i} for i in range(40)]
+    agentic = _FakeAgenticAdapter(
+        response={"llm_call_count": 40, "total_llm_tokens": 780, "llm_usages": usages}
+    )
+    hybrid = _make(_enabled_usages(settings, trigger=TRIGGER_ALWAYS), agentic=agentic)
+    trace = TraceContext()
+    hybrid.search("query", 10, trace=trace)
+    usage = trace.get_stage("hybrid")["details"]["agentic_usage"]
+    # D6：前 32 条 + 截断标记（键序：llm_usages → llm_usages_truncated）。
+    assert list(usage.keys()) == ["llm_call_count", "total_llm_tokens", "llm_usages", "llm_usages_truncated"]
+    assert usage["llm_usages"] == usages[:32]
+    assert usage["llm_usages_truncated"] is True
+
+
+def test_triggered_agentic_usage_only_llm_usages_when_counts_missing(settings):
+    # 两键都缺但有明细：同样出 agentic_usage（只含 llm_usages），单测锁定。
+    agentic = _FakeAgenticAdapter(response={"llm_usages": _USAGE})
+    hybrid = _make(_enabled_usages(settings, trigger=TRIGGER_ALWAYS), agentic=agentic)
+    trace = TraceContext()
+    hybrid.search("query", 10, trace=trace)
+    assert trace.get_stage("hybrid")["details"]["agentic_usage"] == {"llm_usages": _USAGE}
+
+
+def test_agentic_usage_llm_usages_absent_when_switch_off(settings):
+    agentic = _FakeAgenticAdapter(
+        response={"llm_call_count": 1, "total_llm_tokens": 12, "llm_usages": _USAGE}
+    )
+    hybrid = _make(_enabled(settings, trigger=TRIGGER_ALWAYS), agentic=agentic)
+    trace = TraceContext()
+    hybrid.search("query", 10, trace=trace)
+    # 关键验收：开关关闭时 agentic_usage 与 TUF1 基线逐字节一致（两键）。
+    assert trace.get_stage("hybrid")["details"]["agentic_usage"] == {
+        "llm_call_count": 1, "total_llm_tokens": 12,
+    }
+
+
+def test_agentic_usage_absent_when_switch_off_and_counts_missing(settings):
+    agentic = _FakeAgenticAdapter(response={"llm_usages": _USAGE})
+    hybrid = _make(_enabled(settings, trigger=TRIGGER_ALWAYS), agentic=agentic)
+    trace = TraceContext()
+    hybrid.search("query", 10, trace=trace)
+    assert "agentic_usage" not in trace.get_stage("hybrid")["details"]
+
+
+def test_stale_last_response_does_not_leak_llm_usages(settings):
+    # TUF1 身份比对防护语义保持：残留响应（含其明细）不串入本次 details。
+    agentic = _FakeAgenticAdapter(update_last_response=False)
+    agentic.last_response = SimpleNamespace(
+        llm_call_count=9, total_llm_tokens=999, llm_usages=[{"total_tokens": 999}]
+    )
+    hybrid = _make(_enabled_usages(settings, trigger=TRIGGER_ALWAYS), agentic=agentic)
+    trace = TraceContext()
+    hybrid.search("query", 10, trace=trace)
+    assert agentic.calls == 1
+    assert "agentic_usage" not in trace.get_stage("hybrid")["details"]
+
+
+def test_failure_degradation_does_not_leak_stale_llm_usages(settings):
+    # 失败降级路径同样不读残留响应的明细（与 TUF1 降级语义一致）。
+    agentic = _FakeAgenticAdapter(error=RuntimeError("sidecar down"))
+    agentic.last_response = SimpleNamespace(
+        llm_call_count=7, total_llm_tokens=700, llm_usages=[{"total_tokens": 700}]
+    )
+    hybrid = _make(_enabled_usages(settings, trigger=TRIGGER_ALWAYS), agentic=agentic)
+    trace = TraceContext()
+    hybrid.search("query", 10, trace=trace)
+    assert "agentic_usage" not in trace.get_stage("hybrid")["details"]
