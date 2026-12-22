@@ -189,7 +189,7 @@ StageViews（前端）            —— details JSON 视图自然可见，零�
 | ALU2 | 开关（按 D4） | §4 ALU2 用例全绿；缺省关闭 | 已完成（2026-12-22）：7 个新用例全绿（含 4 例参数化 fail-fast）；禁网回归 206 passed（Fix-Rounds: 0，报告 `/tmp/spec-fleet/alu-20261222/reports/ALU2.md`，commit `2ef0da4`） |
 | ALU3 | Trace 写入（按 D1 / D3 / D6） | §4 ALU3 用例全绿；开关关闭时两阶段 details 与基线逐字节一致；`stage_tokens()` 两态输出相同 | 已完成（2026-12-22）：19 个新用例全绿（截断、两态基线一致、汇总两态相同均有用例锁定）；目标 5 文件 137 passed；禁网全量 4574 passed；红线 0 违规（Fix-Rounds: 0，报告 `/tmp/spec-fleet/alu-20261222/reports/ALU3.md`，commit `d326e6c`） |
 | ALU4 | 门控真实冒烟（需用户授权花 token，按 D7 / D8） | 冒烟用例非 skip 通过；真实 trace 中出现明细；条数与 Σ 关系实测数据回填本行 | 已完成（2026-12-22，仅必做项、DEEP 暂缓）：2 个门控用例非 skip 通过；实测 FAST 明细条数 2/2、Σ 逐调用 total_tokens=2796 == `total_llm_tokens=2796`；`query.py --agentic` 条数 2/2、Σ=2692 == total=2692——本轮守恒成立（D7 相等分支），明细含 `cached_prompt_tokens`（FAST 640/0，CLI 640/1152）。首次运行因 sidecar 掉线失败（0 token 损耗），重启后一次通过；总消耗远低于 1 万 token 上限（报告 `/tmp/spec-fleet/alu-20261222/reports/ALU4.md`，commit `ba199d8`）。2026-12-22 LMR 审查派生 ALU4.1–ALU4.3，见 §5.1 |
-| ALU4.1 | R-ALU4-01：明细证据 helper 的 `total_tokens` 断言对齐规格口径——改为「存在且为非 bool 的 int（允许 0）」，零值条目 print 记录不失败；涉及 `tests/e2e/test_token_usage_integration.py` | 用例离线自查仍全部 skip（gating 不变）；helper 断言语义与 §4 ALU4 一致；相关既有用例（helper 的两处调用方）不因放宽产生假通过路径的扩大说明写入报告 | 已完成（2026-12-22，`b90390c`：断言改「存在且非 bool int（允许 0）」，零/负值条目 print 留痕；「每条必须含 total_tokens 键」硬约束未放宽；离线自查 7 skipped，`test_agentic_converter` + `test_trace_token_summary` 86 passed） |
+| ALU4.1 | R-ALU4-01：明细证据 helper 的 `total_tokens` 断言对齐规格口径——改为「存在且为非 bool 的 int（允许 0）」，零值条目 print 记录不失败；涉及 `tests/e2e/test_token_usage_integration.py` | 用例离线自查仍全部 skip（gating 不变）；helper 断言语义与 §4 ALU4 一致；相关既有用例（helper 的两处调用方）不因放宽产生假通过路径的扩大说明写入报告 | 已完成（2026-12-22，`b90390c`：断言改「存在且非 bool int（允许 0）」，零/负值条目 print 留痕；「每条必须含 total_tokens 键」硬约束未放宽；离线自查 7 skipped，`test_agentic_converter` + `test_trace_token_summary` 86 passed）。第 2 轮复验派生修复见 §5.2（R-ALU4.1-01 P2 → `10d737e` 收紧为非负） |
 | ALU4.2 | R-ALU4-02：文件头覆盖清单补充 ⑤（TUF5 `query.py --agentic`）与 ⑥（ALU4 逐调用 `llm_usages` 明细）场景说明；涉及 `tests/e2e/test_token_usage_integration.py` | docstring 覆盖清单与文件内实际用例集合一致 | 已完成（2026-12-22，`f5c55aa`：⑤/⑥ 条目补齐，覆盖清单与 7 个用例一一对应） |
 | ALU4.3 | R-ALU4-03：ALU4 CLI 用例消除历史 trace 混淆——子进程启动前记录已有 trace_id 集合，只接受本次新增且 `metadata.query` 匹配的 trace；涉及 `tests/e2e/test_token_usage_integration.py` | 既有断言零改动（本用例为本轮新增交付物，收紧其取 trace 逻辑允许）；离线自查仍 skip；报告说明取数语义 | 已完成（2026-12-22，`2adf052`：子进程前快照 `pre_existing_trace_ids`，取数追加「不在快照中」过滤，失败文案附快照前条数） |
 | ALU5 | 回写与收口：按 §7 回写；全量禁网 pytest + 红线 + 文档守卫 + 前端 vitest | 回写完成；全量回归全绿；进入冻结流程 | 已完成（2026-12-22）：USAGE_GUIDE §2.8 逐调用明细说明、`base_agentic_search.py` / `converter.py` 模块文档字符串、MOC 两处条目回写；终局禁网全量 **4574 passed / 51 skipped / 1 xfailed**（`-o addopts=""` 取证口径）、红线 0 违规、文档守卫 45 passed、前端 vitest 24 文件 302 passed（含 StageViews 3 例）。2026-12-22 LMR 审查派生 ALU5.1，见 §5.1 |
@@ -211,6 +211,17 @@ StageViews（前端）            —— details JSON 视图自然可见，零�
 | 4 | P3 | R-ALU5-01 | `docs/specs/AGENTIC_LLM_USAGES_DETAIL_SPEC.md:77` | §1.5 标题仍是「前置决策（待裁决）」，与表内已裁决状态、MOC 描述矛盾 | fix-now | ALU5.1 |
 
 > 修复记录（2026-12-22）：4 条全部修复落地——ALU4.1 `b90390c`、ALU4.2 `f5c55aa`、ALU4.3 `2adf052`（worker 报告 `/tmp/review-fix/20261222-113952-feat-agentic-llm-usages-detail/reports/ALU4FIX.md`，Fix-Rounds: 0；离线自查 7 skipped，验收测试 86 passed）、ALU5.1 随 `8e23cfb`。复验：见 §5.2。
+
+### 5.2 第 2 轮 LMR 复验（2026-12-22，run `20261222-121701-feat-agentic-llm-usages-detail`）
+
+> 审查范围：`533a1a3..4a5b8b4`，3 个单位（ALU4.1–ALU4.3，直接匹配）；P0/P1 二次验证：未触发（0 个 P0/P1）。结论：ALU4.2 / ALU4.3 LGTM，ALU4.1 出 1 P2 + 1 P3；用户裁决 P2 fix-now、P3 won't-fix（实测否决）。完整报告：`logs/reviews/20261222-121701-feat-agentic-llm-usages-detail/report.md`（gitignored，不入库）。
+
+| # | 级别 | 稳定 ID | 位置 | 问题与依据 | 裁决 | 承接任务 |
+|---|---|---|---|---|---|---|
+| 1 | P2 | R-ALU4.1-01 | `tests/e2e/test_token_usage_integration.py:661` | `b90390c` 的放宽把负值 `total_tokens` 一并放行（`value <= 0` 分支按零用量记录），超出 ALU4.1「允许 0」口径；负值属畸形数据，扩大假通过面 | fix-now（2026-12-22 用户裁决，已落地） | ALU4.1 |
+| 2 | P3 | R-ALU4.1-02 | `tests/e2e/test_token_usage_integration.py:731` | CLI 用例 docstring 仍写「每条含正 total_tokens」，与 helper 新语义矛盾 | won't-fix：实测否决——当前分支 line 731 已是「每条含 total_tokens（非 bool 的 int，允许 0）」；该 docstring 修复存在，只是随 hunk 拆分落在 ALU4.3 标签的 `2adf052`，ALU4.1 单位快照未包含（sed 731 证据） | — |
+
+> 第 2 轮修复记录（2026-12-22）：R-ALU4.1-01 `10d737e`——断言收紧为非负 int（`value >= 0`），仅 `value == 0` 走 print 记录，helper docstring 删「或负值」表述；离线自查 7 skipped。第 3 轮复验（范围 `4a5b8b4..10d737e`）待用户确认额度。
 
 ## 6. 验收清单
 
