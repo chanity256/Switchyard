@@ -25,26 +25,29 @@ rex events -s <SESSION> --json                  # 跟踪会话事件
 
 先建 shell pane,再用 send 启动 droid(不要把 droid 直接作为 pane 程序——它退出后 pane 就废了):
 
-默认走 `droid exec` 非交互模式(参数基线见 SKILL.md §5.1:autonomy=medium,模型用 droid 默认):
+默认走**交互式 `droid`**(参数基线见 SKILL.md §5.1:autonomy=medium,模型用 droid 默认),可旁观审批、可中途插话:
 
 ```sh
 blk=$(rex split -b "$parent" --split=below --ratio 50 --label ORF1 -c "$wt" --json | jq -er '.block_ids[0]')
 sleep 2
 run=/tmp/spec-fleet/<run>   # run 目录
-mkdir -p "$run"/{prompts,reports,logs}   # 先建目录:console redirect、tee、报告写入都依赖,缺了 droid exec 启动即失败
-rex send -b "$blk" "droid exec --auto medium -f $run/prompts/ORF1.txt > $run/logs/ORF1.console.log 2>&1"
+mkdir -p "$run"/{prompts,reports,logs}   # 先建目录:报告、tee、兜底 exec 的 console redirect 都依赖它,缺了启动即失败
+rex send -b "$blk" 'droid --auto medium "$(cat /tmp/spec-fleet/<run>/prompts/ORF1.txt)"'
 rex send-key -b "$blk" enter
 ```
 
 - pane label 一律用任务编号(ORF1 / CTP2),与报告文件名对应。
-- exec 非交互、无审批门:行为边界由 `--auto` 级别决定,完成后 pane 回到 shell 提示符;完成判断靠报告文件 + `rex block call -b <BLOCK> process` 的 last_exit,不靠 pane。
+- 交互式显式带 `--auto medium`,不依赖 droid 默认档位,也不靠运行中按键(Ctrl+L / Shift+Tab)调档;它保留审批门(行为同时受 `--auto` 与审批门约束)。
+- 交互式无自动批:遇到待批准命令,parent 只代批测试/静态检查/只读命令,其余留给用户;完成判断仍只看报告文件与 `.done`。
 - 临时换模型才加 `-m <id>`;自定义模型 id 的数字后缀随本机注册变化,用 `droid exec --help` 的 Custom Models 清单核对。
-- 需要用户旁观审批或中途插话的任务,才退回交互式启动(无自动批,行为靠审批门约束):
+- **兜底:无头 `droid exec`** 仅当用户明确要求无头/无人值守或任务稳定可全自动批量跑时切换,并事先告知用户差异(无审批门、用户不能插话、完成后 pane 回到 shell 提示符):
 
 ```sh
-rex send -b "$blk" 'droid "$(cat /tmp/spec-fleet/<run>/prompts/ORF1.txt)"'
+rex send -b "$blk" "droid exec --auto medium -f $run/prompts/ORF1.txt > $run/logs/ORF1.console.log 2>&1"
 rex send-key -b "$blk" enter
 ```
+
+- 兜底 exec 无审批门:行为边界由 `--auto` 级别决定;完成判断靠报告文件 + `rex block call -b <BLOCK> process` 的 last_exit,不靠 pane。
 
 ## droid exec 可选参数速查
 
@@ -81,10 +84,11 @@ rex send-key -b "$blk" enter
 
 ## 监控与审批
 
-- 判断 worker 完成只看报告文件与 `.done` 标记;`capture` 仅用于人看与诊断。exec worker 另可查 `rex block call -b <BLOCK> process` 的 last_exit(0 = exec 正常退出,但完成仍以报告文件为准)。
-- exec worker 无审批门:它不会再出现 ` > bash ... [enter] details | [esc] back` 式审批提示;行为边界由启动时的 `--auto` 级别决定(medium 禁 git push / sudo / 生产改动)。只有交互式启动的 worker 才有审批门,此时 parent 只代批测试/静态检查/只读命令,其他留给用户。
+- 判断 worker 完成只看报告文件与 `.done` 标记;`capture` 仅用于人看与诊断。兜底 exec worker 另可查 `rex block call -b <BLOCK> process` 的 last_exit(0 = exec 正常退出,但完成仍以报告文件为准)。
+- 默认交互式 worker 有审批门:出现 ` > bash ... [enter] details | [esc] back` 式审批提示时,parent 只代批测试/静态检查/只读命令,其他留给用户;行为边界同时受启动时的 `--auto` 级别约束(medium 禁 git push / sudo / 生产改动)。
+- 兜底 `droid exec` worker 无审批门:它不会再出现上述审批提示,行为边界完全由启动时的 `--auto` 级别决定。
 - TUI 会截断长输出、尾部常是 hooks 噪声:grep 关键词(passed/failed/完成)时放大窗口,最终以日志文件为准(exec worker 的控制台已重定向到 `logs/<TASK>.console.log`,直接读日志)。
-- worker 停滞(连续两个轮询周期输出无变化):capture 全文诊断;exec worker 无法用 `rex send` 追问(非交互会话已结束),只能看 last_exit 与日志定位,必要时重开 pane 重跑该任务。
+- worker 停滞(连续两个轮询周期输出无变化):capture 全文诊断;默认交互式 worker 可用 `rex send` 追问/催办;兜底 exec worker 无法追问(非交互会话已结束),只能看 last_exit 与日志定位,必要时重开 pane 重跑该任务。
 
 ## 清理
 
