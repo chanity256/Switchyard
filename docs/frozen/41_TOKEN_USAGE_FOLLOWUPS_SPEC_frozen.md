@@ -6,7 +6,7 @@
 >
 > - 冻结时间：2026-12-21
 > - 完成概要：TUF0–TUF6 全部交付（TUF1 Hybrid 第三路 `agentic_usage` 进 `hybrid` 阶段并归 `sidecar_llm` 汇总、TUF2/TUF3 扩展口径 `cached_prompt_tokens` / `reasoning_tokens` 后端与前端条件两列、TUF4 评估失败条目带 generation 与 judge 已计用量并计入整批合计、TUF5 门控冒烟 5/5 场景非 skip 通过约 18.5K token、TUF6 USAGE_GUIDE §2.8 回写与收口）；干净 worktree 全量禁网 4536 passed / 46 skipped / 1 xfailed 零写污染、红线 0、文档守卫 44 passed、前端 typecheck / lint / vitest 302 / Playwright 35 全绿；验收清单 6/6。
-> - 遗留：TUR1 / TUR3 / TUR5 专项路径的真实端点证据未覆盖（本套件场景集不含，由 39 号离线单测锁定，见任务表 TUF5 行）；FU2 重开见 [42_AGENTIC_LLM_USAGES_DETAIL_SPEC_frozen.md](42_AGENTIC_LLM_USAGES_DETAIL_SPEC_frozen.md)（原 agentic-llm-usages-detail 提案，2026-12-22 单文件晋升，同日冻结）
+> - 遗留：TUR1 / TUR3 / TUR5 专项路径的真实端点证据未覆盖（本套件场景集不含，由 39 号离线单测锁定，见任务表 TUF5 行）；FU2 重开见 [43_AGENTIC_LLM_USAGES_DETAIL_SPEC_frozen.md](43_AGENTIC_LLM_USAGES_DETAIL_SPEC_frozen.md)（原 agentic-llm-usages-detail 提案，2026-12-22 单文件晋升，同日冻结）
 
 > 版本：0.1 — 立项版（2026-12-21）：由遗留台账审核后晋升；台账勘误 11 项与漏登事项 3 项并入 §1.4，前置决策 D1–D6 待裁决（§1.5）
 >

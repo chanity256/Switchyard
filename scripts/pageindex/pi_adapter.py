@@ -6,7 +6,9 @@
 零副作用。
 
 职责（规格 §3.2 sidecar 服务段）：
-- 建树：PDF 直接 ``PageIndexClient.submit_document``；MD 先经 ``md_render``
+- 建树：同路径同 hash 幂等；跨路径同内容复用（PSF2，``storage_gc.reuse_peer``
+  命中则零 submit 复用 peer 的 doc_id / 派生 PDF）；否则 PDF 直接
+  ``PageIndexClient.submit_document``；MD 先经 ``md_render``
   转派生 PDF（D3 / D11，产物 ``<storage>/derived/<md_sha256>.pdf``，D12）
   再同 PDF 路径提交。显式传 ``storage_path`` 与低 ``summary_concurrency``
   （防上游默认 128 并发触发低 RPM 账户 429）并保留单节点 400 内容审核
@@ -33,7 +35,8 @@ try:  # 同目录导入（sidecar venv 直跑；测试不导入本模块，规�
     from api_contract import API_VERSION
     from heading_index import HeadingIndex, build_heading_index
     from md_render import render
-    from storage_gc import SupersededPlan, plan_orphans, superseded
+    from storage_gc import (SupersededPlan, derived_shared, plan_orphans,  # type: ignore
+                            reuse_peer, superseded)
     from tree_loop import (LoopDoc, LoopResult, NodeRead, flat_nodes,
                            search, section_titles_for)
     from tree_store import TreeStore
@@ -41,7 +44,8 @@ except ImportError:  # pragma: no cover - 包化导入回退
     from .api_contract import API_VERSION  # type: ignore
     from .heading_index import HeadingIndex, build_heading_index  # type: ignore
     from .md_render import render  # type: ignore
-    from .storage_gc import SupersededPlan, plan_orphans, superseded  # type: ignore
+    from .storage_gc import (SupersededPlan, derived_shared, plan_orphans,  # type: ignore
+                             reuse_peer, superseded)
     from .tree_loop import (LoopDoc, LoopResult, NodeRead, flat_nodes,  # type: ignore
                             search, section_titles_for)
     from .tree_store import TreeStore  # type: ignore
@@ -342,12 +346,39 @@ class PageIndexAdapter:
         return out
 
     def index(self, source_path: str, file_hash: str) -> dict:
+        """建树入口（§3.4 ``/index`` 底层）。
+
+        顺序：同路径同 ``file_hash`` 幂等返回 → 跨路径同内容复用（PSF2 /
+        D1：命中 ``storage_gc.reuse_peer`` 则复用 peer 的 ``doc_id`` 与派生
+        PDF，零 submit，``llm_tokens=0``）→ 否则渲染（MD）+ ``_submit`` 建
+        新树。复用只是优化，任一条件不满足走既有建树路径，结果不变。成功
+        ``upsert`` 后经 ``_reclaim_superseded`` 回收被取代产物（PF1/PF2）。
+        """
         src = Path(source_path)
         fmt = format_for(src)
         rec = self.store.get(str(src))
         if rec and rec.get("file_hash") == file_hash:
             return self._index_response(rec)  # 同 file_hash 幂等返回（§3.4）
         old_rec = rec
+        # PSF2 跨路径同内容复用：决策在 storage_gc.reuse_peer（与 superseded /
+        # plan_orphans 同口径），这里只接线。MD 复用沿用 peer 派生 PDF 原值
+        # （路径形态一致，共享判定天然命中），headings 按本文件重算。
+        peer = reuse_peer(
+            file_hash, fmt, str(src), self.store.list_all(),
+            derived_exists=lambda p: Path(p).exists())
+        if peer is not None:
+            rec = {
+                "source_path": str(src), "file_hash": file_hash, "format": fmt,
+                "doc_id": peer["doc_id"], "node_count": peer.get("node_count"),
+                "indexed_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+            }
+            if fmt == "md":
+                rec["derived_pdf"] = peer["derived_pdf"]
+                rec["headings"] = build_heading_index(
+                    src.read_text(encoding="utf-8-sig"))
+            self.store.upsert(rec)
+            self._reclaim_superseded(old_rec, rec)
+            return self._index_response(rec)
         if fmt == "md":
             derived = self.storage / "derived" / f"{file_hash}.pdf"  # D12①
             result = render(str(src), str(derived),
@@ -419,12 +450,18 @@ class PageIndexAdapter:
         return out
 
     def delete(self, source_path: str) -> dict:
+        """移除映射；MD 派生 PDF 经 ``storage_gc.derived_shared`` 判共享后才删。
+
+        上游 doc 始终保留（PI D5 删除边界不变）。共享判定按文件名比对
+        （PSF1，与 ``superseded`` / ``plan_orphans`` 同一来源，路径形态差异
+        免疫）；记录已先 ``remove``，``list_all()`` 天然不含自身，任一记录
+        引用同名派生 PDF 即保守保留，不 unlink。
+        """
         rec = self.store.remove(source_path)
         if rec and rec.get("derived_pdf"):  # MD 连带删派生 PDF（D5）
-            # PF1 共享引用保护：两份内容相同的 MD 共享同一派生 PDF（D12①），
-            # 仍有其他记录引用时不删（只更保守，不扩大 D5 删除边界）
-            shared = any(r.get("derived_pdf") == rec["derived_pdf"]
-                         for r in self.store.list_all())
+            # PSF1 共享引用保护：判定收敛到 storage_gc.derived_shared
+            # （按文件名比对；只会让删除更保守，不扩大 D5 删除边界）
+            shared = derived_shared(rec["derived_pdf"], self.store.list_all())
             if not shared:
                 try:
                     Path(rec["derived_pdf"]).unlink(missing_ok=True)

@@ -238,7 +238,7 @@ observability:
 - **旧的单文件迁移**：升级前的 `logs/traces.jsonl` 不再被读取。先 `python scripts/migrate_traces.py --dry-run` 看统计，再去掉 `--dry-run` 执行：按日拆分到 `logs/traces/`，剔除测试产生的记录，原文件改名为 `traces.jsonl.migrated` 保留。
 - **巨记录详情上限**：`GET /api/v1/traces/{trace_id}` 的 `stages` 按原顺序最多返回前 200 条。`stage_count` 始终是完整记录总数，`returned_stage_count` 是本次返回数，`omitted_stage_count` 是省略数；`timings` 在截断前基于完整记录计算。历史 JSONL 不需要迁移或改写。Web UI 的 Stage details 会显示“展示前 N / 共 M / 省略 K”的提示，折叠时只渲染阶段摘要，展开单项时才生成并挂载该项 JSON，重复展开复用已生成内容。新摄取中连续的 `image_storage.put` 会在写入侧聚合成汇总 stage，保留图片数、替换数和累计耗时。
 - **巨记录性能复核**：2026-12-09 对既有 58,523-stage Ingestion 记录实测，详情响应为 28,700 bytes，页面为 200 个 disclosures / 2,374 个 DOM 元素，初始无 `<pre>`；打开详情和切到 Overview 的 DevTools trace 均无 ≥50 ms RunTask。该结果来自本机单次测量，完整口径见 [28_TRACE_PERF_SPEC_frozen.md](../frozen/28_TRACE_PERF_SPEC_frozen.md) §14。
-- **Token usage 汇总**（TUS 系列 + TUF 遗留收口，[38_TOKEN_USAGE_STATS_SPEC_frozen.md](../frozen/38_TOKEN_USAGE_STATS_SPEC_frozen.md)、[TOKEN_USAGE_FOLLOWUPS_SPEC_frozen.md](../frozen/41_TOKEN_USAGE_FOLLOWUPS_SPEC_frozen.md)）：Query / Ingestion Trace 详情页顶部按类别显示 token 汇总（`GET /traces/{id}` 的 `token_summary`，在 200 条截断前基于完整记录计算）。三类口径分列、不跨类合计：`llm`（主进程 LLM / Vision，含 prompt / completion 拆分）、`embedding`（无 completion）、`sidecar_llm`（Sirchmunk / PageIndex 回传汇总，只有 total 与调用次数，两个分量列显示 `-`）。Hybrid 第三路 agentic（`scripts/query.py --agentic` 触发）的 sidecar token 自 TUF1 起计入汇总：`hybrid` 阶段以 `agentic_usage` 记 sidecar 调用次数与总量，归入 `sidecar_llm` 类（Chat / Web API / MCP 不触发第三路，不受影响）。缺失语义（D6）：provider 未返回 usage 的调用不补 0——阶段只记 `calls` / `calls_with_usage`，token 数只累加有 usage 的调用；阶段内没发生调用则不写该键，整条 trace 无 token 数据时前端不渲染区块。单次调用的原始 `usage` 只在 `chat_generation` / `llm_stream` 两个阶段的 details 原样保留；其余写 `token_usage` 的阶段只保留归一结果——三项（prompt / completion / total）之外，provider 回传缓存命中或推理 token 时可选携带 `cached_prompt_tokens` / `reasoning_tokens`（TUF2：分别是 prompt / completion 的子集，**不计入** `total_tokens`，不回传则不出键；汇总表出现时追加 Cached / Reasoning 两列，缺失显 `-`）。评估失败条目（如 RAGAS judge 异常）同样携带已发生的 generation 与 judge 已计部分用量，并计入整批合计（TUF4）。TUS7 / TUF5 实测量级（2026-12-21，授权真实调用）：单轮 Hybrid Chat llm ~2.1K + embedding ~11；Agentic FAST 单题 sidecar ~2.7K；Longdoc 单题 sidecar ~0.8K + 生成 ~3.2K；带判型 Captioner 每图 ~2.0K + 摄取 embedding ~0.3K；`query.py --agentic` 单次第三路 sidecar ~2.6K（TUF5 实测）。逐调用明细（[42_AGENTIC_LLM_USAGES_DETAIL_SPEC_frozen.md](../frozen/42_AGENTIC_LLM_USAGES_DETAIL_SPEC_frozen.md)）：`agentic_search.trace_llm_usages: true` 时，`agentic_search.details.llm_usages`（MCP / Chat agentic / Playground）与第三路 `hybrid.details.agentic_usage.llm_usages`（`scripts/query.py --agentic` 触发）逐调用记录归一后的整数计数（prompt / completion / total 与可选 `cached_prompt_tokens` / `reasoning_tokens`），上限 32 条、超出截断并标 `llm_usages_truncated: true`；明细只作诊断、**不进** `token_summary` 汇总（`sidecar_llm` 行仍只有 calls / total），且明细之和可能不等于 sidecar 回传的 `total_llm_tokens`（D7 口径：以汇总为准，代码不做守恒校验；2026-12-22 实测 FAST 单题 Σ=2796==total、CLI 单次 Σ=2692==total，守恒成立）。开关代码缺省与仓库配置均关闭，关闭时 trace 与基线逐字节一致。
+- **Token usage 汇总**（TUS 系列 + TUF 遗留收口，[38_TOKEN_USAGE_STATS_SPEC_frozen.md](../frozen/38_TOKEN_USAGE_STATS_SPEC_frozen.md)、[TOKEN_USAGE_FOLLOWUPS_SPEC_frozen.md](../frozen/41_TOKEN_USAGE_FOLLOWUPS_SPEC_frozen.md)）：Query / Ingestion Trace 详情页顶部按类别显示 token 汇总（`GET /traces/{id}` 的 `token_summary`，在 200 条截断前基于完整记录计算）。三类口径分列、不跨类合计：`llm`（主进程 LLM / Vision，含 prompt / completion 拆分）、`embedding`（无 completion）、`sidecar_llm`（Sirchmunk / PageIndex 回传汇总，只有 total 与调用次数，两个分量列显示 `-`）。Hybrid 第三路 agentic（`scripts/query.py --agentic` 触发）的 sidecar token 自 TUF1 起计入汇总：`hybrid` 阶段以 `agentic_usage` 记 sidecar 调用次数与总量，归入 `sidecar_llm` 类（Chat / Web API / MCP 不触发第三路，不受影响）。缺失语义（D6）：provider 未返回 usage 的调用不补 0——阶段只记 `calls` / `calls_with_usage`，token 数只累加有 usage 的调用；阶段内没发生调用则不写该键，整条 trace 无 token 数据时前端不渲染区块。单次调用的原始 `usage` 只在 `chat_generation` / `llm_stream` 两个阶段的 details 原样保留；其余写 `token_usage` 的阶段只保留归一结果——三项（prompt / completion / total）之外，provider 回传缓存命中或推理 token 时可选携带 `cached_prompt_tokens` / `reasoning_tokens`（TUF2：分别是 prompt / completion 的子集，**不计入** `total_tokens`，不回传则不出键；汇总表出现时追加 Cached / Reasoning 两列，缺失显 `-`）。评估失败条目（如 RAGAS judge 异常）同样携带已发生的 generation 与 judge 已计部分用量，并计入整批合计（TUF4）。TUS7 / TUF5 实测量级（2026-12-21，授权真实调用）：单轮 Hybrid Chat llm ~2.1K + embedding ~11；Agentic FAST 单题 sidecar ~2.7K；Longdoc 单题 sidecar ~0.8K + 生成 ~3.2K；带判型 Captioner 每图 ~2.0K + 摄取 embedding ~0.3K；`query.py --agentic` 单次第三路 sidecar ~2.6K（TUF5 实测）。逐调用明细（[43_AGENTIC_LLM_USAGES_DETAIL_SPEC_frozen.md](../frozen/43_AGENTIC_LLM_USAGES_DETAIL_SPEC_frozen.md)）：`agentic_search.trace_llm_usages: true` 时，`agentic_search.details.llm_usages`（MCP / Chat agentic / Playground）与第三路 `hybrid.details.agentic_usage.llm_usages`（`scripts/query.py --agentic` 触发）逐调用记录归一后的整数计数（prompt / completion / total 与可选 `cached_prompt_tokens` / `reasoning_tokens`），上限 32 条、超出截断并标 `llm_usages_truncated: true`；明细只作诊断、**不进** `token_summary` 汇总（`sidecar_llm` 行仍只有 calls / total），且明细之和可能不等于 sidecar 回传的 `total_llm_tokens`（D7 口径：以汇总为准，代码不做守恒校验；2026-12-22 实测 FAST 单题 Σ=2796==total、CLI 单次 Σ=2692==total，守恒成立）。开关代码缺省与仓库配置均关闭，关闭时 trace 与基线逐字节一致。
 
 ---
 
@@ -781,6 +781,7 @@ python scripts/pageindex_sync.py --purge-orphans            # 全量对账后清
 - **退出码**：0 = 无失败；1 = 存在建树 / 转换失败；2 = `tree_search.enabled: false` 或配置错误。
 - **使用约束**：语料目录**不要放在 `data/db/` 下**——`denied_substrings` 含 `data/db`，collection 定界会把整集判越权（空定界集零证据）；派生 PDF 恰恰相反，必须存 `data/db/pageindex/derived/`（被同一 denied substring 隔离、不会混进其他检索路，且证据路径一律回映射到原 MD，不会泄漏派生 PDF 路径）。
 - **存储回收（重建 / 删除联动，PF1 / PF2）**：重建时 sidecar 在新树写入成功后自动回收被取代的旧树索引（经上游 `delete_document`）与旧派生 PDF（无其他 MD 记录引用时才删；回收失败只写 stderr 告警，不影响本次摄取）；删除索引同样连带删派生 PDF，两份内容相同的 MD 共享同一派生 PDF，仍有引用时保留。此为自动行为，无需手动运行。
+- **跨路径同内容复用（PSF2）**：同一内容换路径（复制、改名、临时 workspace）再同步时，sidecar 按 `file_hash` 复用既有树（零 submit、`llm_tokens=0`，MD 沿用共享派生 PDF、headings 按新文件重算），不再重新建树、不多存上游 doc；改名场景（新路径 upsert → 旧路径 delete）全程零 token 且不留孤儿。复用只是优化：任一条件不满足（format 不同、派生 PDF 缺失等）自动回退既有建树路径。上游 DocStore 仍不按内容去重（0.8.13 亦然），复用只发生在本项目 `tree_store` 映射层。
 - **存量孤儿清理（`--purge-orphans`，PF3）**：清理 sidecar 中已无任何摄取记录引用的上游 doc（DocStore 目录 + manifest）与派生 PDF；仅全量模式可用，与 `--collection` 互斥（直接拒绝，退出码 2）；`--dry-run` 只列不删；单条备份或删除失败计入 `failed` 并使退出码为 1。sidecar 也暴露 `GET /api/v1/maintenance/orphans`（只列不删）与 `POST /api/v1/maintenance/orphans/purge` 供脚本外调用。
 - **trash 备份与手动恢复（D4）**：清理默认先把待删条目备份到 `<PAGEINDEX_STORAGE>/trash/<时间戳>/`（`docs/<doc_id>/` 与 `derived/` 两个子目录；同一时间戳重试自动加序号）。恢复 = 把对应文件拷回 `<PAGEINDEX_STORAGE>/docs/` 与 `derived/`（doc 目录需与 manifest 记录的 doc_id 同名）；确认无需恢复后可整目录删除 trash 释放空间。备份失败的条目跳过删除，不会丢数据。
 - **不自动触发**：同步只由用户手动运行；摄取后自动建树、删除联动是后续台账项（规格 D5 / 2.2）。
@@ -811,6 +812,23 @@ RAG_PAGEINDEX_INTEGRATION=1 pytest tests/e2e/test_pageindex_integration.py -v -s
 ```
 
 门控覆盖：sidecar `/status`、MD 检索证据带「章节 · 行号」且 `source_path` 回映射原 MD、PDF 检索证据带页码、Chat `longdoc` 端到端出答案与引用（trace 记 `tree_search` 阶段且不泄漏 token）。运行时把延迟与 token 观测记录回规格任务表。
+
+#### 门控冒烟的存储隔离（PSF3，2026-12-22）
+
+凡在**临时 workspace**（TUS / PSF 类门控冒烟的隔离 workspace）内建树，**不得共用主仓库的 pageindex sidecar（:8585）**：主 sidecar 的 `PAGEINDEX_STORAGE` 指向主仓库 `data/db/pageindex/`，workspace 内 `pageindex_sync.py` 建出的树会落进主仓库存储（TUS7 / TUF5 两次实际发生；40 号写污染守卫监视的是执行 pytest 的仓库根，看不到另一个进程的写入）。正确做法是另起一个**独立 sidecar 实例**（沿用 31 号 SPE5 `:8594` 独立端口先例），可按以下步骤复现：
+
+1. **独立 env 文件**：`cp scripts/pageindex/env.example <workspace>/.env-pageindex-smoke`。LLM 端点项（`LLM_MODEL` / `LLM_API_BASE` / `LLM_API_KEY` 等）与主 sidecar 相同，另改三项：
+   - `PAGEINDEX_PORT=8594`——任取非 8585 端口（仍只绑 loopback）；
+   - `PAGEINDEX_STORAGE=<workspace>/data/db/pageindex`——**写绝对路径**（`start_sidecar.sh` 会把相对路径按仓库根解析）；
+   - `PAGEINDEX_API_TOKEN`——与 workspace config 的 `tree_search.api_token` 用同一值（可复用主 token）。
+2. **启动独立实例**（复用同一个 `.venv-pageindex`，版本同源；主 `:8585` 可继续运行，两者互不影响）：
+
+   ```bash
+   bash scripts/pageindex/start_sidecar.sh .venv-pageindex <workspace>/.env-pageindex-smoke
+   ```
+
+3. **workspace config 指向独立实例**：workspace 的 `config/settings.yaml` 中 `tree_search.base_url` 设为 `http://127.0.0.1:8594`。
+4. **收尾**：冒烟结束后停该实例（前台 Ctrl-C，或 `lsof -ti :8594 | xargs kill`）。树与派生 PDF 全部落在 workspace 内的 `PAGEINDEX_STORAGE`，主仓库 `:8585` 与 `data/db/pageindex/` 全程不参与、**结束后无需清理**；稳妥起见可在主仓库跑 `python scripts/pageindex_sync.py --purge-orphans --dry-run`，复核计数与开跑前一致。
 
 ## 13. 本地 Cross-Encoder 精排
 

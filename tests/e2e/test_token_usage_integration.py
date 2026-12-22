@@ -10,6 +10,12 @@
 ``OPENCODE_API_KEY`` 已导出；hybrid / agentic 语料与 longdoc 树已由 prep 步骤
 灌入隔离 workspace（见本文件 docstring 与 .agents/plans/TUS7.md）。
 
+存储隔离（PSF3）：在隔离 workspace 内建树（``pageindex_sync.py``）时，须另起一个
+独立 pageindex sidecar 实例（``PAGEINDEX_PORT`` 取非 8585 端口、``PAGEINDEX_STORAGE``
+指向 workspace 内目录），workspace config 的 ``tree_search.base_url`` 指向该端口；
+结束后停该实例。主仓库 ``:8585`` 与 ``data/db/pageindex/`` 不参与、无需清理
+（复现步骤见 USAGE_GUIDE §12.5「门控冒烟的存储隔离」）。
+
 覆盖（①–④ 每场景一个用例，一次调用；⑤/⑥ 为 TUF / ALU 系列追加）：
 - ① Hybrid Chat 两轮：第 1 轮造历史，第 2 轮触发查询改写与相关性过滤，
   dense 召回走真实 embedding；断言 ``chat_history`` / ``chat_rewrite`` /
