@@ -330,6 +330,9 @@ class AgenticSearchTool:
             # AC2 后置过滤：只保留定界集内的引用文件（防御 sidecar 经
             # file_read 返回白名单内、定界集外的其他 collection 文件）。
             normalized_files = [p for p in normalized_files if p in scope]
+        # ALU1：逐调用用量明细随 filtered 响应保留（契约完整性；trace 用
+        # 过滤前响应，明细是否进 trace 由 ALU3 的开关写入点控制）。
+        raw_usages = getattr(response, "llm_usages", None)
         filtered = type(response)(
             answer=response.answer,
             evidences=kept_evidences,
@@ -340,6 +343,7 @@ class AgenticSearchTool:
             total_llm_tokens=response.total_llm_tokens,
             elapsed_ms=response.elapsed_ms,
             telemetry=response.telemetry,
+            llm_usages=list(raw_usages) if raw_usages is not None else None,
         )
         results = evidence_to_retrieval_results(filtered, top_k=top_k)
         tool_result = self._response_builder.build(results, query)

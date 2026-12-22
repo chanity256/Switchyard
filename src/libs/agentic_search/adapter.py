@@ -140,6 +140,8 @@ class AgenticRouteAdapter:
                 kept_evidences.append(evidence)
         if scope is not None:
             source_files = [p for p in source_files if p in scope]
+        # ALU1：逐调用用量明细随过滤后响应透传（HybridSearch 第三路取值来源）。
+        raw_usages = getattr(response, "llm_usages", None)
         return type(response)(
             answer=response.answer,
             evidences=kept_evidences,
@@ -150,6 +152,7 @@ class AgenticRouteAdapter:
             total_llm_tokens=response.total_llm_tokens,
             elapsed_ms=response.elapsed_ms,
             telemetry=response.telemetry,
+            llm_usages=list(raw_usages) if raw_usages is not None else None,
         )
 
 

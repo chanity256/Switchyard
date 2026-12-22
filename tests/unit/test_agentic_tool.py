@@ -277,3 +277,40 @@ class TestTelemetryTrace:
         result = _telemetry_tool(env, _TELEMETRY)({"query": "q"})
         assert result["structuredContent"]["agentic"]["telemetry"] == _TELEMETRY
         json.dumps(result)  # structuredContent 必须 JSON 可序列化
+
+
+# ALU1：MCP 工具 filtered 重建保留逐调用用量明细（AGENTIC_LLM_USAGES_DETAIL_SPEC 3.2）
+class TestLlmUsagesFiltered:
+    _USAGES = [
+        {"prompt_tokens": 100, "completion_tokens": 20, "total_tokens": 120, "cached_prompt_tokens": 64},
+    ]
+
+    def test_filtered_response_preserves_llm_usages(self, env, monkeypatch):
+        import mcp_server.tools.agentic_search as tool_module
+
+        fake = FakeAgenticSearch(
+            evidences=[AgenticEvidence(source_path=str(env["docs"] / "a.md"), snippet="s", score=0.9)],
+            source_files=[str(env["docs"] / "a.md")],
+            llm_usages=self._USAGES,
+        )
+        tool = AgenticSearchTool(search=fake, settings=env["settings"])
+        captured: dict = {}
+        original = tool_module.evidence_to_retrieval_results
+
+        def spy(response, *, top_k=None):
+            captured["llm_usages"] = getattr(response, "llm_usages", "missing")
+            return original(response, top_k=top_k)
+
+        monkeypatch.setattr(tool_module, "evidence_to_retrieval_results", spy)
+        tool({"query": "q"})
+        assert captured["llm_usages"] == self._USAGES
+
+    def test_tool_result_json_serializable_with_llm_usages(self, env):
+        fake = FakeAgenticSearch(
+            evidences=[AgenticEvidence(source_path=str(env["docs"] / "a.md"), snippet="s", score=0.9)],
+            source_files=[str(env["docs"] / "a.md")],
+            llm_usages=self._USAGES,
+        )
+        tool = AgenticSearchTool(search=fake, settings=env["settings"])
+        result = tool({"query": "q"})
+        json.dumps(result)  # 明细不进 agentic meta / citations，结构仍 JSON 安全

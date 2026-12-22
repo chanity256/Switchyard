@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import hashlib
 import sys
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 if __package__ in (None, ""):  # pragma: no cover - 直接运行兜底
     sys.path.insert(0, str(__import__("pathlib").Path(__file__).resolve().parents[2]))
@@ -31,7 +31,28 @@ from libs.agentic_search.base_agentic_search import (
     AgenticSearchResponseError,
 )
 
+# 分层守卫（WEBUI_CHAT_SPEC D8）：libs.agentic_search 包 __init__ 级联 import
+# 本模块（core.chat 引擎亦然），``core.trace`` 包 __init__ 会级联加载
+# observability —— 归一工具在首次解析时惰性导入（TUR8 单一事实源不变）。
+if TYPE_CHECKING:
+    from core.trace.token_usage import TokenUsage
+
 __all__ = ["parse_search_context", "evidence_to_retrieval_results", "make_agentic_id"]
+
+
+def _parse_llm_usages(raw: Any) -> list[TokenUsage] | None:
+    """逐调用 LLM 用量明细归一（ALU1/D2；TUR8 单一事实源 ``normalize_usage``）。
+
+    非 list（上游形态漂移或未回传）容忍为 ``None``；逐条归一，无法归一的
+    条目（非 dict、三项键全缺）降级跳过不阻塞响应；全部不可归一时为
+    ``None``——差值本身可见，条数可能少于 ``llm_call_count``。
+    """
+    from core.trace.token_usage import normalize_usage  # 惰性：见模块头分层守卫注释
+
+    if not isinstance(raw, list):
+        return None
+    usages = [usage for item in raw if (usage := normalize_usage(item)) is not None]
+    return usages or None
 
 
 def _as_int(value: Any) -> int | None:
@@ -223,6 +244,7 @@ def parse_search_context(data: dict[str, Any], *, mode: str = "FAST") -> Agentic
         llm_call_count=llm_call_count,
         total_llm_tokens=total_llm_tokens,
         telemetry=_parse_telemetry(data),
+        llm_usages=_parse_llm_usages(data.get("llm_usages")),
     )
 
 

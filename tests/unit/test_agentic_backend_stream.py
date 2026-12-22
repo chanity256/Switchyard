@@ -311,3 +311,53 @@ def test_total_deadline_enforced_despite_heartbeats(monkeypatch):
     body = ": heartbeat\n\n" * 50 + _result()
     with pytest.raises(AgenticSearchTimeoutError, match="exceeded"):
         _backend(_stream_handler(body)).search_stream(_request(), _Events())
+
+
+def test_stream_result_llm_usages_parsed():
+    """ALU1：流式 result 帧的真实形态逐调用明细同样经 parse_search_context 解析。"""
+    data = {
+        "answer": "deep answer",
+        "total_llm_tokens": 1480,
+        "llm_call_count": 2,
+        "llm_usages": [
+            {
+                "prompt_tokens": 880,
+                "completion_tokens": 220,
+                "total_tokens": 1100,
+                "prompt_tokens_details": {"cached_tokens": 512},
+                "completion_tokens_details": {"reasoning_tokens": 47},
+                "prompt_cache_hit_tokens": 999,
+                "prompt_cache_miss_tokens": 368,
+            },
+            {
+                "prompt_tokens": 300,
+                "completion_tokens": 80,
+                "total_tokens": 380,
+                "prompt_cache_hit_tokens": 64,
+                "prompt_cache_miss_tokens": 236,
+            },
+        ],
+    }
+    events = _Events()
+    response = _backend(_stream_handler(_result(data))).search_stream(_request(), events)
+    assert response.llm_usages == [
+        {
+            "prompt_tokens": 880,
+            "completion_tokens": 220,
+            "total_tokens": 1100,
+            "cached_prompt_tokens": 512,
+            "reasoning_tokens": 47,
+        },
+        {
+            "prompt_tokens": 300,
+            "completion_tokens": 80,
+            "total_tokens": 380,
+            "cached_prompt_tokens": 64,
+        },
+    ]
+    # 与同步解析同源（一条改动两路生效）。
+    from libs.agentic_search.converter import parse_search_context
+
+    expected = parse_search_context(data, mode="DEEP")
+    expected.elapsed_ms = response.elapsed_ms
+    assert response.to_dict() == expected.to_dict()
