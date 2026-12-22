@@ -626,3 +626,170 @@ def test_query_cli_agentic_hybrid_usage(tmp_path: Path, monkeypatch: pytest.Monk
         f"hybrid sidecar_llm 行与 agentic_usage 不一致：row={row}, agentic_usage={agentic_usage}"
     )
     _print_token_evidence("query_cli_agentic", [hybrid_stage, dense_stage], summary)
+
+
+# ---------------------------------------------------------------------------
+# ⑥ ALU4 门控真实冒烟：逐调用 llm_usages 明细（AGENTIC_LLM_USAGES_DETAIL_SPEC §4 / D7 / D8）
+# ---------------------------------------------------------------------------
+
+
+def _record_llm_usages_evidence(usages: Any, calls: Any, total: Any, *, where: str) -> None:
+    """ALU4 明细结构断言 + D7 关系记录（Σ 与 total 的关系只记录不断言）。
+
+    断言：明细为非空 list、条数 ≤ ``llm_call_count``、每条为 dict 且含正
+    ``int`` ``total_tokens``（D2/D3/D6）。Σ 逐调用 ``total_tokens`` 与
+    ``total_llm_tokens`` 相等与否均不算失败，差值经 print 记录供报告摘录。
+    """
+    assert isinstance(usages, list) and usages, f"{where}: llm_usages 缺失或为空：{usages!r}"
+    assert isinstance(calls, int) and not isinstance(calls, bool) and calls >= 1, (
+        f"{where}: llm_call_count={calls!r}"
+    )
+    assert len(usages) <= calls, f"{where}: 明细条数 {len(usages)} > llm_call_count {calls}"
+    for i, entry in enumerate(usages):
+        assert isinstance(entry, dict), f"{where}: 明细第 {i} 条非 dict：{entry!r}"
+        value = entry.get("total_tokens")
+        assert isinstance(value, int) and not isinstance(value, bool) and value > 0, (
+            f"{where}: 明细第 {i} 条 total_tokens={value!r} 应为正 int：{entry!r}"
+        )
+    total_sum = sum(u["total_tokens"] for u in usages)
+    if isinstance(total, int) and not isinstance(total, bool) and total > 0:
+        relation = "相等" if total_sum == total else f"不相等（差值 total-Σ = {total - total_sum}）"
+    else:
+        relation = f"total_llm_tokens 非正值（{total!r}），不比较"
+    print(
+        f"[alu4] {where}: 明细条数={len(usages)}/{calls}  "
+        f"Σ逐调用total_tokens={total_sum}  total_llm_tokens={total}  关系={relation}"
+    )
+    print(f"[alu4] {where}: 明细={json.dumps(usages, ensure_ascii=False)}")
+
+
+def test_agentic_fast_llm_usages_detail(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """ALU4 必做①：FAST 单题经 ChatEngine 落 ``agentic_search.details.llm_usages``。
+
+    流程对齐 ``test_agentic_fast_sidecar_token_usage``（ChatEngine FAST 单题，
+    collection tus7-main），差异仅在 ``trace_llm_usages=True``（测试级
+    ``replace`` 覆盖，不改仓库配置）与明细断言：明细非空、条数 ≤
+    ``llm_call_count``、每条含正 ``total_tokens``；Σ 与
+    ``total_llm_tokens`` 的关系只记录不断言（D7）。
+    """
+    _require_isolated_workspace()
+    _require_key("DEEPSEEK_API_KEY")
+    monkeypatch.chdir(PROJECT_ROOT)
+    base = _base_settings()
+    if not base.agentic_search.api_token or base.agentic_search.api_token.startswith("${"):
+        pytest.skip("SIRCHMUNK_API_TOKEN 未导出")
+    settings = replace(
+        _llm_overrides(base),
+        agentic_search=replace(
+            base.agentic_search, enabled=True, timeout_s=120, trace_llm_usages=True
+        ),
+        tree_search=replace(base.tree_search, enabled=False),
+    )
+    _sirchmunk_reachable(settings)
+
+    engine, store, trace_path = _make_engine(settings, tmp_path, "agentic_alu4")
+    try:
+        _assert_ok(list(engine.run_turn(_AGENTIC_Q, retrieval="agentic_fast", collection=_COLLECTION_MAIN)))
+    finally:
+        store.close()
+
+    traces = _read_traces(trace_path)
+    assert len(traces) == 1
+    trace = traces[0]
+    assert trace["metadata"]["retrieval"] == "agentic_fast"
+    stage = _stage(trace, "agentic_search")
+    assert stage.get("method") != "scoped_empty", f"collection 定界集为空：{stage}"
+    details = stage.get("details") or {}
+    calls = details.get("llm_call_count", stage.get("llm_call_count"))
+    total = details.get("total_llm_tokens", stage.get("total_llm_tokens"))
+    _record_llm_usages_evidence(
+        details.get("llm_usages"), calls, total, where="agentic_fast"
+    )
+
+
+def test_query_cli_agentic_hybrid_llm_usages_detail(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """ALU4 必做②：``scripts/query.py --agentic`` 落 ``hybrid.agentic_usage.llm_usages``。
+
+    流程对齐 ``test_query_cli_agentic_hybrid_usage``（CLI 子进程 + workspace
+    config 驱动；prep 已开启 ``agentic_search.trace_llm_usages: true`` /
+    ``trigger: always`` / ``rerank: none``），这是第三路唯一落盘 trace 的
+    生产入口。追加断言：``agentic_usage.llm_usages`` 非空、条数 ≤
+    ``llm_call_count``、每条含正 ``total_tokens``；Σ 与 ``total_llm_tokens``
+    的关系只记录不断言（D7）。
+    """
+    _require_isolated_workspace()
+    _require_key("DEEPSEEK_API_KEY")
+    _require_key("OPENCODE_API_KEY")
+    monkeypatch.chdir(PROJECT_ROOT)
+    workspace = Path(os.environ["RAG_PROJECT_ROOT"]).expanduser().resolve()
+    config_path = workspace / "config" / "settings.yaml"
+    if not config_path.is_file():
+        pytest.skip(f"workspace config 缺失（prep 未生成）：{config_path}")
+    if not os.environ.get("SIRCHMUNK_API_TOKEN", "").strip():
+        pytest.skip("SIRCHMUNK_API_TOKEN 未导出")
+    from core.settings import load_settings
+
+    settings = load_settings(str(config_path))
+    if settings.agentic_search.api_token.startswith("${"):
+        pytest.skip("SIRCHMUNK_API_TOKEN 未导出（config 解析仍为占位符）")
+    assert settings.agentic_search.trace_llm_usages is True, (
+        "workspace config 未开启 trace_llm_usages（prep 配置漂移）"
+    )
+    _sirchmunk_reachable(settings)
+
+    env = dict(os.environ)
+    env["RAG_PROJECT_ROOT"] = str(workspace)
+    # 同既有用例：RAG_LOG_ROOT 须指向 workspace 根（相对日志路径的解析根），
+    # 指向 <ws>/logs 会叠加成 <ws>/logs/logs/traces。
+    env["RAG_LOG_ROOT"] = str(workspace)
+    proc = subprocess.run(
+        [
+            sys.executable, "scripts/query.py", "--agentic",
+            "--config", str(config_path),
+            "--query", _AGENTIC_Q, "--collection", _COLLECTION_MAIN, "--verbose",
+        ],
+        cwd=str(PROJECT_ROOT),
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=300,
+    )
+    print(
+        f"[alu4] query.py exit={proc.returncode}\n"
+        f"--- stdout tail ---\n{proc.stdout[-800:]}\n"
+        f"--- stderr tail ---\n{proc.stderr[-400:]}"
+    )
+    assert proc.returncode == 0, f"query.py 退出码 {proc.returncode}：{proc.stderr[-400:]}"
+
+    trace_dir = workspace / "logs" / "traces"
+    frames = [
+        t
+        for trace_file in sorted(trace_dir.glob("traces-*.jsonl"))
+        for t in _read_traces(trace_file)
+    ]
+    query_traces = [
+        t for t in frames
+        if t.get("trace_type") == "query"
+        and (t.get("metadata") or {}).get("query") == _AGENTIC_Q
+    ]
+    assert query_traces, (
+        f"未找到落盘 query trace（dir={trace_dir}, files={sorted(p.name for p in trace_dir.glob('*'))}）"
+    )
+    trace = query_traces[-1]
+
+    hybrid_stage = _stage(trace, "hybrid", method="hybrid_search")
+    details = hybrid_stage.get("details") or {}
+    trigger_info = details.get("agentic_trigger") or {}
+    assert trigger_info.get("triggered") is True, f"第三路未触发：{trigger_info}"
+    agentic_usage = details.get("agentic_usage")
+    assert isinstance(agentic_usage, dict), (
+        f"hybrid 缺 agentic_usage（TUF1）：{json.dumps(details, ensure_ascii=False)[:300]}"
+    )
+    calls = agentic_usage.get("llm_call_count")
+    total = agentic_usage.get("total_llm_tokens")
+    assert isinstance(total, int) and not isinstance(total, bool) and total > 0, (
+        f"agentic_usage.total_llm_tokens={total!r}"
+    )
+    _record_llm_usages_evidence(
+        agentic_usage.get("llm_usages"), calls, total, where="query_cli_agentic"
+    )
