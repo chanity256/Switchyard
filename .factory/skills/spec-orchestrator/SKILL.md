@@ -44,31 +44,37 @@ license: 同仓库许可
 
 ## 5. Rex 启动与布局
 
-见 [references/rex-playbook.md](references/rex-playbook.md)。要点:每份规格一个 tab;同波每个任务一个 split panel,label = 任务编号;先建 shell pane 再以 **`droid exec` 非交互模式**启动 worker;保存全部 block id。
+见 [references/rex-playbook.md](references/rex-playbook.md)。要点:每份规格一个 tab;同波每个任务一个 split panel,label = 任务编号;先建 shell pane 再以**交互式 `droid`** 启动 worker(默认模式);需要无人值守时才切到 `droid exec` 无头兜底;保存全部 block id。
 
-### 5.1 Worker 启动参数(droid exec)
+### 5.1 Worker 启动参数(默认交互式,`droid exec` 兜底)
 
-worker 统一经 `droid exec` 非交互启动,默认参数(改这里即可全局调整):
+worker 默认经**交互式 `droid`** 启动,可旁观、可中途插话、有审批门;参数基线(改这里即可全局调整):
 
 - **模型**:不指定 `-m`,用 droid 默认模型;要临时换模型时再加 `-m <id>`(自定义模型 id 以 `droid exec --help` 的 Custom Models 清单实时确认)。
-- **Autonomy**:`--auto medium`(可装依赖、跑测试、本地 git 操作;禁 git push / sudo / 生产改动)。parent 与 worker 的硬性契约(worker 禁 commit)不因 autonomy 放宽——medium 允许 commit 是 droid 层面的能力,skill 层面仍然禁止。
-- **提示词注入**:`-f <prompt 文件>`(exec 直接收文件路径,无需 `$(cat)`)。
+- **Autonomy**:显式 `--auto medium`(可装依赖、跑测试、本地 git 操作;禁 git push / sudo / 生产改动)。不要依赖 droid 默认档位,也不靠运行中按键(Ctrl+L / Shift+Tab)调档。parent 与 worker 的硬性契约(worker 禁 commit)不因 autonomy 放宽——medium 允许 commit 是 droid 层面的能力,skill 层面仍然禁止。
+- **提示词注入**:交互式用 `"$(cat <prompt 文件>)"` 传入;无头兜底用 `-f <prompt 文件>`。
 - 完整启动命令(经 rex send 注入 shell pane):
+
+```sh
+rex send -b "$blk" 'droid --auto medium "$(cat /tmp/spec-fleet/<run>/prompts/<TASK>.txt)"'
+rex send-key -b "$blk" enter
+```
+
+- **无头兜底(`droid exec`)**:仅当用户明确要求无头/无人值守,或任务稳定可全自动批量跑时切换,并事先告知用户差异(无审批门、用户不能插话、完成后 pane 回到 shell 提示符):
 
 ```sh
 droid exec --auto medium \
   -f /tmp/spec-fleet/<run>/prompts/<TASK>.txt > /tmp/spec-fleet/<run>/logs/<TASK>.console.log 2>&1
 ```
 
-- 其他可按需追加的 exec 参数(默认不加,见 rex-playbook 的「droid exec 可选参数速查」表):`-r/--reasoning-effort`、`--output-format`、`--cwd`、`--session-id` 续会话、`--only-tools/--remove-tools` 工具裁剪、`--no-telemetry`/`--no-cloud-sync`、`--append-system-prompt`。
-- exec 为非交互:无审批门、用户不能插话;需要人盯审批或中途介入的任务才退回交互式 `droid "$(cat <prompt>)"` 启动,并事先告知用户差异。
+- 其他可按需追加的 exec 参数(仅兜底模式用,默认不加,见 rex-playbook 的「droid exec 可选参数速查」表):`-r/--reasoning-effort`、`--output-format`、`--cwd`、`--session-id` 续会话、`--only-tools/--remove-tools` 工具裁剪、`--no-telemetry`/`--no-cloud-sync`、`--append-system-prompt`。
 
 ## 6. 监控
 
 - 运行 `scripts/fleet_report.sh <run-dir> [TASK_ID...]` 汇总各 worker 状态,不靠刷屏。
 - 报告约定:`<run-dir>/reports/<TASK>.md`(正文)+ `<TASK>.done`(worker 最后一条命令 touch)。
-- 审批门(仅交互式启动的 worker 有):worker 面板出现待批准命令时,parent 只代批测试/静态检查/只读命令;其余留给用户。`droid exec` worker 无审批门,其行为边界完全由 `--auto` 级别决定,监控以报告文件 + `rex block call process` 的 last_exit 为准。
-- worker 停滞(连续两个轮询周期输出无变化):capture 全文诊断;exec worker 会话已结束无法追问,以 `rex block call process` 的 last_exit 与 console 日志定位,必要时重开 pane 重跑该任务。
+- 审批门(默认交互式 worker 有):worker 面板出现待批准命令时,parent 只代批测试/静态检查/只读命令;其余留给用户。兜底 `droid exec` worker 无审批门,其行为边界完全由 `--auto` 级别决定,监控以报告文件 + `rex block call process` 的 last_exit 为准。
+- worker 停滞(连续两个轮询周期输出无变化):capture 全文诊断;交互式 worker 可用 `rex send` 追问/催办;兜底 exec worker 会话已结束无法追问,以 `rex block call process` 的 last_exit 与 console 日志定位,必要时重开 pane 重跑该任务。
 
 ## 7. 波次推进与集成验证
 

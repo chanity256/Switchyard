@@ -24,7 +24,7 @@
 - `docs/frozen/18_AGENTIC_COLLECTION_ISOLATION_SPEC_frozen.md` — AC 系列 Agentic 检索按 collection 隔离；改动 `src/libs/agentic_search/` collection 语义、`src/api/routes/ingestion.py` 上传链路、`src/core/query_engine/hybrid_search.py` 第三路调用或 Chat / Playground collection 透传前先读。
 - `docs/frozen/15_MODE_ROUTER_SPEC_frozen.md` — MR 系列检索模式路由器（红线：主 venv 不加载模型，决策模型只经 HTTP 调用）；改动 `src/libs/mode_router/`、`src/core/chat/` 的 auto 分支与模式解析、`src/api/chat_wiring.py` capabilities 或 Chat 模式选择器前先读。
 - `docs/frozen/16_ROOT_ANCHOR_SPEC_frozen.md` — RA 系列项目根锚定；改动 `src/core/project_root.py`、`load_settings()` 的路径锚定或入口默认数据路径前先读。
-- `docs/frozen/17_EVALS_JUDGE_RELIABILITY_SPEC_frozen.md` — EJR 系列 agent evals 判据可靠性；改动 evals 用例的 `diff_patterns` 判据或 `evals/run.py` 的 fixture 准备流程前先读。
+- `docs/specs/EVALS_JUDGE_RELIABILITY_SPEC.md` — EJR 系列 agent evals 判据可靠性（**开发中**，2026-12-22 重开回 specs/）；改动 evals 用例的 `diff_patterns` 判据或 `evals/run.py` 的 fixture 准备流程前先读。
 - `docs/frozen/19_PAGEINDEX_TREE_RETRIEVAL_SPEC_frozen.md` — PI 系列 PageIndex 树检索；改动 `scripts/pageindex/`、`src/libs/tree_search/`、`scripts/pageindex_sync.py`、`config/settings.yaml` `tree_search` 节或 Chat longdoc 链路前先读。
 - `docs/frozen/33_PAGEINDEX_FOLLOWUPS_SPEC_frozen.md` — PF 系列 PageIndex sidecar 遗留收口；改动 sidecar 存储回收（`storage_gc.py` / 重建回收 / 共享引用保护）、孤儿维护端点或 `pageindex_sync.py --purge-orphans` 前先读。
 - `docs/frozen/20_CROSS_ENCODER_RERANKER_SPEC_frozen.md` — CER 系列本地 Cross-Encoder 精排；改动 `src/libs/reranker/` 或精排装配链路前先读。

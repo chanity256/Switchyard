@@ -116,7 +116,7 @@ Build an internal mental model covering these **14 Knowledge Domains**, each con
 | **D13** | **工程化：CI、Evals 与流程纪律** | |
 | D13.1 | CI 确定性门：双 job、禁网 pytest 参数逐项、`check_redlines.py` 三条红线 | `.github/workflows/ci.yml`, `scripts/check_redlines.py` |
 | D13.2 | 提交流程 D1：fork 分支保护、PR 必须、SSH 推送原因、merge commit 合入 | `docs/specs/AI_NATIVE_SDLC_SPEC.md` §1.3/§3.1 |
-| D13.3 | Agent evals：判据①–⑥（⑥状态列锚定）、fixture worktree 卫生（`ensure_state_ignored`）、3 取 2、baseline 门 | `evals/check.py`, `evals/run.py`, `docs/frozen/17_EVALS_JUDGE_RELIABILITY_SPEC_frozen.md` |
+| D13.3 | Agent evals：判据①–⑥（⑥状态列锚定）、fixture worktree 卫生（`ensure_state_ignored`）、3 取 2、baseline 门 | `evals/check.py`, `evals/run.py`, `docs/specs/EVALS_JUDGE_RELIABILITY_SPEC.md` |
 | D13.4 | skill 单一来源：`.claude/skills/` 权威、镜像同步、状态文件 source-only | `scripts/sync_skills.py`, `tests/unit/test_skill_mirrors.py` |
 | D13.5 | Hook 守卫：read_guard 先读后改（fail-open）与 test_guard 测试文件保护 | `.factory/hooks/read_guard.py`, `.factory/hooks/test_guard.py` |
 | **D14** | **PageIndex 树检索与 longdoc** | |

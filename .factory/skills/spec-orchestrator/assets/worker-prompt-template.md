@@ -1,8 +1,9 @@
 <!--
 Worker 提示词契约模板。parent 按 {{占位符}} 实例化后存入
-/tmp/spec-fleet/<run-id>/prompts/<TASK_ID>.txt,再经 rex send 以非交互
-droid exec --auto medium -f <路径> 启动
-(参数基线见 SKILL.md §5.1,模型用 droid 默认;需人工审批/插话的任务才退回交互式 droid 启动)。
+/tmp/spec-fleet/<run-id>/prompts/<TASK_ID>.txt,再经 rex send 以默认交互式
+droid --auto medium "$(cat <路径>)" 启动
+(参数基线见 SKILL.md §5.1,模型用 droid 默认;需无头/无人值守时才退回
+droid exec --auto medium -f <路径> 兜底;两种模式都显式带 --auto,不靠运行中按键调档)。
 方括号段按任务增删,其余为硬性契约,不得删。
 -->
 
