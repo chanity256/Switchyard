@@ -728,8 +728,11 @@ def test_query_cli_agentic_hybrid_llm_usages_detail(tmp_path: Path, monkeypatch:
     config 驱动；prep 已开启 ``agentic_search.trace_llm_usages: true`` /
     ``trigger: always`` / ``rerank: none``），这是第三路唯一落盘 trace 的
     生产入口。追加断言：``agentic_usage.llm_usages`` 非空、条数 ≤
-    ``llm_call_count``、每条含正 ``total_tokens``；Σ 与 ``total_llm_tokens``
-    的关系只记录不断言（D7）。
+    ``llm_call_count``、每条含 ``total_tokens``（非 bool 的 int，允许 0）；
+    Σ 与 ``total_llm_tokens`` 的关系只记录不断言（D7）。
+    trace 取数（R-ALU4-03）：子进程启动前快照已有 ``trace_id`` 集合，
+    只接受本次新增且 ``metadata.query`` 匹配的 trace——既有 ⑤ 用例使用
+    同一 workspace 与同一查询文本，不隔离会误取历史 trace。
     """
     _require_isolated_workspace()
     _require_key("DEEPSEEK_API_KEY")
@@ -750,6 +753,16 @@ def test_query_cli_agentic_hybrid_llm_usages_detail(tmp_path: Path, monkeypatch:
         "workspace config 未开启 trace_llm_usages（prep 配置漂移）"
     )
     _sirchmunk_reachable(settings)
+
+    # R-ALU4-03：启动子进程前快照已有 trace_id。既有 ⑤ 用例共用同一
+    # workspace 与同一查询文本，若只按 query 过滤取最后一条，本次子进程
+    # 持久化静默失败时会误取历史 trace 假通过；落盘断言只接受本次新增。
+    trace_dir = workspace / "logs" / "traces"
+    pre_existing_trace_ids = {
+        t.get("trace_id")
+        for trace_file in sorted(trace_dir.glob("traces-*.jsonl"))
+        for t in _read_traces(trace_file)
+    }
 
     env = dict(os.environ)
     env["RAG_PROJECT_ROOT"] = str(workspace)
@@ -775,19 +788,22 @@ def test_query_cli_agentic_hybrid_llm_usages_detail(tmp_path: Path, monkeypatch:
     )
     assert proc.returncode == 0, f"query.py 退出码 {proc.returncode}：{proc.stderr[-400:]}"
 
-    trace_dir = workspace / "logs" / "traces"
     frames = [
         t
         for trace_file in sorted(trace_dir.glob("traces-*.jsonl"))
         for t in _read_traces(trace_file)
     ]
+    # 只接受本次新增（trace_id 不在启动前快照中）且查询匹配的 trace。
     query_traces = [
         t for t in frames
         if t.get("trace_type") == "query"
         and (t.get("metadata") or {}).get("query") == _AGENTIC_Q
+        and t.get("trace_id") not in pre_existing_trace_ids
     ]
     assert query_traces, (
-        f"未找到落盘 query trace（dir={trace_dir}, files={sorted(p.name for p in trace_dir.glob('*'))}）"
+        f"未找到本次新增的落盘 query trace（query={_AGENTIC_Q!r}, dir={trace_dir}, "
+        f"files={sorted(p.name for p in trace_dir.glob('*'))}，"
+        f"快照前已有 trace {len(pre_existing_trace_ids)} 条）"
     )
     trace = query_traces[-1]
 
