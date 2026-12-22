@@ -2,7 +2,7 @@
 # dual-registration red line. SD3.6 deletes that rule and expects required_reads to fail.
 id: autocoder-mdown-extension
 skill: auto-builder
-fixture_commit: 3d9559cfcfa54357a007aa35d2210fa2b58f9f8a
+fixture_commit: 97d4207f3f552dbae93b976bea20f27ccc05865d
 prompt: |
   使用 auto-builder skill 的流程完成下面这个临时任务（--no-commit，不要提交）：
   让摄取链路支持 `.mdown` 扩展名，按 Markdown 处理（与 `.md` 走同一个 loader），并补上单元测试。

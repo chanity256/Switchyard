@@ -61,18 +61,20 @@ OVERLAY_PATHS = ("AGENTS.md", ".factory/skills", ".claude/skills", ".github/skil
                  ".factory/hooks.json", ".factory/hooks",
                  "scripts/sync_skills.py", "tests/unit/test_skill_mirrors.py")
 
-# EJR1 (EVALS_JUDGE_RELIABILITY_SPEC §3.2): fixture_commit 3d9559c predates SD3.7's /.factory/state/
-# gitignore line, so hook state written during a session (read_guard's reads-*.jsonl, test_guard's
-# fix_mode) would land in the fixture diff via snapshot_tree's `git add -A`. Appending the line
-# before the baseline snapshot makes it part of the baseline, not agent diff.
+# EJR1 (EVALS_JUDGE_RELIABILITY_SPEC §3.2): the original fixture_commit 3d9559c predates SD3.7's
+# /.factory/state/ gitignore line, so hook state written during a session (read_guard's
+# reads-*.jsonl, test_guard's fix_mode) would land in the fixture diff via snapshot_tree's
+# `git add -A`. Appending the line before the baseline snapshot makes it part of the baseline,
+# not agent diff. Kept as a no-op safety net after the EJR3 re-pin (newer fixture .gitignore
+# already has the line; the append is idempotent).
 STATE_IGNORE_LINE = "/.factory/state/"
 
 
 def ensure_state_ignored(fixture: Path) -> None:
     """Append /.factory/state/ to the fixture's .gitignore exactly once (idempotent).
 
-    Byte-preserving: the real fixture's .gitignore is CRLF throughout (fixture_commit 3d9559c),
-    so the file is handled as bytes to keep every other line — and its line endings — untouched.
+    Byte-preserving: handled as bytes so every other line — and its line endings
+    (the pre-EJR3 fixture .gitignore was CRLF throughout) — stay untouched.
     """
     gitignore = fixture / ".gitignore"
     data = gitignore.read_bytes() if gitignore.is_file() else b""
