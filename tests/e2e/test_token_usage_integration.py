@@ -684,7 +684,7 @@ def test_agentic_fast_llm_usages_detail(tmp_path: Path, monkeypatch: pytest.Monk
     流程对齐 ``test_agentic_fast_sidecar_token_usage``（ChatEngine FAST 单题，
     collection tus7-main），差异仅在 ``trace_llm_usages=True``（测试级
     ``replace`` 覆盖，不改仓库配置）与明细断言：明细非空、条数 ≤
-    ``llm_call_count``、每条含 ``total_tokens``（非 bool 的 int，允许 0）；
+    ``llm_call_count``、每条含 ``total_tokens``（非 bool 的非负 int，允许 0）；
     Σ 与 ``total_llm_tokens`` 的关系只记录不断言（D7）。
     """
     _require_isolated_workspace()
@@ -729,7 +729,7 @@ def test_query_cli_agentic_hybrid_llm_usages_detail(tmp_path: Path, monkeypatch:
     config 驱动；prep 已开启 ``agentic_search.trace_llm_usages: true`` /
     ``trigger: always`` / ``rerank: none``），这是第三路唯一落盘 trace 的
     生产入口。追加断言：``agentic_usage.llm_usages`` 非空、条数 ≤
-    ``llm_call_count``、每条含 ``total_tokens``（非 bool 的 int，允许 0）；
+    ``llm_call_count``、每条含 ``total_tokens``（非 bool 的非负 int，允许 0）；
     Σ 与 ``total_llm_tokens`` 的关系只记录不断言（D7）。
     trace 取数（R-ALU4-03）：子进程启动前快照已有 ``trace_id`` 集合，
     只接受本次新增且 ``metadata.query`` 匹配的 trace——既有 ⑤ 用例使用
