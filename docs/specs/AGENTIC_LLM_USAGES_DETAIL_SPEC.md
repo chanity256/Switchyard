@@ -185,25 +185,25 @@ StageViews（前端）            —— details JSON 视图自然可见，零�
 | 编号 | 任务 | 验收标准 | 状态 |
 |------|------|----------|------|
 | ALU0 | 规格流转：提案 `git mv` 为本文件（先纯移动提交，再改写提交）；MOC specs/ 分区登记、谱系表新增 ALU 行并更新 TUF 行「后续」与 41 号分区条目链接；backlog README「当前候选」移除；41 号冻结规格指向提案的链接改指本规格 | `test_docs_links.py`、`test_spec_structure.py` 全绿；backlog/ 下不再有该提案 | 已完成（2026-12-22）：纯移动 `174f7c7` + 改写提交 |
-| ALU1 | 响应契约与解析（按 D2） | §4 ALU1 用例全绿；无明细时 `to_dict()` 与 trace 输出逐字节不变 | 未开始 |
-| ALU2 | 开关（按 D4） | §4 ALU2 用例全绿；缺省关闭 | 未开始 |
-| ALU3 | Trace 写入（按 D1 / D3 / D6） | §4 ALU3 用例全绿；开关关闭时两阶段 details 与基线逐字节一致；`stage_tokens()` 两态输出相同 | 未开始 |
-| ALU4 | 门控真实冒烟（需用户授权花 token，按 D7 / D8） | 冒烟用例非 skip 通过；真实 trace 中出现明细；条数与 Σ 关系实测数据回填本行 | 未开始 |
-| ALU5 | 回写与收口：按 §7 回写；全量禁网 pytest + 红线 + 文档守卫 + 前端 vitest | 回写完成；全量回归全绿；进入冻结流程 | 未开始 |
+| ALU1 | 响应契约与解析（按 D2） | §4 ALU1 用例全绿；无明细时 `to_dict()` 与 trace 输出逐字节不变 | 已完成（2026-12-22）：16 个新用例全绿；合并态禁网全量 4556 passed；`core.trace.token_usage` 惰性导入避分层守卫（Fix-Rounds: 2，报告 `/tmp/spec-fleet/alu-20261222/reports/ALU1.md`，commit `e3367e7`） |
+| ALU2 | 开关（按 D4） | §4 ALU2 用例全绿；缺省关闭 | 已完成（2026-12-22）：7 个新用例全绿（含 4 例参数化 fail-fast）；禁网回归 206 passed（Fix-Rounds: 0，报告 `/tmp/spec-fleet/alu-20261222/reports/ALU2.md`，commit `2ef0da4`） |
+| ALU3 | Trace 写入（按 D1 / D3 / D6） | §4 ALU3 用例全绿；开关关闭时两阶段 details 与基线逐字节一致；`stage_tokens()` 两态输出相同 | 已完成（2026-12-22）：19 个新用例全绿（截断、两态基线一致、汇总两态相同均有用例锁定）；目标 5 文件 137 passed；禁网全量 4574 passed；红线 0 违规（Fix-Rounds: 0，报告 `/tmp/spec-fleet/alu-20261222/reports/ALU3.md`，commit `d326e6c`） |
+| ALU4 | 门控真实冒烟（需用户授权花 token，按 D7 / D8） | 冒烟用例非 skip 通过；真实 trace 中出现明细；条数与 Σ 关系实测数据回填本行 | 已完成（2026-12-22，仅必做项、DEEP 暂缓）：2 个门控用例非 skip 通过；实测 FAST 明细条数 2/2、Σ 逐调用 total_tokens=2796 == `total_llm_tokens=2796`；`query.py --agentic` 条数 2/2、Σ=2692 == total=2692——本轮守恒成立（D7 相等分支），明细含 `cached_prompt_tokens`（FAST 640/0，CLI 640/1152）。首次运行因 sidecar 掉线失败（0 token 损耗），重启后一次通过；总消耗远低于 1 万 token 上限（报告 `/tmp/spec-fleet/alu-20261222/reports/ALU4.md`，commit `ba199d8`） |
+| ALU5 | 回写与收口：按 §7 回写；全量禁网 pytest + 红线 + 文档守卫 + 前端 vitest | 回写完成；全量回归全绿；进入冻结流程 | 已完成（2026-12-22）：USAGE_GUIDE §2.8 逐调用明细说明、`base_agentic_search.py` / `converter.py` 模块文档字符串、MOC 两处条目回写；终局禁网全量 **4574 passed / 51 skipped / 1 xfailed**（`-o addopts=""` 取证口径）、红线 0 违规、文档守卫 45 passed、前端 vitest 24 文件 302 passed（含 StageViews 3 例） |
 
 依赖顺序：ALU0 → {ALU1, ALU2}（文件边界不相交，可并行）→ ALU3 → ALU4 → ALU5。
 
-> 进度备注：D1–D8 裁决后再开工；交付后在各任务行回填状态与关键实测数据；全部收口后本规格移入 `docs/frozen/` 并按当时 frozen/ 最大编号 +1 分配编号，同步 MOC。
+> 进度备注：D1–D8 已裁决（2026-12-22，全部按起草建议；D8 本轮仅必做项、DEEP 暂缓）；ALU0–ALU5 已全部交付（2026-12-22，编排运行目录 `/tmp/spec-fleet/alu-20261222/`）；全部收口后本规格移入 `docs/frozen/` 并按当时 frozen/ 最大编号 +1 分配编号，同步 MOC。
 
 ## 6. 验收清单
 
-- [ ] `trace_llm_usages=true` 时，MCP / Chat agentic / Playground 落盘或注入的 `agentic_search` 阶段带逐调用归一明细；`query.py --agentic` 触发第三路时 `hybrid.agentic_usage` 带明细
-- [ ] `trace_llm_usages=false`（缺省）时，`agentic_search` 与 `hybrid` 阶段 details 与基线逐字节一致
-- [ ] 开关两态下 `stage_tokens()` / `token_summary` 输出完全相同
-- [ ] 超过 32 条时截断并带 `llm_usages_truncated: true`
-- [ ] ALU4 门控冒烟通过并回填实测（条数、Σ 与 `total_llm_tokens` 的关系）
-- [ ] CI 等价禁网全量 pytest 全绿、`check_redlines.py` 0 违规、文档守卫两项测试全绿、前端 vitest 全绿
-- [ ] 回写完成（§7）
+- [x] `trace_llm_usages=true` 时，MCP / Chat agentic / Playground 落盘或注入的 `agentic_search` 阶段带逐调用归一明细；`query.py --agentic` 触发第三路时 `hybrid.agentic_usage` 带明细
+- [x] `trace_llm_usages=false`（缺省）时，`agentic_search` 与 `hybrid` 阶段 details 与基线逐字节一致
+- [x] 开关两态下 `stage_tokens()` / `token_summary` 输出完全相同
+- [x] 超过 32 条时截断并带 `llm_usages_truncated: true`
+- [x] ALU4 门控冒烟通过并回填实测（条数、Σ 与 `total_llm_tokens` 的关系：两场景守恒成立，见 §5 ALU4 行）
+- [x] CI 等价禁网全量 pytest 全绿、`check_redlines.py` 0 违规、文档守卫两项测试全绿、前端 vitest 全绿
+- [x] 回写完成（§7）
 
 ## 7. 实现合入后的回写清单
 

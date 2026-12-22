@@ -6,6 +6,9 @@
    （``response_format=context``）返回的 ``data`` dict 防御式解析为
    :class:`AgenticSearchResponse`。``snippets`` 的 dict/str 两形态、
    ``cluster=None``、telemetry 缺失都必须容忍（spec 4.6）。
+   ``data["llm_usages"]``（list）逐条经 ``normalize_usage``（惰性导入，
+   TUR8 单一事实源）归一为响应的 ``llm_usages`` 明细：畸形条目跳过，
+   全部不可归一时为 ``None``（AGENTIC_LLM_USAGES_DETAIL_SPEC §3.2）。
 2. :func:`evidence_to_retrieval_results`：把证据转换为
    :class:`~core.types.RetrievalResult`，供 ResponseBuilder/Citation
    复用与（P2 门控后）N 路 RRF 融合。

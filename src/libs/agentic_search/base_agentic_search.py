@@ -12,6 +12,10 @@ INTEGRATION_SPEC 第 3.3 节）。
   与单测断言；``from_dict`` 容忍未知字段（对齐 C1 契约风格）。
 - **错误分型**：超时 / 后端不可达 / 响应畸形分型抛出，MCP tool 据此
   返回友好 ``isError``（S1.6），不误报内部错误。
+- **逐调用用量明细**：``llm_usages`` 可选承载 sidecar 逐调用归一 usage
+  （``parse_search_context`` 解析；trace 写入点按 ``trace_llm_usages``
+  开关落阶段 details，截断上限 ``MAX_TRACE_LLM_USAGES``）；
+  ``to_dict`` 仅在非 ``None`` 时输出该键，无明细保持基线 9 键输出。
 """
 
 from __future__ import annotations
