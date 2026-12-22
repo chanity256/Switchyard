@@ -206,23 +206,22 @@ storage_gc（纯函数，主 venv 可离线单测）
 | PSF3 | 门控冒烟存储隔离约定（按 D2）：USAGE_GUIDE §12.5 + 两个门控用例文件头 | 文档描述可按步骤复现；文档守卫全绿；用例断言零改动 | 已完成（2026-12-22）：USAGE_GUIDE §12.5 新小节（独立 env / 独立端口 / 绝对路径 storage / base_url 指向，步骤可复现）；两个门控用例仅 docstring 新增（diff 留证 `logs/PSF3.diff.log`）；文档守卫 45 passed。commit `2d1ae9b` |
 | PSF4 | pageindex 上游版本复核（按 D4）：`0.8.13` 发布包下载到临时目录，核对 `PageIndexClient` 本地模式的 `submit_document` / `get_document_structure` / `get_page_content` / `list_documents` / `delete_document` 签名与 DocStore 去重行为 | §10.4 对照表完成，每项注明证据（文件 + 行号）；给出「是否值得另起升级提案」结论；`.venv-pageindex` 未改动 | 已完成（2026-12-22）：§10.4 已填（证据行号齐）；结论「不建议现在升级，可另立低优先级 backlog 跟踪（非阻塞）」；`.venv-pageindex` 零改动；发布包在 `/tmp/spec-fleet/psf-20261222/pageindex-0.8.13/`，证据日志 `logs/PSF4.*.log` |
 | PSF5 | 上游跟踪与草稿处置（按 D5 / D6）：§10.2 跟踪表首轮核对；401→500 草稿关闭；pageindex 去重草稿按 PSF4 结论处置；登记 #188 本机补丁保全要求 | §10.2 每条有核对日期、状态与关闭条件；无任何对外提交（除非用户另行指示） | 已完成（2026-12-22）：§10.2 首轮核对 + PSF4 后更新（401→500 草稿关闭；pageindex 去重草稿保留——`0.8.13` 仍不去重，是否提交由用户另行指示）；#188 补丁保全要求已登记（§10.2 / §9 R4）；无对外提交 |
-| PSF6 | 存量残留清理（门控，需用户批准，按 D3）：全量 `--dry-run` 确认计划 → 全量同步删除 TUF5 映射 → `--purge-orphans` trash 备份回收孤儿 doc | 计划只含该条 `deleted=1` 且 `added=0 rebuilt=0`；清理后 docs = records = 28；trash 目录删除逐个经用户确认并记录 | 未开始（已批准 2026-12-22） |
-| PSF7 | 真实 sidecar 验证（门控，需用户批准，按 D7）：复制已索引 MD / PDF 到白名单内新路径并 `/index`；改名场景经 `pageindex_sync`；删除副本后孤儿核对；`delete()` 共享保护；既有 `RAG_PAGEINDEX_INTEGRATION` 四用例回归 | 复用路径 `llm_tokens=0` 且 DocStore 目录数不变；改名后无孤儿、派生 PDF 保留；结束时副本与映射已清理、docs = records；四用例 passed；实测 token 与计数回填本行 | 未开始（依赖 PSF1、PSF2；已批准 2026-12-22） |
-| PSF8 | 回写与收口：按 §7 回写；全量禁网 pytest + 红线 + 文档守卫 | 回写完成；全量回归全绿；进入冻结流程 | 未开始 |
-
+| PSF6 | 存量残留清理（门控，需用户批准，按 D3）：全量 `--dry-run` 确认计划 → 全量同步删除 TUF5 映射 → `--purge-orphans` trash 备份回收孤儿 doc | 计划只含该条 `deleted=1` 且 `added=0 rebuilt=0`；清理后 docs = records = 28；trash 目录删除逐个经用户确认并记录 | 已完成（2026-12-22）：dry-run `added=0 rebuilt=0 deleted=1 failed=0`（仅 TUF5 条）；全量同步删映射后 records = 28；`--purge-orphans` 移除孤儿 doc `pi-7ebf05af…`（trash 备份 `20261222-105530`）；清后 docs = records = 28。两个 trash 目录（`20261221-204557` / `20261222-105530`）与 `/tmp/spec-fleet/tuf1/` 均经用户逐项确认删除（2026-12-22），trash 现为空 |
+| PSF7 | 真实 sidecar 验证（门控，需用户批准，按 D7）：复制已索引 MD / PDF 到白名单内新路径并 `/index`；改名场景经 `pageindex_sync`；删除副本后孤儿核对；`delete()` 共享保护；既有 `RAG_PAGEINDEX_INTEGRATION` 四用例回归 | 复用路径 `llm_tokens=0` 且 DocStore 目录数不变；改名后无孤儿、派生 PDF 保留；结束时副本与映射已清理、docs = records；四用例 passed；实测 token 与计数回填本行 | 已完成（2026-12-22）：sidecar 跑合入后代码（`:8585`，主仓库存储）——MD / PDF 副本 `/index` 均 `llm_tokens=0` 且复用 peer `doc_id`，DocStore 目录数全程 28 不变；`delete()` 共享保护实测：删副本映射后共享派生 PDF 保留；改名链路（`/index` 新路径复用 + sync 删旧映射）零 token、`--purge-orphans --dry-run` 孤儿为 0；清理后 docs = records = 28、无 psf7 残留；`RAG_PAGEINDEX_INTEGRATION=1` 四用例 **4 passed**（80.8s，真实检索 LLM 调用，建树 token 为零——全程 `added=0 rebuilt=0`，未触发任何建树外发）；结束时 sidecar 已回收、`:8585` 端口已释放、`settings.yaml` 已还原 |
+| PSF8 | 回写与收口：按 §7 回写；全量禁网 pytest + 红线 + 文档守卫 | 回写完成；全量回归全绿；进入冻结流程 | 已完成（2026-12-22）：USAGE_GUIDE §12.2 复用回写 + §12.5 隔离小节（PSF3）；§10.4 / §10.2 / §9 回填；CI 等价禁网全量 **4560 passed / 49 skipped / 1 xfailed**（已知 QA N-05 xfail），`check_redlines.py` 0 违规，文档守卫含在全量内全绿；冻结与开 PR 待用户指示 |
 依赖顺序：PSF0 → {PSF1, PSF3, PSF4, PSF5}（互不相交，可并行）→ PSF2（复用路径依赖 PSF1 的共享判定）→ PSF5 收尾（pageindex 草稿依赖 PSF4）→ {PSF6, PSF7}（同一次 sidecar 会话可连续执行，PSF6 先）→ PSF8。
 
 > 进度备注：交付后在各任务行回填状态与关键实测数据；全部收口后本规格移入 `docs/frozen/` 并按当时 frozen/ 最大编号 +1 分配编号，同步 MOC。
 
 ## 6. 验收清单
 
-- [ ] 同内容不同路径的文档建索引时复用既有树，不调用上游 submit、不新增 DocStore 目录；改名同步全程零 token 且不留孤儿
-- [ ] `delete()` 在相对 / 绝对路径形态混合时不误删仍被引用的派生 PDF，判定与 `superseded` / `plan_orphans` 同源
-- [ ] 门控冒烟的存储隔离约定写入 USAGE_GUIDE 与门控用例文件头，按约定执行的冒烟不改变主仓库 `data/db/pageindex/` 计数
-- [ ] 主仓库存储清理后 docs = records = 28，trash 目录去留均有用户确认记录
-- [ ] §10.2 上游跟踪表每条有核对日期与关闭条件，§10.4 pageindex 版本对照表完成
-- [ ] CI 等价禁网全量 pytest 全绿、`check_redlines.py` 0 违规、文档守卫两项测试全绿
-- [ ] 回写完成（§7）
+- [x] 同内容不同路径的文档建索引时复用既有树，不调用上游 submit、不新增 DocStore 目录；改名同步全程零 token 且不留孤儿（PSF2 离线 5/5 + PSF7 实测 `llm_tokens=0`、DocStore 目录数 28 不变、孤儿 0）
+- [x] `delete()` 在相对 / 绝对路径形态混合时不误删仍被引用的派生 PDF，判定与 `superseded` / `plan_orphans` 同源（PSF1 单测 24 passed + PSF7 实测共享派生 PDF 保留）
+- [x] 门控冒烟的存储隔离约定写入 USAGE_GUIDE 与门控用例文件头，按约定执行的冒烟不改变主仓库 `data/db/pageindex/` 计数（PSF3，断言零改动留证）
+- [x] 主仓库存储清理后 docs = records = 28，trash 目录去留均有用户确认记录（PSF6，两个 trash + tuf1 均已确认删除）
+- [x] §10.2 上游跟踪表每条有核对日期与关闭条件，§10.4 pageindex 版本对照表完成（PSF4 / PSF5）
+- [x] CI 等价禁网全量 pytest 全绿（4560 passed / 49 skipped / 1 xfailed）、`check_redlines.py` 0 违规、文档守卫两项测试全绿
+- [x] 回写完成（§7：USAGE_GUIDE §12.2 / §12.5、docstring、§10.2 / §10.4 / §9 回填）
 
 ## 7. 实现合入后的回写清单
 
@@ -278,7 +277,7 @@ storage_gc（纯函数，主 venv 可离线单测）
 ### 10.3 运行注意
 
 - `tree_store.json` 的 `derived_pdf` 路径形态混合（24 条相对、2 条绝对，PI4 零 token 恢复的历史遗留）：`storage_gc` 已按文件名比对免疫，PSF1 后 `delete()` 同样免疫；PSF2 复用时沿用 peer 原值，不引入新形态。
-- `data/db/pageindex/trash/` 不自动清理。现存 `20261221-204557/`（41 号 FU5 备份，28 KB）；PSF6 会再生成一个。删除须用户逐个确认。
+- `data/db/pageindex/trash/` 不自动清理。PSF6（2026-12-22）清理期间先后存在 `20261221-204557/`（41 号 FU5 备份）与 `20261222-105530/`（本次 TUF5 doc 备份），两者均已逐项经用户确认删除，trash 现为空；后续 purge 会再生成新备份，删除仍须用户逐个确认。
 - 语料目录不得置于 `data/db/` 下（33 号第 1 类 #4）：派生 PDF 必须在 `data/db/pageindex/derived/` 下且证据路径回映射原 MD。
 
 ### 10.4 pageindex 上游版本对照（PSF4 交付物，2026-12-22 完成；证据日志 `logs/PSF4.*.log`）
