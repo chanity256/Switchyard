@@ -781,6 +781,7 @@ python scripts/pageindex_sync.py --purge-orphans            # 全量对账后清
 - **退出码**：0 = 无失败；1 = 存在建树 / 转换失败；2 = `tree_search.enabled: false` 或配置错误。
 - **使用约束**：语料目录**不要放在 `data/db/` 下**——`denied_substrings` 含 `data/db`，collection 定界会把整集判越权（空定界集零证据）；派生 PDF 恰恰相反，必须存 `data/db/pageindex/derived/`（被同一 denied substring 隔离、不会混进其他检索路，且证据路径一律回映射到原 MD，不会泄漏派生 PDF 路径）。
 - **存储回收（重建 / 删除联动，PF1 / PF2）**：重建时 sidecar 在新树写入成功后自动回收被取代的旧树索引（经上游 `delete_document`）与旧派生 PDF（无其他 MD 记录引用时才删；回收失败只写 stderr 告警，不影响本次摄取）；删除索引同样连带删派生 PDF，两份内容相同的 MD 共享同一派生 PDF，仍有引用时保留。此为自动行为，无需手动运行。
+- **跨路径同内容复用（PSF2）**：同一内容换路径（复制、改名、临时 workspace）再同步时，sidecar 按 `file_hash` 复用既有树（零 submit、`llm_tokens=0`，MD 沿用共享派生 PDF、headings 按新文件重算），不再重新建树、不多存上游 doc；改名场景（新路径 upsert → 旧路径 delete）全程零 token 且不留孤儿。复用只是优化：任一条件不满足（format 不同、派生 PDF 缺失等）自动回退既有建树路径。上游 DocStore 仍不按内容去重（0.8.13 亦然），复用只发生在本项目 `tree_store` 映射层。
 - **存量孤儿清理（`--purge-orphans`，PF3）**：清理 sidecar 中已无任何摄取记录引用的上游 doc（DocStore 目录 + manifest）与派生 PDF；仅全量模式可用，与 `--collection` 互斥（直接拒绝，退出码 2）；`--dry-run` 只列不删；单条备份或删除失败计入 `failed` 并使退出码为 1。sidecar 也暴露 `GET /api/v1/maintenance/orphans`（只列不删）与 `POST /api/v1/maintenance/orphans/purge` 供脚本外调用。
 - **trash 备份与手动恢复（D4）**：清理默认先把待删条目备份到 `<PAGEINDEX_STORAGE>/trash/<时间戳>/`（`docs/<doc_id>/` 与 `derived/` 两个子目录；同一时间戳重试自动加序号）。恢复 = 把对应文件拷回 `<PAGEINDEX_STORAGE>/docs/` 与 `derived/`（doc 目录需与 manifest 记录的 doc_id 同名）；确认无需恢复后可整目录删除 trash 释放空间。备份失败的条目跳过删除，不会丢数据。
 - **不自动触发**：同步只由用户手动运行；摄取后自动建树、删除联动是后续台账项（规格 D5 / 2.2）。

@@ -201,11 +201,11 @@ storage_gc（纯函数，主 venv 可离线单测）
 | 编号 | 任务 | 验收标准 | 状态 |
 |------|------|----------|------|
 | PSF0 | 规格流转：台账 `git mv` 为本文件（先纯移动提交，再改写提交）；MOC backlog/ 分区移除、specs/ 登记、谱系表新增 PSF 行并更新 PF 行「后续」链接；backlog README「当前候选」移除；33 号冻结规格指向台账的链接改指本规格 | `test_docs_links.py`、`test_spec_structure.py` 全绿；backlog/ 下不再有该台账 | 已完成（2026-12-22）：纯移动 `48e8b9e` + 改写提交；MOC / backlog README / 冻结规格引用同步 |
-| PSF1 | `delete()` 共享保护按文件名：`storage_gc.derived_shared` + `pi_adapter.delete()` 接线 | §4 PSF1 用例全绿；`superseded` 既有用例零改动 | 未开始 |
-| PSF2 | 跨路径同内容复用（按 D1） | §4 PSF2 用例全绿；复用路径零 submit、`llm_tokens == 0`；既有 `/index` 与 sync 单测零改动全绿 | 未开始 |
-| PSF3 | 门控冒烟存储隔离约定（按 D2）：USAGE_GUIDE §12.5 + 两个门控用例文件头 | 文档描述可按步骤复现；文档守卫全绿；用例断言零改动 | 未开始 |
-| PSF4 | pageindex 上游版本复核（按 D4）：`0.8.13` 发布包下载到临时目录，核对 `PageIndexClient` 本地模式的 `submit_document` / `get_document_structure` / `get_page_content` / `list_documents` / `delete_document` 签名与 DocStore 去重行为 | §10.4 对照表完成，每项注明证据（文件 + 行号）；给出「是否值得另起升级提案」结论；`.venv-pageindex` 未改动 | 未开始 |
-| PSF5 | 上游跟踪与草稿处置（按 D5 / D6）：§10.2 跟踪表首轮核对；401→500 草稿关闭；pageindex 去重草稿按 PSF4 结论处置；登记 #188 本机补丁保全要求 | §10.2 每条有核对日期、状态与关闭条件；无任何对外提交（除非用户另行指示） | 进行中（§10.2 已按 2026-12-22 核对填写首轮；pageindex 草稿待 PSF4） |
+| PSF1 | `delete()` 共享保护按文件名：`storage_gc.derived_shared` + `pi_adapter.delete()` 接线 | §4 PSF1 用例全绿；`superseded` 既有用例零改动 | 已完成（2026-12-22）：`test_pageindex_storage_gc.py` 24 passed（新增 `TestDerivedShared` 7 例 + `TestDeleteWiring` 3 例，既有 15 例零改动）；`check_redlines.py` 0 违规；Fix-Rounds 0。commit `22b774e` |
+| PSF2 | 跨路径同内容复用（按 D1） | §4 PSF2 用例全绿；复用路径零 submit、`llm_tokens == 0`；既有 `/index` 与 sync 单测零改动全绿 | 已完成（2026-12-22）：`storage_gc.reuse_peer` 纯决策 + `index()` 接线；主 venv 相关单测 195 passed（新增 16 例），既有 `/index` 与 sync 单测零改动；sidecar venv 直跑 `scripts/pageindex/test_pi_adapter_reuse.py` 5/5 passed（复用 `submit` 0 次、`llm_tokens==0`、无 peer 回退建树）；redlines 0 违规；Fix-Rounds 2（均为新写断言自身缺陷，实现零改动）。commit `22b774e` |
+| PSF3 | 门控冒烟存储隔离约定（按 D2）：USAGE_GUIDE §12.5 + 两个门控用例文件头 | 文档描述可按步骤复现；文档守卫全绿；用例断言零改动 | 已完成（2026-12-22）：USAGE_GUIDE §12.5 新小节（独立 env / 独立端口 / 绝对路径 storage / base_url 指向，步骤可复现）；两个门控用例仅 docstring 新增（diff 留证 `logs/PSF3.diff.log`）；文档守卫 45 passed。commit `2d1ae9b` |
+| PSF4 | pageindex 上游版本复核（按 D4）：`0.8.13` 发布包下载到临时目录，核对 `PageIndexClient` 本地模式的 `submit_document` / `get_document_structure` / `get_page_content` / `list_documents` / `delete_document` 签名与 DocStore 去重行为 | §10.4 对照表完成，每项注明证据（文件 + 行号）；给出「是否值得另起升级提案」结论；`.venv-pageindex` 未改动 | 已完成（2026-12-22）：§10.4 已填（证据行号齐）；结论「不建议现在升级，可另立低优先级 backlog 跟踪（非阻塞）」；`.venv-pageindex` 零改动；发布包在 `/tmp/spec-fleet/psf-20261222/pageindex-0.8.13/`，证据日志 `logs/PSF4.*.log` |
+| PSF5 | 上游跟踪与草稿处置（按 D5 / D6）：§10.2 跟踪表首轮核对；401→500 草稿关闭；pageindex 去重草稿按 PSF4 结论处置；登记 #188 本机补丁保全要求 | §10.2 每条有核对日期、状态与关闭条件；无任何对外提交（除非用户另行指示） | 已完成（2026-12-22）：§10.2 首轮核对 + PSF4 后更新（401→500 草稿关闭；pageindex 去重草稿保留——`0.8.13` 仍不去重，是否提交由用户另行指示）；#188 补丁保全要求已登记（§10.2 / §9 R4）；无对外提交 |
 | PSF6 | 存量残留清理（门控，需用户批准，按 D3）：全量 `--dry-run` 确认计划 → 全量同步删除 TUF5 映射 → `--purge-orphans` trash 备份回收孤儿 doc | 计划只含该条 `deleted=1` 且 `added=0 rebuilt=0`；清理后 docs = records = 28；trash 目录删除逐个经用户确认并记录 | 未开始（已批准 2026-12-22） |
 | PSF7 | 真实 sidecar 验证（门控，需用户批准，按 D7）：复制已索引 MD / PDF 到白名单内新路径并 `/index`；改名场景经 `pageindex_sync`；删除副本后孤儿核对；`delete()` 共享保护；既有 `RAG_PAGEINDEX_INTEGRATION` 四用例回归 | 复用路径 `llm_tokens=0` 且 DocStore 目录数不变；改名后无孤儿、派生 PDF 保留；结束时副本与映射已清理、docs = records；四用例 passed；实测 token 与计数回填本行 | 未开始（依赖 PSF1、PSF2；已批准 2026-12-22） |
 | PSF8 | 回写与收口：按 §7 回写；全量禁网 pytest + 红线 + 文档守卫 | 回写完成；全量回归全绿；进入冻结流程 | 未开始 |
@@ -242,7 +242,7 @@ storage_gc（纯函数，主 venv 可离线单测）
 |------|-------------|------|-----------|
 | R1 | 复用时 peer 的树与本文件实际内容不一致（`file_hash` 由调用方传入，若传错会复用错误的树） | 检索证据来自错误文档 | `pageindex_sync` 以实算 SHA256 为准（L324-326）；`/index` 已校验 64 位 hex；复用不比原 submit 路径更依赖调用方 hash |
 | R2 | 冒烟隔离只靠约定，后续门控仍可能用主 sidecar | 主仓库存储再次被污染 | PSF7 与后续门控结束时核对 docs = records 并与开跑前计数比对；`--purge-orphans --dry-run` 可随时发现 |
-| R3 | `0.8.x` 改动 `delete_document` 等 API，未来升级时 PF2 回收静默失效 | 存储重新只增不减 | PSF4 对照表逐项核对；升级提案须以对照表为前置 |
+| R3 | `0.8.x` 改动 `delete_document` 等 API，未来升级时 PF2 回收静默失效 | 存储重新只增不减 | PSF4 对照表逐项核对；升级提案须以对照表为前置。**0.8.13 核对结论（2026-12-22）：PF2 依赖 `delete_document` 完好，R3 当前不成立；唯一前瞻破坏点为 `get_page_content` 旧键兼容垫片（client.py:3789-3816，未来版本移除），升级时先改 `pi_adapter._page_content` 读 `text` 键** |
 | R4 | sidecar 重建时本机 #188 补丁被上游版本覆盖 | DEEP 低置信路径重新出现 500 | §10.2 登记保全要求；同步生产检出前先确认上游已含 #188 或等价修复 |
 | R5 | `/tmp/spec-fleet/` 被系统清理 | TUF5 残留映射的源文件消失；全量同步会自动删除映射并产生孤儿 doc | 属预期路径，PSF6 的 purge 步骤同样处理；清理前后均以 `--dry-run` 确认 |
 
@@ -272,8 +272,8 @@ storage_gc（纯函数，主 venv 可离线单测）
 |------|------|------------------|--------------|----------|
 | DEEP 模式 PDF 证据链修复 | PR [modelscope/sirchmunk#189](https://github.com/modelscope/sirchmunk/pull/189) | OPEN，0 条 review（2026-12-22） | 生产 `:8584`（`b314e11`）上 agentic_deep 对 PDF 证据仍为空 | 上游合入，且生产检出与 `.venv-sirchmunk` 同步到含该提交的版本 |
 | 空 RRF 时 `ConfidenceDecision` 缺参 | PR [modelscope/sirchmunk#188](https://github.com/modelscope/sirchmunk/pull/188) | OPEN（2026-12-22）；本机靠未提交的 `retrieve/confidence.py` 补丁运行 | 补丁丢失时 DEEP 低置信路径返回 500 | 上游合入且生产检出同步；同步前不得丢弃本机补丁 |
-| auth middleware 把 401 包装成 500 | 上游 `main` `src/sirchmunk/api/main.py` | **上游已修复**（2026-12-22 读取 `main`：`except HTTPException` 后按原状态码返回）；修复提交未逐一定位 | 本机 `b314e11` 仍返回 500，探活不受影响（WS0 视任何 HTTP 响应为存活） | 草稿关闭（不提交）；生产检出同步后现象消失 |
-| pageindex DocStore 不按内容去重 | 未提交（草稿见 33 号 §2.3） | 待 PSF4 核对 `0.8.13` 行为 | PSF2 交付后本项目侧不再依赖上游去重 | PSF4 结论：已去重则关闭；未去重由用户决定是否提交 |
+| auth middleware 把 401 包装成 500 | 上游 `main` `src/sirchmunk/api/main.py` | **上游已修复**（2026-12-22 读取 `main`：`except HTTPException` 后按原状态码返回）；修复提交未逐一定位。**草稿已关闭（2026-12-22，PSF5，不提交）** | 本机 `b314e11` 仍返回 500，探活不受影响（WS0 视任何 HTTP 响应为存活） | 生产检出同步后现象消失；同步后 22 号 MS 探活说明中「Sirchmunk 返回 500」描述失效（届时在本行记录时点，不改冻结正文） |
+| pageindex DocStore 不按内容去重 | 未提交（草稿见 33 号 §2.3） | **PSF4 已核对（2026-12-22）：`0.8.13` 仍不去重**（`local_api.py:194` doc_id 恒新 uuid、`:216-227` 仅按文件名加后缀），草稿**保留** | PSF2 交付后本项目侧不再依赖上游去重（映射层 `find_by_hash` 复用已闭环） | 草稿保留；是否向上游提交由用户另行指示（本规格不代为提交） |
 
 ### 10.3 运行注意
 
@@ -281,10 +281,19 @@ storage_gc（纯函数，主 venv 可离线单测）
 - `data/db/pageindex/trash/` 不自动清理。现存 `20261221-204557/`（41 号 FU5 备份，28 KB）；PSF6 会再生成一个。删除须用户逐个确认。
 - 语料目录不得置于 `data/db/` 下（33 号第 1 类 #4）：派生 PDF 必须在 `data/db/pageindex/derived/` 下且证据路径回映射原 MD。
 
-### 10.4 pageindex 上游版本对照（PSF4 交付物，待填）
+### 10.4 pageindex 上游版本对照（PSF4 交付物，2026-12-22 完成；证据日志 `logs/PSF4.*.log`）
+
+行号约定：`0.7.4` = 主仓库 `.venv-pageindex` 内文件行号；`0.8.13` = 发布包解包 `pageindex/` 内文件行号。
 
 | 上游 API / 行为 | `0.7.4`（现基线） | `0.8.13` | 对 `pi_adapter` 的影响 |
 |-----------------|-------------------|----------|------------------------|
-| `submit_document` 重复提交去重 | 不去重（存 `<hash>_1.pdf`，新 doc_id） | 待核对 | — |
-| `delete_document(doc_id)` | 存在（PF2 依赖） | 待核对 | — |
-| `get_document_structure` / `get_page_content` / `list_documents` | 现用签名 | 待核对 | — |
+| 构造器 kwargs（index_model / chat_model / index_backend / storage_path / summary_concurrency / optimize） | 全部支持：client.py:576-601；LocalAPI 装配 :777-787；`optimize` 校验 :664-666 | 全部支持：client.py:593-622；装配 :810-820 逐字相同；仅新增 `base_url` 形参（云模式） | 无影响，六个 kwargs 全兼容 |
+| `submit_document` 重复提交去重 | 不去重：doc_id 恒新 `pi-<uuid4>.hex`（local_api.py:186）；仅文件名冲突加后缀 `_1.._99`（:208-219） | **仍不去重**：local_api.py:194 / :216-227 逐字同构；新增 `outline_structure` / `tier` 形参且本地模式显式拒绝（:99-103） | 无影响，且证实 PSF2 映射层复用方向正确；升级无去重收益 |
+| `delete_document(doc_id)`（PF2 依赖） | 存在：client.py:2322-2329；local_api.py:380-383，not-found 抛 `PageIndexAPIError`（无 status_code） | 存在：client.py:2582-2589；local_api.py:409-413，not-found 加 `status_code=404` | 无影响：pi_adapter 调用处只 `try/except Exception` 写 stderr 告警（:407-410、:486-489），不读 status_code |
+| `get_document_structure(doc_id)` | client.py:1153-1159 → `get_tree(...)["result"]` → `list[dict]` | client.py:1229-1234 逐字相同 | 无影响；树节点 schema 两版逐字相同 |
+| `get_page_content(doc_id, pages)` | client.py:1005-1022：返回条目键 `{"page_index", "markdown"}` | client.py:1070-1094：条目键改为 `{"page", "text"}`，旧键经 `_PageEntry` 兼容垫片可读（client.py:3789-3816）但**发 DeprecationWarning 且垫片将在未来版本移除** | 当前兼容（`item.get("markdown")` 经垫片仍返回正文）；**未来升级唯一必改点**：pi_adapter `_page_content`（:225-227）须改读 `text` 键，否则垫片移除后静默空文本 |
+| `list_documents(limit)` | client.py:2332 起；local_api.py:385-416，返回 `{"documents": [{"id", ...}], "total", "limit", "offset"}` | client.py:2595 起；local_api.py:415-446 逐字相同 | 无影响：对账读 `payload["documents"]` / `d.get("id")` 不变 |
+| `utils._acompletion` / `LLMRetriesExhausted`（patch_ratelimit 目标） | utils.py:443 / :636 / :618 | 行号未变，补丁目标完好 | 无影响 |
+| 磁盘 DocStore 布局（`_backup_doc` 依赖） | `<storage>/docs/<doc_id>/`（local_store.py:76、:82） | 逐字相同 | 无影响：trash 备份与 `derived/`、`trash/` 布局不变 |
+
+**结论（PSF4，D4）**：不建议现在升级，可另立低优先级 backlog 提案跟踪（非阻塞，是否立项由用户裁决）。理由：升级无去重收益（PSF4 立项主因排除）；调用面 9 行对照中 8 行逐字相同或纯增量，唯一实质变化 `get_page_content` 键改名反而引入垫片移除的前瞻风险；sidecar 固定 `0.7.4` 是当前基线，升级需重跑门控验证与 19 号 §3.4 契约回归，收益不足以支付。若未来升级，前置动作是 `pi_adapter._page_content` 改读 `text` 键（一行，证据见上表），且须对当时最新版重做本对照表。
