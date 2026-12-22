@@ -644,9 +644,10 @@ def _record_llm_usages_evidence(usages: Any, calls: Any, total: Any, *, where: s
     """ALU4 明细结构断言 + D7 关系记录（Σ 与 total 的关系只记录不断言）。
 
     断言：明细为非空 list、条数 ≤ ``llm_call_count``、每条为 dict 且含
-    ``total_tokens``（存在且为非 bool 的 ``int``，允许 0；规格 §4 ALU4
-    口径）。零值或负值条目经 print 记录，不使门控失败（D7：真实响应
-    可能含重试/失败调用的零用量条目）。Σ 逐调用 ``total_tokens`` 与
+    ``total_tokens``（存在且为非 bool 的**非负** ``int``，允许 0；规格
+    §4 ALU4 口径，R-ALU4.1-01：负值属畸形数据、照常失败）。零值条目经
+    print 记录，不使门控失败（D7：真实响应可能含重试/失败调用的零用量
+    条目）。Σ 逐调用 ``total_tokens`` 与
     ``total_llm_tokens`` 相等与否均不算失败，差值经 print 记录供报告摘录。
     """
     assert isinstance(usages, list) and usages, f"{where}: llm_usages 缺失或为空：{usages!r}"
@@ -657,12 +658,12 @@ def _record_llm_usages_evidence(usages: Any, calls: Any, total: Any, *, where: s
     for i, entry in enumerate(usages):
         assert isinstance(entry, dict), f"{where}: 明细第 {i} 条非 dict：{entry!r}"
         value = entry.get("total_tokens")
-        assert isinstance(value, int) and not isinstance(value, bool), (
-            f"{where}: 明细第 {i} 条缺 total_tokens 或非 int（bool 也不算）：{entry!r}"
+        assert isinstance(value, int) and not isinstance(value, bool) and value >= 0, (
+            f"{where}: 明细第 {i} 条缺 total_tokens 或非非负 int（bool 也不算）：{entry!r}"
         )
-        if value <= 0:
+        if value == 0:
             print(
-                f"[alu4] {where}: 明细第 {i} 条 total_tokens={value}（非正条目，"
+                f"[alu4] {where}: 明细第 {i} 条 total_tokens=0（零用量条目，"
                 f"D7：重试/失败调用的零用量只记录不失败）：{json.dumps(entry, ensure_ascii=False)}"
             )
     total_sum = sum(u["total_tokens"] for u in usages)
