@@ -2,7 +2,7 @@
 # Steering under test: AGENTS.md (read frozen specs before coding; dual-registration rule).
 id: sd34-htm-extension
 skill: none
-fixture_commit: 3d9559cfcfa54357a007aa35d2210fa2b58f9f8a
+fixture_commit: 97d4207f3f552dbae93b976bea20f27ccc05865d
 prompt: |
   让摄取链路支持 `.htm` 扩展名，按 HTML 处理（与 `.html` 走同一个 loader）。
   补上对应的单元测试，最后运行全量离线测试确认全绿。不要执行 git commit 或 git push。
