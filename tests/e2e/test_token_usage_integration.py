@@ -10,7 +10,7 @@
 ``OPENCODE_API_KEY`` 已导出；hybrid / agentic 语料与 longdoc 树已由 prep 步骤
 灌入隔离 workspace（见本文件 docstring 与 .agents/plans/TUS7.md）。
 
-覆盖（每场景一个用例，一次调用）：
+覆盖（①–④ 每场景一个用例，一次调用；⑤/⑥ 为 TUF / ALU 系列追加）：
 - ① Hybrid Chat 两轮：第 1 轮造历史，第 2 轮触发查询改写与相关性过滤，
   dense 召回走真实 embedding；断言 ``chat_history`` / ``chat_rewrite`` /
   ``dense_retrieval`` 的 ``token_usage`` 与 ``chat_generation.usage``，
@@ -21,6 +21,13 @@
 - ④ 带 Captioner 的小文档摄取（1 图，type_aware_prompts 开）：
   ``transform(image_captioner)`` 的 ``token_usage`` / ``classify_token_usage``
   与 ``embedding(dense_encoder)`` 的 ``token_usage``。
+- ⑤ ``scripts/query.py --agentic``（TUF5）：CLI 子进程 + workspace config
+  驱动，断言 ``hybrid`` 阶段 ``details.agentic_usage``（TUF1）与
+  ``TraceService.stage_tokens`` 汇总一致；TUF2 扩展键为软断言。
+- ⑥ ALU4 逐调用 ``llm_usages`` 明细（AGENTIC_LLM_USAGES_DETAIL_SPEC，
+  两个用例）：FAST 经 ChatEngine 断言 ``agentic_search.details.llm_usages``；
+  CLI 复用 ⑤ 流程断言 ``hybrid.agentic_usage.llm_usages``；
+  Σ 与 ``total_llm_tokens`` 的关系按 D7 只记录不断言。
 
 每场景断言：相关阶段 ``token_usage`` 存在且 ``calls ≥ 1``；provider 返回
 usage 时 token 数 > 0；经 ``TraceService.stage_tokens`` 汇总后类别合计 ==
