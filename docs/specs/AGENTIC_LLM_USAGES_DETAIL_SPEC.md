@@ -223,6 +223,16 @@ StageViews（前端）            —— details JSON 视图自然可见，零�
 
 > 第 2 轮修复记录（2026-12-22）：R-ALU4.1-01 `10d737e`——断言收紧为非负 int（`value >= 0`），仅 `value == 0` 走 print 记录，helper docstring 删「或负值」表述；离线自查 7 skipped。第 3 轮复验（范围 `4a5b8b4..10d737e`）待用户确认额度。
 
+### 5.3 第 3 轮 LMR 复验（2026-12-22，run `20261222-122029-feat-agentic-llm-usages-detail`）
+
+> 审查范围：`4a5b8b4..10d737e`，1 个单位（ALU4.1，直接匹配）；P0/P1 二次验证：未触发（0 个 P0/P1）。结论：ALU4.1 **LGTM**，仅 1 条残余 P3；用户裁决顺手修掉（第 3 轮后修复、不再复验，3 轮额度用完）。完整报告：`logs/reviews/20261222-122029-feat-agentic-llm-usages-detail/report.md`（gitignored，不入库）。
+
+| # | 级别 | 稳定 ID | 位置 | 问题与依据 | 裁决 | 承接任务 |
+|---|---|---|---|---|---|---|
+| 1 | P3 | R-ALU4.1-03 | `tests/e2e/test_token_usage_integration.py:687/732` | 两个调用方 docstring 仍写「非 bool 的 int，允许 0」，未同步第 2 轮的非负收紧（断言逻辑本身无误） | fix-now（2026-12-22 用户裁决，第 3 轮后修复 `99aad63`、不再复验，验收=离线自查 7 skipped） | ALU4.1 |
+
+> **LMR 闭环总结（2026-12-22）**：3 轮审查（5 + 3 + 1 单位），第 1 轮 4 P3、第 2 轮 1 P2 + 1 P3（P3 实测否决）、第 3 轮 1 P3，全部 fix-now 落地、无 fix-later 遗留。修复 commit：`f5c55aa` / `b90390c` / `2adf052` / `10d737e` / `99aad63`（登记与回填 docs commit：`8e23cfb` / `4a5b8b4` / `9cd1c4d`）。终局回归/红线/文档守卫结果见 §5 ALU5 行与冻结记录。
+
 ## 6. 验收清单
 
 - [x] `trace_llm_usages=true` 时，MCP / Chat agentic / Playground 落盘或注入的 `agentic_search` 阶段带逐调用归一明细；`query.py --agentic` 触发第三路时 `hybrid.agentic_usage` 带明细
