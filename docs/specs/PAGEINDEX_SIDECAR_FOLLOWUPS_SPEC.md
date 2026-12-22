@@ -2,7 +2,7 @@
 
 # PageIndex sidecar 遗留收口规格 (PAGEINDEX_SIDECAR_FOLLOWUPS_SPEC)
 
-> 版本：0.1 — 立项版（2026-12-22）：由遗留台账审核后晋升；台账勘误 E1–E6 与漏登事项 G1–G5 并入 §1.4，前置决策 D1–D7 待裁决（§1.5）
+> 版本：0.2 — 决策裁决版（2026-12-22）：由遗留台账审核后晋升；台账勘误 E1–E6 与漏登事项 G1–G5 并入 §1.4，前置决策 D1–D7 已裁决（§1.5）
 >
 > 起源与决策依据：由 backlog/pageindex-sidecar-followups_backlog.md 单文件晋升，原文见 git 历史（纯移动提交 `48e8b9e`）。台账起源为 [33_PAGEINDEX_FOLLOWUPS_SPEC_frozen.md](../frozen/33_PAGEINDEX_FOLLOWUPS_SPEC_frozen.md) §14 冻结条款（第 1、2、4 类及第 3 类未关闭的记录类条目）；立项审核另补 [41_TOKEN_USAGE_FOLLOWUPS_SPEC_frozen.md](../frozen/41_TOKEN_USAGE_FOLLOWUPS_SPEC_frozen.md) §10.2 FU5 与 TUF5 门控冒烟留下的存储残留、[sirchmunk-hybrid-benchmark-followups_backlog_frozen.md](../frozen/sirchmunk-hybrid-benchmark-followups_backlog_frozen.md) 冻结后无人接手的上游 PR 跟踪。台账三问的答案并入 §1.3
 >
@@ -78,17 +78,19 @@
 | G4 | 台账未登记 | 上游 pageindex `0.8.13` 与固定基线 `0.7.4` 的差距；PF2 依赖 `0.7.4` 的 `delete_document`，升级前需复核 | PSF4（D4） |
 | G5 | 台账未登记 | PR #188 的本机未提交补丁在 sidecar 重建时可能丢失（SBF 规格 §3.8 R5 仍有效，原跟踪方已冻结） | PSF5、§9 R4 |
 
-### 1.5 前置决策（待裁决）
+### 1.5 前置决策（已裁决 2026-12-22）
+
+> 裁决结论：D1–D7 全部按起草建议执行（D1 做复用、D2 独立 sidecar + 临时存储、D4 只读调研、D5 草稿按建议处置、D6 留在本规格跟踪）；门控 PSF6 / PSF7 已获用户批准纳入本轮。
 
 | 编号 | 决策 | 当前状态 | 起草建议 |
 |------|------|----------|----------|
-| D1 | 跨路径同内容复用（PSF2）做不做、复用什么 | 待裁决 | **做**。`index()` 在同路径幂等判断之后、`_submit` 之前调用 `store.find_by_hash(file_hash)`，命中且 `format` 相同时复用其 `doc_id`（MD 另复用 `derived_pdf` 原值、按本文件重算 `headings`），不调用上游 submit；响应形态不变，`llm_tokens=0`，MD 不出 `render_ms` / `derived_pages`（未渲染）。替代方案：不做，只把台账措辞改准 |
-| D2 | 门控冒烟的存储隔离方式（PSF3） | 待裁决 | **独立 sidecar 实例 + 临时存储**：凡在临时 workspace 建树的门控冒烟，另起一个 pageindex sidecar（独立端口，`PAGEINDEX_STORAGE` 指向 workspace 内目录），workspace config 的 `tree_search.base_url` 指向它；主仓库 `:8585` 不参与。沿用 31 号 SPE5 `:8594` 独立端口先例。落点为 USAGE_GUIDE §12.5 与两个门控用例文件头说明。替代方案：维持共用主 sidecar，冒烟结束后强制执行清理步骤 |
-| D3 | 存量残留清理（PSF6） | 待裁决 | 按 41 号 FU5 先例的正规入口清理 TUF5 残留：先 `pageindex_sync.py --dry-run`（全量）确认计划只有该条 `deleted=1`，再全量同步、`--purge-orphans` 带 trash 备份；目标 docs = records = 28。两个 trash 目录（FU5 与本次）的删除各自单独经用户确认；`/tmp/spec-fleet/tuf1/` 去留由用户决定 |
-| D4 | pageindex 上游版本（PSF4） | 待裁决 | 本规格只做只读调研：下载 `0.8.13` 发布包到临时目录（不装进 `.venv-pageindex`），核对 `pi_adapter` 用到的全部上游 API 与 DocStore 去重行为，结论写 §10.4；升级本身 Out of Scope，需要时另起提案 |
-| D5 | 上游 issue 草稿处置（PSF5） | 待裁决 | 401→500 草稿关闭（上游已修复，§1.2）；pageindex 不去重草稿等 PSF4 结论再定（新版本已去重则关闭，否则保留草稿，是否提交由用户另行指示）。本规格不代为向任何上游提交 issue 或评论 |
-| D6 | sirchmunk 上游记录类条目的归属 | 待裁决 | **留在本规格跟踪**（§10.2 跟踪表，含核对日期与关闭条件），因为原跟踪方已冻结、目前没有其他活跃载体；本规格冻结时仍未关闭的条目随遗留转入新台账。替代方案：现在另建 `sirchmunk-upstream-followups_backlog.md`，本规格只保留 PageIndex 条目 |
-| D7 | 门控 PSF7 的范围与预算 | 待裁决 | 真实 sidecar（主仓库 `:8585`，零 token 操作为主）验证：复制一份已索引 MD 与一份已索引 PDF 到白名单内新路径经 `/index` 建索引、改名场景经 `pageindex_sync`、删除副本后孤儿核对、`delete()` 共享保护；预期零 LLM token，上限 1 万 token（复用失效时会触发一次小样本建树）；验证副本与映射在结束前清理并核对 docs = records |
+| D1 | 跨路径同内容复用（PSF2）做不做、复用什么 | 已裁决（2026-12-22） | **做**。`index()` 在同路径幂等判断之后、`_submit` 之前调用 `store.find_by_hash(file_hash)`，命中且 `format` 相同时复用其 `doc_id`（MD 另复用 `derived_pdf` 原值、按本文件重算 `headings`），不调用上游 submit；响应形态不变，`llm_tokens=0`，MD 不出 `render_ms` / `derived_pages`（未渲染）。替代方案：不做，只把台账措辞改准 |
+| D2 | 门控冒烟的存储隔离方式（PSF3） | 已裁决（2026-12-22） | **独立 sidecar 实例 + 临时存储**：凡在临时 workspace 建树的门控冒烟，另起一个 pageindex sidecar（独立端口，`PAGEINDEX_STORAGE` 指向 workspace 内目录），workspace config 的 `tree_search.base_url` 指向它；主仓库 `:8585` 不参与。沿用 31 号 SPE5 `:8594` 独立端口先例。落点为 USAGE_GUIDE §12.5 与两个门控用例文件头说明。替代方案：维持共用主 sidecar，冒烟结束后强制执行清理步骤 |
+| D3 | 存量残留清理（PSF6） | 已裁决（2026-12-22） | 按 41 号 FU5 先例的正规入口清理 TUF5 残留：先 `pageindex_sync.py --dry-run`（全量）确认计划只有该条 `deleted=1`，再全量同步、`--purge-orphans` 带 trash 备份；目标 docs = records = 28。两个 trash 目录（FU5 与本次）的删除各自单独经用户确认；`/tmp/spec-fleet/tuf1/` 去留由用户决定 |
+| D4 | pageindex 上游版本（PSF4） | 已裁决（2026-12-22） | 本规格只做只读调研：下载 `0.8.13` 发布包到临时目录（不装进 `.venv-pageindex`），核对 `pi_adapter` 用到的全部上游 API 与 DocStore 去重行为，结论写 §10.4；升级本身 Out of Scope，需要时另起提案 |
+| D5 | 上游 issue 草稿处置（PSF5） | 已裁决（2026-12-22） | 401→500 草稿关闭（上游已修复，§1.2）；pageindex 不去重草稿等 PSF4 结论再定（新版本已去重则关闭，否则保留草稿，是否提交由用户另行指示）。本规格不代为向任何上游提交 issue 或评论 |
+| D6 | sirchmunk 上游记录类条目的归属 | 已裁决（2026-12-22） | **留在本规格跟踪**（§10.2 跟踪表，含核对日期与关闭条件），因为原跟踪方已冻结、目前没有其他活跃载体；本规格冻结时仍未关闭的条目随遗留转入新台账。替代方案：现在另建 `sirchmunk-upstream-followups_backlog.md`，本规格只保留 PageIndex 条目 |
+| D7 | 门控 PSF7 的范围与预算 | 已裁决（2026-12-22） | 真实 sidecar（主仓库 `:8585`，零 token 操作为主）验证：复制一份已索引 MD 与一份已索引 PDF 到白名单内新路径经 `/index` 建索引、改名场景经 `pageindex_sync`、删除副本后孤儿核对、`delete()` 共享保护；预期零 LLM token，上限 1 万 token（复用失效时会触发一次小样本建树）；验证副本与映射在结束前清理并核对 docs = records |
 
 ## 2. 核心目标与范围
 
@@ -200,12 +202,12 @@ storage_gc（纯函数，主 venv 可离线单测）
 |------|------|----------|------|
 | PSF0 | 规格流转：台账 `git mv` 为本文件（先纯移动提交，再改写提交）；MOC backlog/ 分区移除、specs/ 登记、谱系表新增 PSF 行并更新 PF 行「后续」链接；backlog README「当前候选」移除；33 号冻结规格指向台账的链接改指本规格 | `test_docs_links.py`、`test_spec_structure.py` 全绿；backlog/ 下不再有该台账 | 已完成（2026-12-22）：纯移动 `48e8b9e` + 改写提交；MOC / backlog README / 冻结规格引用同步 |
 | PSF1 | `delete()` 共享保护按文件名：`storage_gc.derived_shared` + `pi_adapter.delete()` 接线 | §4 PSF1 用例全绿；`superseded` 既有用例零改动 | 未开始 |
-| PSF2 | 跨路径同内容复用（按 D1） | §4 PSF2 用例全绿；复用路径零 submit、`llm_tokens == 0`；既有 `/index` 与 sync 单测零改动全绿 | 未开始（待 D1） |
-| PSF3 | 门控冒烟存储隔离约定（按 D2）：USAGE_GUIDE §12.5 + 两个门控用例文件头 | 文档描述可按步骤复现；文档守卫全绿；用例断言零改动 | 未开始（待 D2） |
-| PSF4 | pageindex 上游版本复核（按 D4）：`0.8.13` 发布包下载到临时目录，核对 `PageIndexClient` 本地模式的 `submit_document` / `get_document_structure` / `get_page_content` / `list_documents` / `delete_document` 签名与 DocStore 去重行为 | §10.4 对照表完成，每项注明证据（文件 + 行号）；给出「是否值得另起升级提案」结论；`.venv-pageindex` 未改动 | 未开始（待 D4） |
+| PSF2 | 跨路径同内容复用（按 D1） | §4 PSF2 用例全绿；复用路径零 submit、`llm_tokens == 0`；既有 `/index` 与 sync 单测零改动全绿 | 未开始 |
+| PSF3 | 门控冒烟存储隔离约定（按 D2）：USAGE_GUIDE §12.5 + 两个门控用例文件头 | 文档描述可按步骤复现；文档守卫全绿；用例断言零改动 | 未开始 |
+| PSF4 | pageindex 上游版本复核（按 D4）：`0.8.13` 发布包下载到临时目录，核对 `PageIndexClient` 本地模式的 `submit_document` / `get_document_structure` / `get_page_content` / `list_documents` / `delete_document` 签名与 DocStore 去重行为 | §10.4 对照表完成，每项注明证据（文件 + 行号）；给出「是否值得另起升级提案」结论；`.venv-pageindex` 未改动 | 未开始 |
 | PSF5 | 上游跟踪与草稿处置（按 D5 / D6）：§10.2 跟踪表首轮核对；401→500 草稿关闭；pageindex 去重草稿按 PSF4 结论处置；登记 #188 本机补丁保全要求 | §10.2 每条有核对日期、状态与关闭条件；无任何对外提交（除非用户另行指示） | 进行中（§10.2 已按 2026-12-22 核对填写首轮；pageindex 草稿待 PSF4） |
-| PSF6 | 存量残留清理（门控，需用户批准，按 D3）：全量 `--dry-run` 确认计划 → 全量同步删除 TUF5 映射 → `--purge-orphans` trash 备份回收孤儿 doc | 计划只含该条 `deleted=1` 且 `added=0 rebuilt=0`；清理后 docs = records = 28；trash 目录删除逐个经用户确认并记录 | 未开始（待 D3 与批准） |
-| PSF7 | 真实 sidecar 验证（门控，需用户批准，按 D7）：复制已索引 MD / PDF 到白名单内新路径并 `/index`；改名场景经 `pageindex_sync`；删除副本后孤儿核对；`delete()` 共享保护；既有 `RAG_PAGEINDEX_INTEGRATION` 四用例回归 | 复用路径 `llm_tokens=0` 且 DocStore 目录数不变；改名后无孤儿、派生 PDF 保留；结束时副本与映射已清理、docs = records；四用例 passed；实测 token 与计数回填本行 | 未开始（依赖 PSF1、PSF2；待 D7 与批准） |
+| PSF6 | 存量残留清理（门控，需用户批准，按 D3）：全量 `--dry-run` 确认计划 → 全量同步删除 TUF5 映射 → `--purge-orphans` trash 备份回收孤儿 doc | 计划只含该条 `deleted=1` 且 `added=0 rebuilt=0`；清理后 docs = records = 28；trash 目录删除逐个经用户确认并记录 | 未开始（已批准 2026-12-22） |
+| PSF7 | 真实 sidecar 验证（门控，需用户批准，按 D7）：复制已索引 MD / PDF 到白名单内新路径并 `/index`；改名场景经 `pageindex_sync`；删除副本后孤儿核对；`delete()` 共享保护；既有 `RAG_PAGEINDEX_INTEGRATION` 四用例回归 | 复用路径 `llm_tokens=0` 且 DocStore 目录数不变；改名后无孤儿、派生 PDF 保留；结束时副本与映射已清理、docs = records；四用例 passed；实测 token 与计数回填本行 | 未开始（依赖 PSF1、PSF2；已批准 2026-12-22） |
 | PSF8 | 回写与收口：按 §7 回写；全量禁网 pytest + 红线 + 文档守卫 | 回写完成；全量回归全绿；进入冻结流程 | 未开始 |
 
 依赖顺序：PSF0 → {PSF1, PSF3, PSF4, PSF5}（互不相交，可并行）→ PSF2（复用路径依赖 PSF1 的共享判定）→ PSF5 收尾（pageindex 草稿依赖 PSF4）→ {PSF6, PSF7}（同一次 sidecar 会话可连续执行，PSF6 先）→ PSF8。
