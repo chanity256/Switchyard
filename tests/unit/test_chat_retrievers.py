@@ -298,3 +298,43 @@ class TestBuildRetrievers:
         assert retrievers["agentic_fast"].mode == "FAST" and retrievers["agentic_deep"].mode == "DEEP"
         with pytest.raises(DeepDisabledError):
             retrievers["agentic_deep"].retrieve("q")
+
+
+# ALU3：Chat 注入 trace 路径同样落位逐调用明细
+# （AGENTIC_LLM_USAGES_DETAIL_SPEC §3.4，D1；写入点在 AgenticSearchTool._record_trace）
+class TestAgenticLlmUsagesTrace:
+    _USAGES = [{"prompt_tokens": 10, "completion_tokens": 2, "total_tokens": 12, "cached_prompt_tokens": 4}]
+
+    def test_injected_trace_records_llm_usages_when_switch_on(self, env):
+        config = AgenticSearchConfig(enabled=True, trace_llm_usages=True, allowed_roots=[str(env["docs"])])
+        settings = _Settings(config, str(env["log_file"]))
+        fake = FakeAgenticSearch(
+            evidences=[
+                AgenticEvidence(
+                    source_path=str(env["docs"] / "a.md"), snippet="evidence", score=0.9, char_start=0, char_end=8
+                )
+            ],
+            source_files=[str(env["docs"] / "a.md")],
+            llm_usages=self._USAGES,
+        )
+        retriever = AgenticChatRetriever(
+            AgenticSearchTool(search=fake, settings=settings), mode="FAST", settings=settings
+        )
+        trace = _trace()
+
+        retriever.retrieve("q", trace=trace)
+
+        stage = trace.get_stage("agentic_search")
+        assert stage is not None and stage["details"]["llm_usages"] == self._USAGES
+        assert trace.total_elapsed_ms is None  # 注入 trace 时工具不 finish
+        assert not env["log_file"].exists()  # 也不落盘
+
+    def test_injected_trace_switch_off_has_no_llm_usages(self, env):
+        settings, fake, tool = env["make"](llm_usages=self._USAGES)
+        retriever = AgenticChatRetriever(tool, mode="FAST", settings=settings)
+        trace = _trace()
+
+        retriever.retrieve("q", trace=trace)
+
+        details = trace.get_stage("agentic_search")["details"]
+        assert "llm_usages" not in details  # 开关关闭：与基线一致

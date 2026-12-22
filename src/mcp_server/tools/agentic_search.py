@@ -35,6 +35,7 @@ from core.response.response_builder import ResponseBuilder
 from core.trace.persist import persist_trace
 from core.trace.trace_context import TRACE_TYPE_QUERY, TraceContext
 from libs.agentic_search.base_agentic_search import (
+    MAX_TRACE_LLM_USAGES,
     VALID_MODES,
     AgenticSearchError,
     AgenticSearchRequest,
@@ -330,6 +331,9 @@ class AgenticSearchTool:
             # AC2 后置过滤：只保留定界集内的引用文件（防御 sidecar 经
             # file_read 返回白名单内、定界集外的其他 collection 文件）。
             normalized_files = [p for p in normalized_files if p in scope]
+        # ALU1：逐调用用量明细随 filtered 响应保留（契约完整性；trace 用
+        # 过滤前响应，明细是否进 trace 由 ALU3 的开关写入点控制）。
+        raw_usages = getattr(response, "llm_usages", None)
         filtered = type(response)(
             answer=response.answer,
             evidences=kept_evidences,
@@ -340,6 +344,7 @@ class AgenticSearchTool:
             total_llm_tokens=response.total_llm_tokens,
             elapsed_ms=response.elapsed_ms,
             telemetry=response.telemetry,
+            llm_usages=list(raw_usages) if raw_usages is not None else None,
         )
         results = evidence_to_retrieval_results(filtered, top_k=top_k)
         tool_result = self._response_builder.build(results, query)
@@ -368,20 +373,33 @@ class AgenticSearchTool:
         return tool_result
 
     def _record_trace(self, trace: TraceContext, response: Any, *, finish: bool = True) -> None:
+        details: dict[str, Any] = {
+            "backend": getattr(self._search, "backend_name", "unknown"),
+            "mode": response.mode,
+            "evidences": len(response.evidences),
+            "evidence_files": len(response.source_files),
+            "llm_call_count": response.llm_call_count,
+            "total_llm_tokens": response.total_llm_tokens,
+            "elapsed_ms": response.elapsed_ms,
+            "agentic_telemetry": response.telemetry,
+        }
+        # ALU3（D3/D6）：开关开启且响应带归一明细时在既有 details 末尾追加
+        # 逐调用明细（前 MAX_TRACE_LLM_USAGES 条，超出置截断标记）；开关关闭
+        # 或无明细时 details 与基线逐字节一致。switch 取不到时按关闭处理
+        # （fake settings 兼容，同 hybrid 写入点的防御口径）。
+        switch = getattr(
+            getattr(self._get_settings(), "agentic_search", None), "trace_llm_usages", False
+        )
+        raw_usages = getattr(response, "llm_usages", None)
+        if switch and raw_usages:
+            details["llm_usages"] = list(raw_usages[:MAX_TRACE_LLM_USAGES])
+            if len(raw_usages) > MAX_TRACE_LLM_USAGES:
+                details["llm_usages_truncated"] = True
         trace.record_stage(
             "agentic_search",
             # method 标识具体实现（backend 名），与 F3 阶段打点约定一致。
             method=getattr(self._search, "backend_name", "unknown"),
-            details={
-                "backend": getattr(self._search, "backend_name", "unknown"),
-                "mode": response.mode,
-                "evidences": len(response.evidences),
-                "evidence_files": len(response.source_files),
-                "llm_call_count": response.llm_call_count,
-                "total_llm_tokens": response.total_llm_tokens,
-                "elapsed_ms": response.elapsed_ms,
-                "agentic_telemetry": response.telemetry,
-            },
+            details=details,
         )
         if finish:
             trace.finish()

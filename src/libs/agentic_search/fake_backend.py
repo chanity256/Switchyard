@@ -45,6 +45,7 @@ class FakeAgenticSearch(BaseAgenticSearch):
         source_files: Sequence[str] | None = None,
         llm_call_count: int | None = 2,
         total_llm_tokens: int | None = 1024,
+        llm_usages: Sequence[dict[str, int]] | None = None,
         telemetry: dict[str, Any] | None = None,
         error: Exception | None = None,
         stream_events: Sequence[tuple[str, str, float | None]] | None = None,
@@ -60,6 +61,8 @@ class FakeAgenticSearch(BaseAgenticSearch):
                 :data:`DEFAULT_STREAM_EVENTS`）。
             supports_stream: False 时 ``search_stream`` 走基类默认实现
                 （抛 ``NotImplementedError``），测试回退同步路径。
+            llm_usages: 逐调用用量明细（ALU1，已归一形态）；缺省 None
+                （不产生明细，既有 fake 用例零改动）。
         """
         self._answer = answer
         self._evidences = (
@@ -78,6 +81,7 @@ class FakeAgenticSearch(BaseAgenticSearch):
         self._source_files = list(source_files) if source_files is not None else ["fake/doc.md"]
         self._llm_call_count = llm_call_count
         self._total_llm_tokens = total_llm_tokens
+        self._llm_usages = list(llm_usages) if llm_usages is not None else None
         self._telemetry = dict(telemetry) if telemetry is not None else None
         self._error = error
         self._stream_events = list(stream_events) if stream_events is not None else list(DEFAULT_STREAM_EVENTS)
@@ -101,6 +105,7 @@ class FakeAgenticSearch(BaseAgenticSearch):
             confidence=0.85,
             llm_call_count=self._llm_call_count,
             total_llm_tokens=self._total_llm_tokens,
+            llm_usages=list(self._llm_usages) if self._llm_usages is not None else None,
             telemetry=dict(self._telemetry) if self._telemetry is not None else None,
         )
 

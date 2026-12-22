@@ -1,0 +1,43 @@
+{
+  "_comment": "ALU1 契约 fixture（AGENTIC_LLM_USAGES_DETAIL_SPEC 3.2/D2）：真实 sidecar /api/v1/search 响应 llm_usages 的真实键形态（TUF5 抓取：prompt_tokens / completion_tokens / total_tokens / prompt_tokens_details / completion_tokens_details / prompt_cache_hit_tokens / prompt_cache_miss_tokens），数值虚构。上游升级时若断言失败 = 逐调用明细契约漂移，需复核 sidecar SearchContext 契约。",
+  "success": true,
+  "data": {
+    "answer": "The reranker scores cross-encoder pairs in rerank_service.py.",
+    "total_llm_tokens": 1480,
+    "llm_call_count": 2,
+    "llm_usages": [
+      {
+        "prompt_tokens": 880,
+        "completion_tokens": 220,
+        "total_tokens": 1100,
+        "prompt_tokens_details": {"cached_tokens": 512},
+        "completion_tokens_details": {"reasoning_tokens": 47},
+        "prompt_cache_hit_tokens": 999,
+        "prompt_cache_miss_tokens": 368
+      },
+      {
+        "prompt_tokens": 300,
+        "completion_tokens": 80,
+        "total_tokens": 380,
+        "prompt_tokens_details": {"cached_tokens": 0},
+        "completion_tokens_details": {"reasoning_tokens": 0},
+        "prompt_cache_hit_tokens": 0,
+        "prompt_cache_miss_tokens": 300
+      }
+    ],
+    "loop_count": 1,
+    "cluster": {
+      "confidence": 0.81,
+      "search_results": ["src/libs/reranker/service.py"],
+      "evidences": [
+        {
+          "file_or_url": "src/libs/reranker/service.py",
+          "summary": "cross-encoder scoring entry",
+          "snippets": [
+            {"snippet": "scores = self._model.predict(pairs)", "start": 64, "end": 101, "score": 0.79, "reasoning": "symbol match"}
+          ]
+        }
+      ]
+    }
+  }
+}

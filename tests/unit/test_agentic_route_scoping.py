@@ -259,3 +259,24 @@ class TestUntriggeredBaseline:
             sparse_retriever=_FakeSparse(),
         )
         assert [r.chunk_id for r in plain.search("q")] == [r.chunk_id for r in results]
+
+
+# ALU1：adapter 过滤后响应保留逐调用用量明细（第三路取值来源，AGENTIC_LLM_USAGES_DETAIL_SPEC 3.2）
+class TestLlmUsagesPassthrough:
+    _USAGES = [
+        {"prompt_tokens": 100, "completion_tokens": 20, "total_tokens": 120, "cached_prompt_tokens": 64},
+    ]
+
+    def test_filtered_response_preserves_llm_usages(self, env):
+        backend = FakeAgenticSearch(llm_usages=self._USAGES)
+        adapter, _ = _equipped(env["settings"], [str(env["docs"])], backend=backend)
+        adapter.retrieve("q")
+        assert adapter.last_response is not None
+        assert adapter.last_response.llm_usages == self._USAGES
+
+    def test_filtered_response_without_detail_stays_none(self, env):
+        backend = FakeAgenticSearch()
+        adapter, _ = _equipped(env["settings"], [str(env["docs"])], backend=backend)
+        adapter.retrieve("q")
+        assert adapter.last_response is not None
+        assert adapter.last_response.llm_usages is None

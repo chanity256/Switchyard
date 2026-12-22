@@ -23,7 +23,6 @@
 
 | 文档 | 一句话说明 |
 |------|-----------|
-| [agentic-llm-usages-detail_backlog.md](agentic-llm-usages-detail_backlog.md) | Agentic `llm_usages` 逐调用明细进 trace 提案（草案，2026-12-21 自 41 号 TUF 规格 D2 重开条件登记）：TUF5 证实真实 sirchmunk 逐调用含 prompt / completion 拆分（比裁剪 fixture 信息量大）；建议默认关闭的 `agentic_search.trace_llm_usages` 开关，关闭时与基线逐字节一致 |
 | [retrieval-trace-mining_backlog.md](retrieval-trace-mining_backlog.md) | 检索 Trace 挖掘管线提案（草案）：从 `logs/traces/` 与 `chat_sessions.db` 提取「问题 → 回答 → 所选检索模式」，作 MODE_ROUTER 标注集扩充 / 持续校准数据源；六个待研究问题未立项 |
 | [team-multiuser-readiness_backlog.md](team-multiuser-readiness_backlog.md) | 团队化多用户共用改造提案（草案，机器起草 2026-11-30 待人工裁决）：5-10 人团队共用的差距实证（全局单 token、会话/collection 无归属、单 worker 无容器化、LLM 无限流无账本）与 T1（容器化 + per-user 鉴权 + 会话归属 + sidecar 托管对齐（已移交 [22 MS 冻结规格](../frozen/22_MULTI_SIDECAR_MANAGEMENT_SPEC_frozen.md)））/ T2（collection ACL + 用量限流 + 指标审计）/ T3（MCP HTTP 化 + 存储服务化，按触发条件后置）分期建议 |
 | [retrieval-benchmark-webui_backlog.md](retrieval-benchmark-webui_backlog.md) | 检索性能 Benchmark 接入 Web UI Evaluation 提案（草案，会话调研 2026-12-16 待人工裁决）：UI 评估链路检索通道硬绑 `HybridSearch`、agentic/longdoc 通道无评估入口实证；方案 A 评估链路加 `retrieval_mode` 与题集下拉（RBU1–RBU7：装配参数化、提交预检、白名单同步、前端、冒烟、`data/eval_sets/` 题集注册表 + 列表端点、长任务进度 / 熔断）；2026-12-18 代码审阅补充事实表 F1–F17，待裁决 D1–D19（含 LB5「不改造 evaluate.py」先例） |

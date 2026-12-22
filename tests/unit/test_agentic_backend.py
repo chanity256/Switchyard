@@ -148,6 +148,34 @@ class TestTelemetryContractFixture:
         assert response.elapsed_ms is not None
 
 
+class TestLlmUsagesContractFixture:
+    def test_http_backend_surfaces_llm_usages_sync(self):
+        """ALU1：逐调用用量明细 fixture 经同步 search 端到端解析（MockTransport，离线）。"""
+        fixture_path = (
+            Path(__file__).resolve().parents[1] / "fixtures/agentic/contract_response_llm_usages.json"
+        )
+        body = json.loads(fixture_path.read_text(encoding="utf-8"))
+        response = _backend(lambda request: httpx.Response(200, json=body)).search(_request())
+        assert response.llm_usages == [
+            {
+                "prompt_tokens": 880,
+                "completion_tokens": 220,
+                "total_tokens": 1100,
+                "cached_prompt_tokens": 512,
+                "reasoning_tokens": 47,
+            },
+            {
+                "prompt_tokens": 300,
+                "completion_tokens": 80,
+                "total_tokens": 380,
+                "cached_prompt_tokens": 0,
+                "reasoning_tokens": 0,
+            },
+        ]
+        assert response.llm_call_count == 2
+        assert response.total_llm_tokens == 1480
+
+
 class _DepthConfig(_Config):
     max_depth = 3
     enable_dir_scan = False

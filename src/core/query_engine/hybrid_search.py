@@ -58,6 +58,7 @@ from core.query_engine.fusion import RRFFusion
 from core.query_engine.query_processor import QueryProcessor
 from core.query_engine.sparse_retriever import SparseRetriever
 from core.settings import Settings
+from libs.agentic_search.base_agentic_search import MAX_TRACE_LLM_USAGES
 from core.trace.trace_context import TRACE_TYPE_QUERY, TraceContext
 from core.types import RetrievalResult
 from observability.logger import get_logger
@@ -241,7 +242,7 @@ class HybridSearch:
         # 执行一次，不因二次融合翻倍）。
         agentic_results: list[RetrievalResult] = []
         trigger_decision: TriggerDecision | None = None
-        agentic_usage: dict[str, int] | None = None
+        agentic_usage: dict[str, Any] | None = None
         if self._agentic_active:
             assert self._trigger is not None
             if self._trigger.strategy == TRIGGER_FALLBACK:
@@ -371,19 +372,29 @@ class HybridSearch:
     # 后置过滤
     # ------------------------------------------------------------------
 
-    @staticmethod
-    def _agentic_usage_from_response(response: Any) -> dict[str, int] | None:
-        """从本次第三路响应读 sidecar 汇总（TUF1，D1）。
+    def _agentic_usage_from_response(self, response: Any) -> dict[str, Any] | None:
+        """从本次第三路响应读 sidecar 汇总（TUF1，D1）与逐调用明细（ALU3，D3）。
 
         沿用 sidecar 原生键 ``llm_call_count`` / ``total_llm_tokens``；非
-        ``int``（含 ``bool``）与缺失值丢弃，两键都无有效值时返回 ``None``
-        （调用方不写 ``agentic_usage`` 键）。
+        ``int``（含 ``bool``）与缺失值丢弃。``trace_llm_usages`` 开关开启且
+        响应带归一明细时追加 ``llm_usages``（前 ``MAX_TRACE_LLM_USAGES`` 条，
+        超出再置 ``llm_usages_truncated``）；两键都缺但有明细时同样返回
+        （只含 ``llm_usages``，单测锁定）。开关取不到时按关闭处理（fake
+        settings 兼容），开关关闭时形态与 TUF1 基线一致。
         """
-        usage: dict[str, int] = {}
+        usage: dict[str, Any] = {}
         for key in ("llm_call_count", "total_llm_tokens"):
             value = getattr(response, key, None)
             if isinstance(value, int) and not isinstance(value, bool):
                 usage[key] = value
+        switch = getattr(
+            getattr(self._settings, "agentic_search", None), "trace_llm_usages", False
+        )
+        raw_usages = getattr(response, "llm_usages", None)
+        if switch and raw_usages:
+            usage["llm_usages"] = list(raw_usages[:MAX_TRACE_LLM_USAGES])
+            if len(raw_usages) > MAX_TRACE_LLM_USAGES:
+                usage["llm_usages_truncated"] = True
         return usage or None
 
     @staticmethod

@@ -284,3 +284,128 @@ class TestTelemetry:
     def test_response_rejects_non_dict_telemetry(self):
         with pytest.raises(ValueError, match="telemetry"):
             AgenticSearchResponse(answer="a", telemetry=["bad"])  # type: ignore[arg-type]
+
+
+# --------------------------------------------------------------------- #
+# ALU1：逐调用 LLM 用量明细（AGENTIC_LLM_USAGES_DETAIL_SPEC 3.2/D2）
+# --------------------------------------------------------------------- #
+
+_LLM_USAGES_FIXTURE = (
+    Path(__file__).resolve().parents[1] / "fixtures/agentic/contract_response_llm_usages.json"
+)
+
+_CONTRACT_FIXTURE = Path(__file__).resolve().parents[1] / "fixtures/agentic/contract_response.json"
+
+
+def _llm_usages_fixture_data() -> dict:
+    return json.loads(_LLM_USAGES_FIXTURE.read_text(encoding="utf-8"))["data"]
+
+
+class TestLlmUsagesDetail:
+    def test_contract_fixture_entries_normalized(self):
+        """真实键形态逐条归一；嵌套 cached / reasoning 优先于顶层原生别名。"""
+        response = parse_search_context(_llm_usages_fixture_data(), mode="FAST")
+        assert response.llm_usages == [
+            {
+                "prompt_tokens": 880,
+                "completion_tokens": 220,
+                "total_tokens": 1100,
+                "cached_prompt_tokens": 512,
+                "reasoning_tokens": 47,
+            },
+            {
+                "prompt_tokens": 300,
+                "completion_tokens": 80,
+                "total_tokens": 380,
+                "cached_prompt_tokens": 0,
+                "reasoning_tokens": 0,
+            },
+        ]
+        # D2：键序与 TOKEN_KEYS + EXTENSION_TOKEN_KEYS 一致。
+        for usage in response.llm_usages:
+            assert list(usage.keys()) == [
+                "prompt_tokens",
+                "completion_tokens",
+                "total_tokens",
+                "cached_prompt_tokens",
+                "reasoning_tokens",
+            ]
+
+    def test_to_dict_appends_key_in_contract_fixture_order(self):
+        response = parse_search_context(_llm_usages_fixture_data())
+        payload = response.to_dict()
+        assert list(payload.keys()) == [
+            "answer", "evidences", "mode", "source_files", "confidence",
+            "llm_call_count", "total_llm_tokens", "elapsed_ms", "telemetry",
+            "llm_usages",
+        ]
+
+    def test_native_alias_used_when_nested_details_missing(self):
+        data = {
+            "answer": "a",
+            "llm_usages": [
+                {
+                    "prompt_tokens": 100,
+                    "completion_tokens": 20,
+                    "total_tokens": 120,
+                    "prompt_cache_hit_tokens": 64,
+                    "prompt_cache_miss_tokens": 36,
+                }
+            ],
+        }
+        response = parse_search_context(data)
+        assert response.llm_usages == [
+            {
+                "prompt_tokens": 100,
+                "completion_tokens": 20,
+                "total_tokens": 120,
+                "cached_prompt_tokens": 64,
+            }
+        ]
+
+    def test_malformed_entries_skipped(self):
+        data = {
+            "answer": "a",
+            "llm_usages": [
+                "garbage",           # 非 dict
+                None,                # 非 Mapping
+                {},                  # 三项键全缺
+                {"cached_prompt_tokens": 5},  # 只有扩展键，不构成用量
+                {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15},
+            ],
+        }
+        response = parse_search_context(data)
+        assert response.llm_usages == [
+            {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15}
+        ]
+        assert response.llm_call_count == 5  # 兜底计数语义不变（E1/D2：差值可见）
+
+    def test_all_malformed_yields_none(self):
+        data = {"answer": "a", "llm_usages": ["garbage", {}, {"reasoning_tokens": 3}]}
+        response = parse_search_context(data)
+        assert response.llm_usages is None
+
+    def test_non_list_usages_tolerated_as_none(self):
+        response = parse_search_context({"answer": "a", "llm_usages": "drift"})
+        assert response.llm_usages is None
+
+    def test_trimmed_fixture_only_total_tokens(self):
+        """裁剪契约 fixture（S1.4/SX1.3 漂移守卫，不动）逐条只出 total_tokens。"""
+        for fixture in (_CONTRACT_FIXTURE, _TELEMETRY_FIXTURE):
+            data = json.loads(fixture.read_text(encoding="utf-8"))["data"]
+            response = parse_search_context(data)
+            assert response.llm_usages is not None
+            for usage in response.llm_usages:
+                assert list(usage.keys()) == ["total_tokens"]
+
+    def test_to_dict_without_detail_keeps_nine_keys(self):
+        response = parse_search_context({"answer": "a"})
+        payload = response.to_dict()
+        assert list(payload.keys()) == [
+            "answer", "evidences", "mode", "source_files", "confidence",
+            "llm_call_count", "total_llm_tokens", "elapsed_ms", "telemetry",
+        ]
+
+    def test_response_rejects_non_list_llm_usages(self):
+        with pytest.raises(ValueError, match="llm_usages"):
+            AgenticSearchResponse(answer="a", llm_usages={"total_tokens": 1})  # type: ignore[arg-type]

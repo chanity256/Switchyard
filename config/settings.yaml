@@ -143,6 +143,9 @@ agentic_search:
   max_token_budget: 32000
   max_depth: null                # 目录扫描深度上限（正整数；null = 不发送，走上游默认）
   enable_dir_scan: true          # DEEP 目录扫描开关
+  # 逐调用 LLM 用量明细开关（ALU2/D4）：开启后 agentic trace 阶段 details 追加
+  # 逐调用 llm_usages 归一明细（诊断用，不进 Token usage 汇总）；关闭时与基线逐字节一致。
+  trace_llm_usages: false
   # 第三路触发策略（S2.2，实现见 src/core/query_engine/agentic_trigger.py）：
   #   tool_only：永不自动触发（默认，只由 MCP 工具显式调用）
   #   fallback：主路（dense+sparse 融合）信号不足时触发
