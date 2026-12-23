@@ -111,6 +111,9 @@ traces.jsonl
 # test_guard hook 的运行期标记（auto-builder Test & Auto-Fix 阶段，AI_NATIVE_SDLC_SPEC SD3.7）
 /.factory/state/
 
+# readiness 巡检报告（运行期生成产物）
+/.factory/readiness-report.json
+
 # Archify 工具产物
 .archify/
 
