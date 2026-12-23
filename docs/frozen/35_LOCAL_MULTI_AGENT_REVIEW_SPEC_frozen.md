@@ -10,7 +10,7 @@
 
 > **版本**：0.7 — PR #86 review 17 条发现修复与勘误（2026-12-20，LMR0–LMR5 全部完成，同日冻结 35 号）；变更记录见第 10 章
 >
-> **起源与决策依据**：会话内拍板，**跳过提案**（2026-12-19 会话：用户核对 CI review 与本地 `/review` 的流水线深度差异后，决定以本地逐任务并行 review 补 CI shallow 之短；决策依据见第 1、2 章，原文见 git 历史外的会话记录）。v0.2 的四项裁决（审查单位按任务聚合、仅 P0/P1 二次验证、冻结系列裁决落点、A+B+C 全量修订）同日经用户拍板。review 纪律锚点：根目录 [REVIEW.md](../../REVIEW.md)（三遍扫、P0–P3、最多 5 条 P3）与 [AI_NATIVE_SDLC_SPEC.md](../specs/AI_NATIVE_SDLC_SPEC.md) SD2（review 为建议性、P0/P1 必须修复或写明不修理由后才能合并）；本规格只引用其条目名，不复述 checklist 措辞（`tests/unit/test_review_guidelines.py` 锁定 REVIEW.md 与 `.factory/skills/review-guidelines/SKILL.md` 逐字一致，转述有漂移风险）。
+> **起源与决策依据**：会话内拍板，**跳过提案**（2026-12-19 会话：用户核对 CI review 与本地 `/review` 的流水线深度差异后，决定以本地逐任务并行 review 补 CI shallow 之短；决策依据见第 1、2 章，原文见 git 历史外的会话记录）。v0.2 的四项裁决（审查单位按任务聚合、仅 P0/P1 二次验证、冻结系列裁决落点、A+B+C 全量修订）同日经用户拍板。review 纪律锚点：根目录 [REVIEW.md](../../REVIEW.md)（三遍扫、P0–P3、最多 5 条 P3）与 [45_AI_NATIVE_SDLC_SPEC_frozen.md](../frozen/45_AI_NATIVE_SDLC_SPEC_frozen.md) SD2（review 为建议性、P0/P1 必须修复或写明不修理由后才能合并）；本规格只引用其条目名，不复述 checklist 措辞（`tests/unit/test_review_guidelines.py` 锁定 REVIEW.md 与 `.factory/skills/review-guidelines/SKILL.md` 逐字一致，转述有漂移风险）。
 >
 > **基线**：立项时分支 `feat/of-ocr-followups` @ `c3312a8`（OF 系列已收口冻结 34 号，尚未合入 `fork/main`）；实现分支 `feat/lmr-spec` 待 OF 合入后自更新的 `fork/main` 开出。CI review 现状 `review_depth: shallow` + BYOK `custom:deepseek-v4.1-flash-0`；本机 droid CLI（1.38.0 实测）已确认 `exec` 支持 `-m` / `-f` / `-o json|stream-json` / `--cwd` / `--only-tools` / `--no-cloud-sync` / `-r`，默认只读；Rex CLI 已确认 `new/run/events/capture/ls/kill` 可用（LMR0 实测）；事件流实际为 `block_event`/`process_changed`（`generation` + `foreground` 字段，无终态语义），完成判定以产物文件为准，不依赖事件终态（LMR0 勘误原 `program_status_changed` 记载，见 §3.3、§5.1）。
 >

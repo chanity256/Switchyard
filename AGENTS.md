@@ -16,7 +16,7 @@
 - `docs/reference/USAGE_GUIDE.md` — 使用速查（启动、配置、sidecar 用法）。
 - `docs/backlog/` — 候选功能与待开发规格（新提案约定见其 README）。
 - `docs/frozen/10_STREAMLIT_RETIREMENT_SPEC_frozen.md` — SR 系列 Streamlit 退役；改动 `src/core/settings.py` 配置模型或 docs/ 链接前先读。
-- `docs/specs/AI_NATIVE_SDLC_SPEC.md` — SD 系列 AI-Native SDLC 流程升级（**开发中**）；改动 `.github/`、skill 镜像、`.factory/hooks*`、`evals/` 或执行 SD 任务前先读；不改 `src/` 业务行为。
+- `docs/frozen/45_AI_NATIVE_SDLC_SPEC_frozen.md` — SD 系列 AI-Native SDLC 流程升级（已收口冻结：CI 门 / review / evals / 定时闭环 / 过程度量 / skill 单一来源 / 规格结构校验，2026-12-23 冻结 45 号；遗留见 `docs/backlog/ai-native-sdlc-followups_backlog.md`）；改动 `.github/`、skill 镜像、`.factory/hooks*`、`evals/` 或执行 AI-Native SDLC 流程改动前先读；不改 `src/` 业务行为。
 - `docs/frozen/11_CHAT_MODE_COLORS_SPEC_frozen.md` — CMC 系列 Chat 模式选择器按模式着色；改动 Chat 模式选择器前先读。
 - `docs/frozen/12_EVALS_READ_DISCIPLINE_SPEC_frozen.md` — ERD 系列 agent evals 读纪律；改动 read_guard 映射、判据①或 evals 用例的 `required_reads` 前先读。
 - `docs/frozen/13_SIRCHMUNK_KNOWLEDGE_EVOLUTION_SPEC_frozen.md` — KE 系列 Sirchmunk 知识演化与复用；改动 `evolve_launcher.py`、`start_sidecar.sh` 开关、`corpus_snapshot.sh`、`check_redlines.py` 白名单或重启演化实验前先读。
@@ -53,7 +53,7 @@
 source .venv/bin/activate            # 主项目 venv
 
 # 测试（全量离线，零网络，默认必须全绿）
-pytest tests -q                      # 看计数用 pytest tests -o addopts="" -q；当前 3803 passed / 38 skipped / 1 xfailed（2026-12-09 于干净 worktree 实测全绿；主工作树跑全量前先还原未提交的 settings.yaml 改动；xfail 为 QA N-05 已知缺陷）
+pytest tests -q                      # 看计数用 pytest tests -o addopts="" -q；当前 4604 passed / 48 skipped / 1 xfailed（2026-12-23 SD8 收口于无未提交改动的主工作树禁网实测全绿，frontend/out 已构建；跑全量前先还原未提交的 settings.yaml 改动；xfail 为 QA N-05 已知缺陷）
 pytest tests/unit/test_xxx.py -q     # 单文件
 pytest tests/unit/test_xxx.py::test_name   # 单用例
 pytest tests/e2e_web -q              # Web UI 假后端启动冒烟（frontend/out 未构建则 skip）
@@ -126,4 +126,4 @@ python scripts/start_api.py --serve-ui --force --manage-sidecar
 
 - **先读后改守卫**：Droid 会话由项目级 hook `.factory/hooks/read_guard.py` 强制上文「开发文档参考」的读规格纪律：改 `src/` / `scripts/` / `tests/` / `.agents/plans/` 前须已用 Read 工具读过 01_DEV_SPEC（或 auto-builder 的 `references/`），改摄取链路另需 04_INGESTION_ROBUSTNESS_SPEC，改 `QA_TEST_PROGRESS.md` 前须读 `QA_TEST_PLAN.md`；缺读时编辑被拒并列出要读的路径，Grep / cat 不算读过。映射与依据见 `docs/frozen/12_EVALS_READ_DISCIPLINE_SPEC_frozen.md` §3.2。
 - **docs/ 自动守卫**：Droid 会话由项目级 hook（`.factory/hooks.json`）在每轮结束时检查 docs/ 改动：结构漂移（坏链、MOC 漏登记，规则见 `tests/unit/test_docs_links.py`）必须修，语义同步按映射表提醒；修复流程见 [docs/MOC.md](docs/MOC.md)「命名与流转规范」。
-- **规格与排期**：已收口规格（DEV_SPEC 的 A–I、SIRCHMUNK 的 S 系列、IR 的 IR0–IR7、WC 的 WC0–WC10、LG 的 LG0–LG7、SX 的 SX0–SX5、WP 的 WP0–WP2、WS 的 WS0–WS4、SR 的 SR0–SR6、CMC 的 CMC1–CMC2、ERD 的 ERD0–ERD2、KE 的 KE0–KE3、MR 的 MR0–MR5、RA 的 RA0–RA5）任务表不在其中新增任务；全新功能走 `docs/backlog/` 提案 → 立项后在 `docs/specs/` 建独立规格或经明确指令重开既有规格（格式对齐 SIRCHMUNK/OBSIDIAN 先例，任务编号避免冲突）。
+- **规格与排期**：已收口规格（DEV_SPEC 的 A–I、SIRCHMUNK 的 S 系列、IR 的 IR0–IR7、WC 的 WC0–WC10、LG 的 LG0–LG7、SX 的 SX0–SX5、WP 的 WP0–WP2、WS 的 WS0–WS4、SR 的 SR0–SR6、CMC 的 CMC1–CMC2、ERD 的 ERD0–ERD2、KE 的 KE0–KE3、MR 的 MR0–MR5、RA 的 RA0–RA5、SD 的 SD0–SD8）任务表不在其中新增任务；全新功能走 `docs/backlog/` 提案 → 立项后在 `docs/specs/` 建独立规格或经明确指令重开既有规格（格式对齐 SIRCHMUNK/OBSIDIAN 先例，任务编号避免冲突）。

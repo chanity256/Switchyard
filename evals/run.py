@@ -1,4 +1,4 @@
-"""Agent eval runner (docs/specs/AI_NATIVE_SDLC_SPEC.md §3.3, SD3.5).
+"""Agent eval runner (docs/frozen/45_AI_NATIVE_SDLC_SPEC_frozen.md §3.3, SD3.5).
 
 For each case and each repeat: create a detached worktree at the case's
 ``fixture_commit``, overlay the steering files under test (``AGENTS.md``,

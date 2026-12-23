@@ -2,7 +2,7 @@
 
 ## 1. 文档目的
 
-本文是 AI-Native SDLC（SD 系列）的**使用参考**：用流程图讲清这套「AI agent 为主编码者、确定性门兜底」的开发流程如何运转，并给出落地前需要准备的**工具清单**与**文档清单**。设计细节、任务排期与落地记录见权威来源 [AI_NATIVE_SDLC_SPEC.md](../specs/AI_NATIVE_SDLC_SPEC.md)；本文不重复规格内容，只做速查。
+本文是 AI-Native SDLC（SD 系列）的**使用参考**：用流程图讲清这套「AI agent 为主编码者、确定性门兜底」的开发流程如何运转，并给出落地前需要准备的**工具清单**与**文档清单**。设计细节、任务排期与落地记录见权威来源 [45_AI_NATIVE_SDLC_SPEC_frozen.md](../frozen/45_AI_NATIVE_SDLC_SPEC_frozen.md)；本文不重复规格内容，只做速查。
 
 > **核心判断**（引自规格 §0）：skill 是建议性的，hook 和 CI 才是确定性的。建议性约束让违规变少，确定性门让违规接近不可能——前提是 CI 结果真的能阻止合并（分支保护），且门本身不能被 agent 顺手改掉。
 
@@ -42,7 +42,7 @@ flowchart TD
 
     MG --> MAIN["main"]
     MAIN --> MET["process-metrics 过程度量（读 git 历史）"]
-    MAIN --> AUTO["周度 automation：followups 扫描 / QA 离线回归"]
+    MAIN --> AUTO["周度 automation：followups 扫描 / QA 离线回归（12-21 后 paused）"]
     AUTO -- "机器起草草案 PR" --> TRIAGE["人工 triage"]
     TRIAGE -- "采纳" --> BK["docs/backlog/ 提案（三问）"]
     BK -- "立项（单文件晋升）" --> SPEC["docs/specs/ 规格"]
@@ -113,10 +113,10 @@ flowchart LR
 | CI | pytest-socket | 禁网测试（方案 a） | `NO_PROXY='*' pytest tests -q --disable-socket --allow-unix-socket --allow-hosts=127.0.0.1,localhost,::1`；放行 loopback（e2e_web 本机假后端需要） |
 | CI | `scripts/check_redlines.py` | 红线静态检查（AST，不用 grep） | 主 venv 不 import sirchmunk、`llm_fallback` 锁 False、MCP stdout 纪律；白名单须带理由注释 |
 | AI review | Factory Droid GitHub App + `droid-review.yml` / `droid.yml` | 非 draft PR 在 opened / ready_for_review / reopened 时自动拿到一次结构化 review | 仓库 Secret `FACTORY_API_KEY`；后续推送不重跑 review；外部 fork 来的 PR 拿不到 secret，不运行；workflow 首次进默认分支前 action 会主动跳过；`gh` token 无 `workflow` scope，workflow 改动经 SSH 推送 |
-| agent evals | `droid exec` + `agent-evals.yml` | steering 文件（skill / hook / AGENTS.md）变更时验证 agent 仍按纪律干活 | BYOK 模型配置 + `ZHIPU_API_KEY`（经 `apiKeyHelper` 读取，不进会话环境变量）；预算 = 用例数 × 3 次会话 + `timeout-minutes` + 账户额度三层兜底 |
+| agent evals | `droid exec` + `agent-evals.yml` | steering 文件（skill / hook / AGENTS.md）变更时验证 agent 仍按纪律干活 | BYOK 模型配置 + `OPENCODE_API_KEY`（D5 终裁 OpenCode `custom:deepseek-v4.1-flash-0`，2026-11-24 CI / 2026-12-21 本机两次复裁；经 `apiKeyHelper` 读取，不进会话环境变量）；预算 = 用例数 × 3 次会话 + `timeout-minutes` + 账户额度三层兜底 |
 | 本地 agent | Droid CLI（`droid exec`）+ 桌面 App | 会话内开发 + 定时 automation 的本机运行位置 | 桌面 App 需常驻运行；机器休眠错过运行会补跑一次，连续 10 天错过自动暂停 |
 | 本地并行 review | `scripts/review_commits.py`（LMR 引擎）+ Rex CLI | review 收口闭环（§2.4）的归因引擎与编排：按任务聚合并行只读审查、报告裁决、修复复验 | 引擎契约见 35 号冻结规格，只调不改；`run` / `report --write-validation` 花 BYOK 额度（dry-run 免费）；无 Rex 的机器用 `--runner subprocess` 退路 |
-| 定时闭环 | Factory Automations × 2 | 每周 followups 扫描起草草案 PR、每周 QA 离线回归 | 注意 automation 会在共享工作树 `git checkout main`，运行时点前未提交的改动会致该 run 失败 |
+| 定时闭环 | Factory Automations × 2 | 每周 followups 扫描起草草案 PR、每周 QA 离线回归 | 注意 automation 会在共享工作树 `git checkout main`，运行时点前未提交的改动会致该 run 失败；两份 automation 于 2026-12-21 run 后转 paused，恢复与否由用户决定（[ai-native-sdlc-followups_backlog.md](../backlog/ai-native-sdlc-followups_backlog.md) #3） |
 | skill 分发 | `scripts/sync_skills.py` | 从 `.factory/skills/` 单一来源生成 `.claude/` / `.github/` 镜像 | 只改来源目录，手改镜像会被 `test_skill_mirrors.py` 拦下；改 skill 后必须运行同步 |
 | 度量 | `scripts/measure_process.py` | 离线从 git 历史算 5 项过程指标 | 规格生命周期按文件路径推导，不按提交信息匹配 |
 
@@ -159,7 +159,7 @@ flowchart LR
 
 ## 7. 参考
 
-- 权威规格与全部落地记录：[../specs/AI_NATIVE_SDLC_SPEC.md](../specs/AI_NATIVE_SDLC_SPEC.md)
+- 权威规格与全部落地记录：[../frozen/45_AI_NATIVE_SDLC_SPEC_frozen.md](../frozen/45_AI_NATIVE_SDLC_SPEC_frozen.md)
 - 本地并行 review 权威规格：[../frozen/35_LOCAL_MULTI_AGENT_REVIEW_SPEC_frozen.md](../frozen/35_LOCAL_MULTI_AGENT_REVIEW_SPEC_frozen.md)
 - 外部方法论起源：Anthropic [The AI-native SDLC playbook](https://claude.com/resources/articles/the-ai-native-sdlc-playbook)
 - CI 部分承接的提案存档：[../frozen/ci-pipeline_backlog_frozen.md](../frozen/ci-pipeline_backlog_frozen.md)

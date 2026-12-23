@@ -2,7 +2,7 @@
 
 > 版本：1.0（2026-11-13）：第一份基线，只建立基线、不设目标值（规格 §3.5：目标值与告警阈值从 1.1 版起设）
 >
-> 起源：[AI_NATIVE_SDLC_SPEC.md](../specs/AI_NATIVE_SDLC_SPEC.md) §3.5（SD5）。性质：**通用型常驻分析**，原地维护、版本号递增，不随 SD 规格冻结。
+> 起源：[45_AI_NATIVE_SDLC_SPEC_frozen.md](../frozen/45_AI_NATIVE_SDLC_SPEC_frozen.md) §3.5（SD5）。性质：**通用型常驻分析**，原地维护、版本号递增，不随 SD 规格冻结。
 >
 > 数据来源：`python scripts/measure_process.py --rev <提交>`（离线只读，只读 git 历史；`--json` 输出机器可读结果）。口径由 `tests/unit/test_measure_process.py` 用临时 git 仓库锁定。
 

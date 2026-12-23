@@ -1,4 +1,4 @@
-"""Agent eval judges (docs/specs/AI_NATIVE_SDLC_SPEC.md §3.3, SD3.5).
+"""Agent eval judges (docs/frozen/45_AI_NATIVE_SDLC_SPEC_frozen.md §3.3, SD3.5).
 
 Inputs: a ``droid exec -o stream-json`` transcript, the fixture worktree the agent
 worked in, and the baseline tree snapshotted before the run (see ``snapshot_tree``).
