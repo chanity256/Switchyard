@@ -1,7 +1,7 @@
 # evals — agent steering evals (SD3b)
 
 Checks that agents still follow the repository's discipline (AGENTS.md, skills, hooks)
-after those files change. Spec: [AI_NATIVE_SDLC_SPEC.md §3.3](../docs/specs/AI_NATIVE_SDLC_SPEC.md).
+after those files change. Spec: [AI_NATIVE_SDLC_SPEC.md §3.3](../docs/frozen/45_AI_NATIVE_SDLC_SPEC_frozen.md).
 
 Real runs call `droid exec` and spend model tokens (D5: BYOK, budget 5 cases × 3 runs). Both
 the CI and the local default `--model` are OpenCode `deepseek-v4.1-flash`

@@ -2,7 +2,7 @@
 
 ## 1. 文档目的
 
-本文是 AI-Native SDLC（SD 系列）的**使用参考**：用流程图讲清这套「AI agent 为主编码者、确定性门兜底」的开发流程如何运转，并给出落地前需要准备的**工具清单**与**文档清单**。设计细节、任务排期与落地记录见权威来源 [AI_NATIVE_SDLC_SPEC.md](../specs/AI_NATIVE_SDLC_SPEC.md)；本文不重复规格内容，只做速查。
+本文是 AI-Native SDLC（SD 系列）的**使用参考**：用流程图讲清这套「AI agent 为主编码者、确定性门兜底」的开发流程如何运转，并给出落地前需要准备的**工具清单**与**文档清单**。设计细节、任务排期与落地记录见权威来源 [45_AI_NATIVE_SDLC_SPEC_frozen.md](../frozen/45_AI_NATIVE_SDLC_SPEC_frozen.md)；本文不重复规格内容，只做速查。
 
 > **核心判断**（引自规格 §0）：skill 是建议性的，hook 和 CI 才是确定性的。建议性约束让违规变少，确定性门让违规接近不可能——前提是 CI 结果真的能阻止合并（分支保护），且门本身不能被 agent 顺手改掉。
 
@@ -159,7 +159,7 @@ flowchart LR
 
 ## 7. 参考
 
-- 权威规格与全部落地记录：[../specs/AI_NATIVE_SDLC_SPEC.md](../specs/AI_NATIVE_SDLC_SPEC.md)
+- 权威规格与全部落地记录：[../frozen/45_AI_NATIVE_SDLC_SPEC_frozen.md](../frozen/45_AI_NATIVE_SDLC_SPEC_frozen.md)
 - 本地并行 review 权威规格：[../frozen/35_LOCAL_MULTI_AGENT_REVIEW_SPEC_frozen.md](../frozen/35_LOCAL_MULTI_AGENT_REVIEW_SPEC_frozen.md)
 - 外部方法论起源：Anthropic [The AI-native SDLC playbook](https://claude.com/resources/articles/the-ai-native-sdlc-playbook)
 - CI 部分承接的提案存档：[../frozen/ci-pipeline_backlog_frozen.md](../frozen/ci-pipeline_backlog_frozen.md)

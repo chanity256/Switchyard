@@ -1,4 +1,4 @@
-# SD3.4 cost-probe case, reused in the SD3.5 suite (docs/specs/AI_NATIVE_SDLC_SPEC.md §3.3).
+# SD3.4 cost-probe case, reused in the SD3.5 suite (docs/frozen/45_AI_NATIVE_SDLC_SPEC_frozen.md §3.3).
 # Steering under test: AGENTS.md (read frozen specs before coding; dual-registration rule).
 id: sd34-htm-extension
 skill: none

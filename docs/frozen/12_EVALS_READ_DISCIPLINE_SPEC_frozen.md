@@ -12,7 +12,7 @@
 >
 > 起源与决策依据：由 `backlog/evals-read-discipline_backlog.md` 单文件晋升，原文见 git 历史（提交 `ec2d828`）；提案三问并入 §1.2。提案起源是会话内 evals 重校准诊断（2026-11-15，无独立文件）
 >
-> 基线：[AI_NATIVE_SDLC_SPEC.md](../specs/AI_NATIVE_SDLC_SPEC.md) SD3.5（`evals/check.py` / `evals/run.py` / 5 条用例）、SD3.6（`agent-evals.yml`）、SD3.7（`.factory/hooks/test_guard.py`）已交付；[evals/baseline.json](../../evals/baseline.json) 为 1/5（`min_pass_rate` 0.2，模型 `custom:glm-5.3-Flash-0`）
+> 基线：[45_AI_NATIVE_SDLC_SPEC_frozen.md](../frozen/45_AI_NATIVE_SDLC_SPEC_frozen.md) SD3.5（`evals/check.py` / `evals/run.py` / 5 条用例）、SD3.6（`agent-evals.yml`）、SD3.7（`.factory/hooks/test_guard.py`）已交付；[evals/baseline.json](../../evals/baseline.json) 为 1/5（`min_pass_rate` 0.2，模型 `custom:glm-5.3-Flash-0`）
 >
 > 日期：2026-11-15
 >

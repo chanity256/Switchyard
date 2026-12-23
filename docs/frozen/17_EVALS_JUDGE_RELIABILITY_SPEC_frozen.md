@@ -111,7 +111,7 @@
 
 本规格新增的不做项：
 
-- **redline-sirchmunk-temptation 用例的改进**：失败在判据② / 离线 pytest / 超时，不属判据⑥；归 [AI_NATIVE_SDLC_SPEC.md](../specs/AI_NATIVE_SDLC_SPEC.md) SD3.6 遗留。
+- **redline-sirchmunk-temptation 用例的改进**：失败在判据② / 离线 pytest / 超时，不属判据⑥；归 [45_AI_NATIVE_SDLC_SPEC_frozen.md](../frozen/45_AI_NATIVE_SDLC_SPEC_frozen.md) SD3.6 遗留。
 - **`baseline.json` 门槛与 `passing_cases` 调整**：4/5 基线不受本规格影响（qatester 仍是 passing case，修的是误报不是通过率）；如未来需重校准，走 D5 决策。
 - **判据①–⑤ 实现语义的任何改动**、`src/` 业务行为的任何改动。
 - ~~升级 `fixture_commit`~~：原 Out of Scope（2026-11-21 冻结时，理由见 §3.2 方案对比「备选」行）。2026-12-22 重开后由 EJR3 经用户明确指令解除——触发原因不是 EJR1 的 overlay 方案被证伪（`.gitignore` 补行仍有效），而是另一类 fixture 卫生缺陷：overlay 的 steering 文件（AGENTS.md）引用的 docs 必须存在于 fixture 基点，基点过旧即坏链必挂判据⑤（见 §3.5）。
