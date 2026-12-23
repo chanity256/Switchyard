@@ -133,9 +133,9 @@
 
 需要上游新功能时：
 
-1. `git fetch origin`，新建 `switchyard/prod-<日期>` 并 `git rebase origin/main`；若上游已含等价修复，对应 commit 会变空或冲突，按「以上游为准」丢弃本地 commit。
+1. `git fetch origin`（origin 应指上游 modelscope，见 §3.1 拓扑），新建 `switchyard/prod-<日期>` 并 `git rebase origin/main`；若上游已含等价修复，对应 commit 会变空或冲突，按「以上游为准」丢弃本地 commit。
 2. 在 sidecar venv 跑 §4 离线单测，重启 sidecar 按 SUP4 复验。
-3. 通过后快进 `switchyard/prod`、推 fork、更新 `setup_venv.sh` 锁定值与 USAGE_GUIDE §4.2。
+3. 通过后将 `switchyard/prod` 重置到新分支头并强推 fork：`git branch -f switchyard/prod switchyard/prod-<日期> && git push --force-with-lease fork switchyard/prod`（rebase 改写了本地 commit，旧头不再是新头祖先，非强推会被拒；`--force-with-lease` 确保 fork 侧分支未被意外移动时才覆盖）、更新 `setup_venv.sh` 锁定值与 USAGE_GUIDE §4.2。
 4. 若吸收了上游 auth 修复，在届时规格或台账中记录 22 号「401 包装成 500」描述的失效时点（不改冻结正文）。
 
 ## 4. 测试方案
@@ -160,9 +160,9 @@
 >
 > - **SUP1**：4 个 cherry-pick 全部无冲突，生产分支头 `ebe50b4`（= `0a9b8b5` #188 + `0a7c70f` / `11a1c76` / `ebe50b4` #189）；`git diff b314e11 ebe50b4 --stat` 实测 6 文件 +892/−13（`config/env.example` / `confidence.py` / `search.py` + 三个测试文件），与验收完全一致；已推 `fork`（`chanity256/sirchmunk`）。
 > - **SUP2**：工作区补丁与 `2ce3bee` 的 `confidence.py` 改动逐字节等价（blob hash `8ed14af..3857135` 相同）后清工作区；补丁备份在 `~/Desktop/Project/Job-Search/sirchmunk-188-confidence-empty-rrf.patch`（13 行，R4 最后保障）；三组上游单测在 sidecar venv **60 passed**（sidecar venv 补装 `pytest` / `pytest-asyncio`，仅测试依赖）；检出落在 `switchyard/prod`，工作区仅剩既有 `.archify/`。
-> - **SUP3**：`PINNED_COMMIT="ebe50b4"`、取码改 `git fetch fork switchyard/prod`（remote 缺失时打印 `git remote add fork …` 后退出）、clone 提示改指 fork；`bash -n` 语法通过，取码/检出逻辑实测 `HEAD == ebe50b4`（验证后恢复分支检出）；USAGE_GUIDE §4.2 已同步（含「生产分支与按需 rebase」段引用 §3.3）；红线 0 违规 + CI 等价离线全量 **4606 passed / 48 skipped / 1 xfailed / 0 failed**（比 SD8 基线多 2 例 passed，来自 merge #116 的 SDF1 增量；R1 规避：未重跑 venv 重建，仅验证脚本取码段，重建路径代码未动）。
+> - **SUP3**：`PINNED_COMMIT="ebe50b4c8a0…"`（生产分支头全 40 位 SHA）、取码改 `git fetch fork switchyard/prod` 到 tracking ref（remote 缺失时打印添加命令后退出，另对 fork URL 与 origin==fork 拓扑做告警自检）；`bash -n` 语法通过，取码/检出逻辑实测 `HEAD == ebe50b4`（验证后恢复分支检出）；USAGE_GUIDE §4.2 已同步（含「生产分支与按需 rebase」段引用 §3.3）；红线 0 违规 + CI 等价离线全量 **4606 passed / 48 skipped / 1 xfailed / 0 failed**（比 SD8 基线多 2 例 passed：`test_spec_structure.py::test_scoped_spec_has_required_structure` 按 `docs/specs/*.md` 逐文件参数化，merge #116 新增的 `AI_NATIVE_SDLC_FOLLOWUPS_SPEC.md` 与本规格 SUP0 晋升的 `SIDECAR_UPSTREAM_PATCHES_SPEC.md` 各贡献 1 例，非新增测试代码；skipped 48 与 xfailed 1 不变。R1 规避：未重跑 venv 重建，仅验证脚本取码段，重建路径代码未动）。
 > - **SUP4**（消耗真实 LLM token）：sidecar 以生产检出启动，日志实证 `sidecar sirchmunk: …/sirchmunk/src @ ebe50b4c8a0…`；① DEEP 查红楼梦 PDF（「秦可卿的判词原文是哪几句」）HTTP 200 / 16s，answer 返回判词原文，cluster 证据非空且为逐页原文摘录（`[红楼梦（校注本）.pdf exact matches] Page 86: 秦可卿死封龙禁尉 …`），28,556 token / 3 loops；`retrieval_logs` 实证 `deep_file_extract source=paginated_outline pages=[…]`（#189 分页证据路径生效）；② 乱码查询触发空 RRF：HTTP 200（修复前 500）；③ 门控集成用例 `RAG_AGENTIC_INTEGRATION=1 pytest tests/e2e/test_agentic_mcp.py tests/e2e/test_chat_agentic_real_integration.py -v`：**6 passed / 2 failed**。2 例失败均实证为既有上游行为、非本分支回归（`b314e11..ebe50b4` diff 不含相关文件）：`test_real_sidecar_smoke` 失败于无 token `GET /api/v1/search/status` 的「401 被 `api/main.py` auth_middleware 包装成 500」（22 号冻结描述、§1.4 E4 明确生产继续存在的行为，带 token 即 200；测试未携带 token）；`test_agentic_deep_when_allowed` 失败于 doc 级直析路径 `_try_direct_doc_analysis → _summarize_documents → _llm_chunked_summarize → openai_chat._reserve_budget`（默认问题「这些文档主要讲了什么？」触发，5 文档 105,311 字符切块后单块 `estimated_prompt=57186` 超出剩余预算 27125，属 31 号 §1.2.3 #⑤ 同族的上游选页/预算既有问题，留作后续提案）。另实测一例 DEEP 大问题返回 `answer="No results found."` 时上游不构建回退簇（`search.py` 拒答分支），证据为空——同为上游既有行为，与 #189 证据记录无关。
-> - **SUP5**：§6 验收清单全勾、§7 回写完成；**冻结入 frozen/ 一步经用户裁决（2026-12-23）调整为本轮留在 `docs/specs/` 不冻结**，规格编号分配与 `git mv` 待用户后续指令触发（届时按 §2.4 清单执行）。
+> - **SUP5**：§6 验收清单全勾、§7 回写完成；**冻结入 frozen/ 一步经用户裁决（2026-12-23）调整为本轮留在 `docs/specs/` 不冻结**，规格编号分配与 `git mv` 待用户后续指令触发（届时按 `docs-governance` skill §2.4 冻结操作清单执行）。
 
 ### 5.1 本地 review 记录（2026-12-23）
 
@@ -176,6 +176,21 @@
 | RV4 | SDF 规格 G3 / D6 两行仍以已晋升台账为活体举例（纯文本提及，坏链测试拦不住）；D6 扫描输入「backlog 下所有派生台账」当前解析为零文件——D6 已内置例外路径（≥2 日期同异常可单独起草），不死锁，影响限于举例失效与 SDF2 run 只能走日志路径 | P3 | 已修复：两行补晋升去向注记 |
 
 合规核对（REVIEW.md 第 3 遍）：sirchmunk 上游源码修改发生在独立仓库 `chanity256/sirchmunk` 的 `switchyard/prod` 分支，属本规格 D2 明示交付物，非隐性违规；无红线白名单改动、无测试弱化，「至少记 P1」两类均未触发。
+
+### 5.2 PR #118 droid review 记录（2026-12-23，head `9369f0d`）
+
+CI droid review 报 6 条 P2（1 条 Security/CWE-494），经 4 路并行验证 subagent 实证：4 条属实、2 条部分属实（security 夸大 / 归因半对），全部同日修复；无 P0/P1。
+
+| 编号 | 发现 | 验证结论 | 处置 |
+|------|------|----------|------|
+| RV5 | 全新 clone 只有 `origin` remote，撞 fork 守卫；按提示补 `fork` 后 origin==fork，§3.3 rebase 会错误取 fork main 为上游（fork main 已含 #189 原始 commit，cherry-pick 撞车且漏上游新 commit） | 属实（/tmp 克隆复现） | 已修复：clone 提示与 USAGE_GUIDE §4.2 改两命令拓扑（origin=modelscope + `remote add fork`），脚本对 origin==fork 告警 |
+| RV6 | §3.3 rebase 后「快进 `switchyard/prod`、推 fork」不可执行（rebase 改写 SHA，非强推被拒） | 属实（模拟：`push --dry-run` rejected non-fast-forward） | 已修复：改 `git branch -f` + `git push --force-with-lease`，USAGE_GUIDE 同步 |
+| RV7 | sidecar 安装信任未验证 fork remote + 7 位短 SHA（Security, CWE-494） | 部分属实：fresh clone 下 force-push 使 `checkout <pin>` 因对象缺失 fail-closed，检出 pin 即 03 号「锁定 commit」语义；「装入不同代码」的表述夸大，残余风险实为 pin 漂移检测缺失 | 已修复（廉价加固）：全 40 位 SHA、fetch 到 tracking ref 后漂移告警（不中断）、fork URL 自检告警；不硬性校验 URL 相等（HTTPS / 别名合法变体） |
+| RV8 | 题库 11-02 仍教「锁定上游 commit `b314e11`」（`.factory/` 单源 + `.claude/` `.github/` 镜像） | 属实 | 已修复：单源改 fork 生产分支口径后 `sync_skills.py` 重生成镜像 |
+| RV9 | SUP5 冻结注记「届时按 §2.4 清单执行」在本文档内无法解析（本文档无 §2.4） | 属实 | 已修复：改指 `docs-governance` skill §2.4 冻结操作清单（对齐 31/16/40 号先例） |
+| RV10 | +2 passed 归因「merge #116 的 SDF1 增量」不实（#116 未加测试） | 部分属实：真实来源为 `test_spec_structure.py` 按 `docs/specs/*.md` 参数化——#116 新增 SDF 规格 +1、本规格 SUP0 晋升 +1 | 已修复：SUP3 注记改写归因 |
+
+RV8 验证顺带发现两处审查未覆盖的 stale（本 PR 外围，记录备查不在此修）：`.factory/skills/auto-builder/references/pf-01-overview.md:6` / `pf-02-features.md:8`（生成文件，声称生产检出仍为 `b314e11` 不含 #189——现不实，需改上游源文档后重生成）；`scripts/sirchmunk/evolve_launcher.py:92` 漂移错误信息硬编码 `b314e11`（轻微，可改 commit 无关措辞）。
 
 ## 6. 验收清单
 

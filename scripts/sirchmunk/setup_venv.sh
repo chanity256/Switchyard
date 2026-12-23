@@ -9,12 +9,14 @@ set -euo pipefail
 
 SIRCHMUNK_REPO="${1:-${SIRCHMUNK_REPO:-$HOME/Desktop/Project/Job-Search/sirchmunk}}"
 VENV_DIR="${2:-${SIRCHMUNK_VENV:-.venv-sirchmunk}}"
-PINNED_COMMIT="ebe50b4"   # switchyard/prod 头（= b314e11 + #188 + #189，SUP3）
+# 全 40 位 SHA（SUP 规格 §5.1 RV5 加固：短 SHA 理论上有歧义风险）。
+PINNED_COMMIT="ebe50b4c8a09350dd2525fa8498564ebb044e59c"   # switchyard/prod 头（= b314e11 + #188 + #189，SUP3）
 PROD_BRANCH="switchyard/prod"
 
 if [ ! -d "$SIRCHMUNK_REPO/.git" ]; then
   echo "sirchmunk repo not found at: $SIRCHMUNK_REPO"
-  echo "git clone git@github.com:chanity256/sirchmunk.git \"$SIRCHMUNK_REPO\""
+  echo "git clone https://github.com/modelscope/sirchmunk.git \"$SIRCHMUNK_REPO\""
+  echo "git -C \"$SIRCHMUNK_REPO\" remote add fork git@github.com:chanity256/sirchmunk.git"
   exit 1
 fi
 
@@ -25,8 +27,27 @@ if ! git -C "$SIRCHMUNK_REPO" remote get-url fork >/dev/null 2>&1; then
   exit 1
 fi
 
+# 拓扑自检（SUP 规格 §3.1）：origin 应指上游 modelscope（§3.3 rebase 的取码源），
+# fork 应指自有 fork。不一致只告警不中断（HTTPS / remote 别名是合法变体）。
+FORK_URL="$(git -C "$SIRCHMUNK_REPO" remote get-url fork)"
+case "$FORK_URL" in
+  *chanity256/sirchmunk*) : ;;
+  *) echo "WARNING: fork remote 未指向 chanity256/sirchmunk: $FORK_URL" ;;
+esac
+ORIGIN_URL="$(git -C "$SIRCHMUNK_REPO" remote get-url origin 2>/dev/null || true)"
+if [ -n "$ORIGIN_URL" ] && [ "$ORIGIN_URL" = "$FORK_URL" ]; then
+  echo "WARNING: origin 与 fork 指向同一仓库（${FORK_URL}）；§3.3 rebase 依赖 origin=modelscope 上游，"
+  echo "         请执行: git -C \"$SIRCHMUNK_REPO\" remote set-url origin https://github.com/modelscope/sirchmunk.git"
+fi
+
 echo "== checkout pinned commit $PINNED_COMMIT ($PROD_BRANCH head) in $SIRCHMUNK_REPO =="
-git -C "$SIRCHMUNK_REPO" fetch fork "$PROD_BRANCH"
+# 取到稳定 tracking ref 做漂移检测：分支前进属合法状态（rebase 同步前），只告警
+# 提醒按 SUP3 更新 PINNED_COMMIT，不中断（checkout 的始终是 pin 本身）。
+git -C "$SIRCHMUNK_REPO" fetch fork "refs/heads/$PROD_BRANCH:refs/remotes/fork/$PROD_BRANCH"
+FORK_HEAD="$(git -C "$SIRCHMUNK_REPO" rev-parse --verify "refs/remotes/fork/$PROD_BRANCH" 2>/dev/null || true)"
+if [ -n "$FORK_HEAD" ] && [ "$FORK_HEAD" != "$PINNED_COMMIT" ]; then
+  echo "WARNING: fork 上 $PROD_BRANCH 头已前进到 ${FORK_HEAD:0:12}，PINNED_COMMIT 仍为 ${PINNED_COMMIT:0:12}；确认后按 SUP3 更新锁定值"
+fi
 git -C "$SIRCHMUNK_REPO" checkout "$PINNED_COMMIT"
 
 echo "== create venv at $VENV_DIR (python3.12 -> python3.11 -> python3) =="
