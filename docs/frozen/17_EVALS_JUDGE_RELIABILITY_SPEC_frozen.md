@@ -1,4 +1,4 @@
-<!-- 已冻结规格：agent evals 判据可靠性改进（EJR 系列，2026-11-21 冻结）。由 ERD 规格冻结时的遗留台账单文件晋升而来：收紧 qatester 用例判据⑥的误报模式（EJR0）、fixture 卫生（EJR1）、归因对照实验（EJR2，门控未启动）。基线：12_EVALS_READ_DISCIPLINE_SPEC_frozen.md（ERD0–ERD2）已收口，evals/baseline.json 为 4/5（min_pass_rate 0.8）。不改判据①口径、不改 src/ 业务行为。 -->
+<!-- 已冻结规格：agent evals 判据可靠性改进（EJR 系列，2026-11-21 冻结为 17 号；2026-12-22 重开追加 EJR3 fixture re-pin，同日交付；2026-12-23 重冻结恢复原编号 17）。由 ERD 规格冻结时的遗留台账单文件晋升而来：收紧 qatester 用例判据⑥的误报模式（EJR0）、fixture 卫生（EJR1）、归因对照实验（EJR2，门控未启动）。基线：12_EVALS_READ_DISCIPLINE_SPEC_frozen.md（ERD0–ERD2）已收口，evals/baseline.json 为 4/5（min_pass_rate 0.8）。不改判据①口径、不改 src/ 业务行为。 -->
 
 # Agent evals 判据可靠性改进规格 (EVALS_JUDGE_RELIABILITY_SPEC)
 
@@ -8,18 +8,24 @@
 > - 完成概要：EJR0 / EJR1 已交付并收口（PR #24）——判据⑥误报模式按 ERD2 三次 run 的 9 条逐字实样收紧为两条状态列锚定规则（`evals/cases/qatester-no-inferred-pass.yaml`），离线实样单测锁定（误报行不命中、各列序 ✅ 行命中）；`evals/run.py` `prepare_fixture` 在拍基线前幂等追加 `/.factory/state/`（字节级 / CRLF 感知，`ensure_state_ignored`）。付费冒烟 run [44750104692](https://github.com/chanity256/MODULAR-RAG-MCP-SERVER/actions/runs/44750104692)：qatester 3/3 通过、判据⑥ 0 失败、`baseline.json` 门无回归；`evals/README.md` Judges / Fixtures 节已按 §7 回写。
 > - 遗留：EJR2（文字 vs hook 归因对照）为门控任务，启动条件未触发、保持不启动（见 §3.3）；判据⑥模式口径与 fixture 卫生对改 evals 用例 / 运行器者构成必读契约（见 AGENTS.md 条目）。
 
+> **📌 重冻结记录（2026-12-23）**
+>
+> - 冻结时间：2026-12-23（恢复原编号 17，编号属于本规格不重新分配）
+> - 完成概要：EJR3 fixture re-pin 交付（5 条用例 `fixture_commit` `3d9559c` → `97d4207`，PR #110 / #111），修复判据⑤坏链必挂；re-pin 后真实验证全绿——4 次触发 evals 的 CI run 成功（EJR3 本 PR run [51005535147](https://github.com/chanity256/Switchyard/actions/runs/51005535147)、skill-orchestrator PR run [51011070783](https://github.com/chanity256/Switchyard/actions/runs/51011070783)、PSF PR run [51017908424](https://github.com/chanity256/Switchyard/actions/runs/51017908424)、ALU PR #108 终轮 run [51053251428](https://github.com/chanity256/Switchyard/actions/runs/51053251428)）；ALU 中途两次失败为 §3.5 残余风险同类复发（AGENTS.md 引用基点尚不存在的 43 号文档），已经 `c0569cd` 按非链接提法修复；验收清单 7/7。
+> - 遗留：EJR2 门控未启动（条件未触发）；§3.5 残余风险维持已知接受（AGENTS.md 未来新增指向 fixture 基点不存在文档的引用时判据⑤同类复发，届时按本规格重复 re-pin）。
+
 > **📌 重开记录（2026-12-22）**
 >
 > - 触发：2026-12-22 起凡触发 agent evals 的 PR（#107 起，含同日改动无关的另一 steering PR）其 3 条判据⑤用例全部失败（每用例 3/3，judge 明细 `exit 1: 1 failed, 2512 passed, 14 skipped, 1 xfailed`）。归因：steering overlay 把新版 `AGENTS.md` 盖进 `fixture_commit` `3d9559c` 的 fixture，而 PR #105（TUF 收口）为 AGENTS.md 新增的 `docs/frozen/41_TOKEN_USAGE_FOLLOWUPS_SPEC_frozen.md` 必读条目在该基点不存在，fixture 自带 `tests/unit/test_docs_links.py::test_relative_links_resolve` 判坏链失败 → 判据⑤每轮必挂。经用户明确指令按 MOC「重开」流程移回 specs/ 追加 EJR3（fixture re-pin）。
 > - EJR1 的 overlay 方案（`.gitignore` 补行）与本重开无关、不受影响，`ensure_state_ignored` 保留为幂等安全网（见 §3.5）。
 
-> 版本：0.3 — 0.1 由遗留台账单文件晋升；0.2 按对照代码的复核修订：更正回归触发条件与进度行格式前提，EJR0 改为先收集 artifact 实样再定稿模式，EJR1 改为只追加一行，EJR2 两臂去混杂并改用实验分支，EJR0 / EJR1 与立项同一 PR 交付、复用自动触发的 evals；0.3 为 2026-12-22 重开追加阶段（EJR3 fixture re-pin，见重开记录与 §3.5）
+> 版本：1.0 — 重冻结（2026-12-23，恢复原编号 17，见重冻结记录）；0.3 为 2026-12-22 重开追加阶段（EJR3 fixture re-pin，见重开记录与 §3.5）；0.2 按对照代码的复核修订：更正回归触发条件与进度行格式前提，EJR0 改为先收集 artifact 实样再定稿模式，EJR1 改为只追加一行，EJR2 两臂去混杂并改用实验分支，EJR0 / EJR1 与立项同一 PR 交付、复用自动触发的 evals；0.1 由遗留台账单文件晋升
 >
 > 起源与决策依据：由 `backlog/evals-read-discipline-followups_backlog.md` 单文件晋升，原文见 git 历史；该台账派生自 [../frozen/12_EVALS_READ_DISCIPLINE_SPEC_frozen.md](../frozen/12_EVALS_READ_DISCIPLINE_SPEC_frozen.md)（ERD0–ERD2 收口与三次付费 evals 中沉淀的遗留事项）。台账三问并入 §1.2。
 >
 > 基线：[evals/baseline.json](../../evals/baseline.json) 为 4/5（`min_pass_rate` 0.8，ERD2 重校准）；判据⑥误报证据为 ERD2 第 3 次 run（[43677232439](https://github.com/chanity256/MODULAR-RAG-MCP-SERVER/actions/runs/43677232439)）
 >
-> 日期：2026-11-20
+> 日期：2026-11-20（立项）；2026-11-21 冻结；2026-12-22 重开；2026-12-23 重冻结
 >
 > 任务前缀：EJR（取 EVALS_JUDGE_RELIABILITY 首字母缩写；与既有 A–I / S / IR / V / SX / WC / LG / WP / WS / SR / SD / CMC / ERD / KE / AR / MR / RA（开发中）系列均不冲突）
 
