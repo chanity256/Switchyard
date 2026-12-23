@@ -2,7 +2,7 @@
 
 # AI-Native SDLC 遗留收口规格 (AI_NATIVE_SDLC_FOLLOWUPS_SPEC)
 
-> 版本：0.1 — 立项版（2026-12-23）：由遗留台账审核后晋升；台账勘误 E1–E6 与漏登事项 G1–G7 并入 §1.4；前置决策 D1–D5 已裁决（§1.5），D6 / D7 为 SDF2 执行前确认项
+> 版本：0.1 — 立项版（2026-12-23）：由遗留台账审核后晋升；台账勘误 E1–E6 与漏登事项 G1–G7 并入 §1.4；前置决策 D1–D7 已裁决（§1.5；D6 / D7 于 2026-12-23 SDF2 执行前确认）
 >
 > 起源与决策依据：由 backlog/ai-native-sdlc-followups_backlog.md 单文件晋升，原文见 git 历史（纯移动提交 `25f8c69`）。台账起源为 [45_AI_NATIVE_SDLC_SPEC_frozen.md](../frozen/45_AI_NATIVE_SDLC_SPEC_frozen.md) §5.2 SD1.4 / SD4.4 收口裁决移入与 SD4.2 / SD4.3 运行注意。台账三问的答案经补全后并入 §1.3
 >
@@ -91,8 +91,8 @@
 | D3 | automation 运行策略（原台账 #3） | 已裁决（2026-12-23，用户） | **只恢复 ①**（SDF2，修订后恢复）；② 维持 paused，恢复前置条件见 §2.2 |
 | D4 | `bands.yaml` 阈值（原台账 #2） | 已裁决（2026-12-23，用户） | **止于分析**，不实施；分析结论见 §1.3 第 1 问 #2 与 §1.4 E4 / E5，重开条件见 §2.2 |
 | D5 | Web UI 冒烟范围（原台账 #1） | 已裁决（2026-12-23，用户） | 只接 `tests/e2e_web`（3 条 pytest），在 `python` job 内构建 `frontend/out`；不新建 job、不改 required checks、不接 Playwright |
-| D6 | ① 的扫描输入（G3） | 起草建议，SDF2 执行前确认 | 输入改为「`docs/backlog/` 下所有派生台账（以 MOC backlog 分区说明标注「派生台账」为准）+ `logs/app/` 最近 7 天异常」。跟踪类台账（如 `pageindex-sidecar-upstream-tracking_backlog.md`）只读核对、不据其起草。保留「台账与日志相互印证才起草」规则，另允许一种例外：同一异常在 ≥2 个不同日期出现、且 backlog / specs 中无对应条目时，可单独起草并在三问中标注「仅日志来源」。替代方案：维持只读 `*-followups` 模式（当前将读到零个文件，① 实质只剩日志扫描且永不起草） |
-| D7 | ① 的运行位置（G4） | 起草建议，SDF2 执行前确认 | 改在专用 git worktree 中运行：首次 `git -C <REPO> worktree add --detach <WT> fork/main`，每次 run `git -C <REPO> fetch fork` 后在 `<WT>` 内 `checkout --detach fork/main` 再开草案分支；`logs/app/` 仍按主工作树绝对路径只读。`<WT>` 建议放在仓库外（如 `~/.factory/automation-worktrees/switchyard-followups`）。替代方案：维持共享工作树（会切走使用者分支，有未提交改动时 run 失败） |
+| D6 | ① 的扫描输入（G3） | 已裁决（2026-12-23，用户：采纳起草建议） | 输入改为「`docs/backlog/` 下所有派生台账（以 MOC backlog 分区说明标注「派生台账」为准）+ `logs/app/` 最近 7 天异常」。跟踪类台账（如 `pageindex-sidecar-upstream-tracking_backlog.md`）只读核对、不据其起草。保留「台账与日志相互印证才起草」规则，另允许一种例外：同一异常在 ≥2 个不同日期出现、且 backlog / specs 中无对应条目时，可单独起草并在三问中标注「仅日志来源」。另加去重规则：已被 specs/ 或 frozen/ 规格承接的台账条目跳过。替代方案：维持只读 `*-followups` 模式（当前将读到零个文件，① 实质只剩日志扫描且永不起草） |
+| D7 | ① 的运行位置（G4） | 已裁决（2026-12-23，用户：建专用 worktree 运行） | 改在专用 git worktree 中运行：首次 `git -C <REPO> worktree add --detach <WT> fork/main`，每次 run `git -C <REPO> fetch fork` 后在 `<WT>` 内 `checkout --detach fork/main` 再开草案分支；`logs/app/` 仍按主工作树绝对路径只读。`<WT>` 定为仓库外的 `~/.factory/automation-worktrees/switchyard-followups`（2026-12-23 已创建）；prompt 禁止在主工作树执行任何改变工作树或当前分支的命令，文档自检复用主仓库 `.venv` 的解释器。替代方案：维持共享工作树（会切走使用者分支，有未提交改动时 run 失败） |
 
 ## 2. 核心目标与范围
 
@@ -168,11 +168,12 @@ automation ②：paused（不变）
 
 | 位置 | 现状 | 修订后 |
 |------|------|--------|
-| 第 1 步 同步 | 共享工作树 `git checkout main && git pull` | 专用 worktree 内 `git -C <REPO> fetch fork` + `checkout --detach fork/main`（D7）；首次 run 前由人创建 worktree |
-| 第 2 步 输入 | `docs/backlog/*-followups_backlog.md` | 按 D6：MOC backlog 分区标注「派生台账」的全部文档；跟踪类台账只读不起草 |
+| 第 1 步 同步 | 共享工作树 `git checkout main && git pull` | 专用 worktree 内 `git fetch fork` + `checkout --detach fork/main`（D7）；worktree 不存在时报告失败、不自行创建；主工作树只读 |
+| 第 2 步 输入 | `docs/backlog/*-followups_backlog.md` | 按 D6：MOC backlog 分区标注「派生台账」的全部文档；跟踪类台账只读不起草；已被规格承接的条目跳过 |
 | 第 3 步 日志 | `logs/app/` 相对路径 | `<REPO>/logs/app/` 绝对路径只读（worktree 中无 `logs/`） |
 | 第 4 步 起草条件 | 台账与日志相互印证 | 保留，另加 D6 的「仅日志来源」例外 |
-| 第 4 步 登记 | backlog/README + MOC 分区索引 + **根 README 开发文档导航** | backlog/README「当前候选」+ MOC backlog 分区；删除根 README 一项（docs-governance §4.1） |
+| 第 4 步 登记 | backlog/README + MOC 分区索引 + **根 README 开发文档导航** | backlog/README「当前候选」+ MOC backlog 分区；删除根 README 一项（docs-governance §4.1）；自检改用 `<REPO>/.venv/bin/python -m pytest tests/unit/test_docs_links.py`；推送后 WT 回到分离头 |
+| 第 5 步 报告 | 台账状态、日志摘要、PR 链接 | 另报实际读取的台账清单（含跳过原因）与主工作树当前分支（只读），作为 SDF2 验收证据 |
 | 硬边界 允许修改 | 含 `README.md` 登记行 | 去掉 `README.md` |
 | 暂停规则 | 「连续多周无可推进项属正常」 | 保留；另补 45 号 §3.4 的「起草的草案连续两次全被否决即暂停该 automation 并复盘 prompt」 |
 
@@ -197,7 +198,7 @@ automation ②：paused（不变）
 |------|------|----------|------|
 | SDF0 | 台账单文件晋升与引用同步 | 纯移动提交与改写提交分开；MOC 谱系表新增 SDF 行、SD 行「后续」改指本规格、specs/ 分区登记、backlog/ 分区移除；backlog/README「当前候选」移除；45 号冻结规格与参考手册指向台账的链接改指本规格；`test_docs_links.py` / `test_spec_structure.py` 通过 | [x] 2026-12-23（纯移动 `25f8c69` + 改写提交） |
 | SDF1 | Web UI 冒烟接 CI（原 SD1.4，D5） | `ci.yml` `python` job 按 §3.1 增加 setup-node 与构建步骤，pytest 命令逐字不变；PR 真实 run 中 `tests/e2e_web` 3 条 passed、`python` 与 `frontend` 全绿；演练 PR 中一条 e2e_web 断言失败时 `python` job 失败且合并状态 `BLOCKED`（演练 PR 关闭）；`python` job 时长增量记录于本行；AGENTS.md 未改动；经 PR 以 merge commit 合入（workflow 改动须 SSH 推送） | [ ] |
-| SDF2 | automation ① 修订与恢复（D3 / D6 / D7） | D6 / D7 经使用者确认后回填 §1.5；专用 worktree 已创建；prompt 按 §3.2 修订；① 状态恢复为 active、② 保持 paused；恢复后连续两次计划内 run（2026-12-28、2027-01-04）为 success，报告列出实际读取的台账与脱敏日志摘要，主工作树当前分支在 run 前后不变；如有起草，草案 PR 为 draft 且只改 `docs/backlog/`、backlog/README、MOC | [ ] |
+| SDF2 | automation ① 修订与恢复（D3 / D6 / D7） | D6 / D7 经使用者确认后回填 §1.5；专用 worktree 已创建；prompt 按 §3.2 修订；① 状态恢复为 active、② 保持 paused；恢复后连续两次计划内 run（2026-12-28、2027-01-04）为 success，报告列出实际读取的台账与脱敏日志摘要，主工作树当前分支在 run 前后不变；如有起草，草案 PR 为 draft 且只改 `docs/backlog/`、backlog/README、MOC | [~] 2026-12-23：D6 / D7 已确认回填；worktree 已建于 `~/.factory/automation-worktrees/switchyard-followups`（detached `fork/main` `6c329d8`，`test_docs_links.py` 以主仓库 `.venv` 在其中 2 passed、运行后工作树干净）；① prompt 按 §3.2 修订并恢复为 active（cron `0 1 * * 1` 不变），② 仍为 paused；待 2026-12-28、2027-01-04 两次计划内 run 验收 |
 | SDF3 | 收口回写 | §7 回写清单全部勾选；`test_docs_links.py` / `test_spec_structure.py` 通过；CI 等价禁网全量 pytest 与 `check_redlines.py` 全绿，计数变化按 SDF1 说明；按治理流程冻结入 frozen/（编号 = 冻结时 frozen/ 最大编号 +1） | [ ] |
 
 依赖顺序：SDF0 →（SDF1 ∥ SDF2）→ SDF3。SDF1 与 SDF2 互不依赖；SDF2 的验收窗口跨两个周一，SDF1 可先行合入。
@@ -237,6 +238,7 @@ automation ②：paused（不变）
 | R4 | 专用 worktree 与主工作树共享对象库，automation 起草分支出现在主仓库分支列表 | 分支名固定前缀 `chore/sd4-followups-`，PR 合入或关闭后删除；worktree 路径在仓库外 |
 | R5 | ① 恢复后产出噪声或长期空产出 | 空产出属正常；草案连续两次全被否决即暂停并复盘 prompt（§3.2） |
 | R6 | 机器休眠错过周一 run | Factory 恢复后补跑一次；连续 10 天错过自动暂停（45 号 §3.4）；SDF2 验收窗口顺延到下一个周一 |
+| R7 | 本规格的 PR 在 2026-12-28 前未合入：① 在 `fork/main` 上仍会读到 ai-native-sdlc-followups 台账（MOC 未标注已晋升），可能据其重复起草 | 2026-12-28 前合入本规格 PR；若未合入，triage 时关闭重复草案，不计入「连续两次全被否决」 |
 
 ## 10. 附录：原台账条目去向
 
