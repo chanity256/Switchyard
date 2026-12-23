@@ -164,6 +164,19 @@
 > - **SUP4**（消耗真实 LLM token）：sidecar 以生产检出启动，日志实证 `sidecar sirchmunk: …/sirchmunk/src @ ebe50b4c8a0…`；① DEEP 查红楼梦 PDF（「秦可卿的判词原文是哪几句」）HTTP 200 / 16s，answer 返回判词原文，cluster 证据非空且为逐页原文摘录（`[红楼梦（校注本）.pdf exact matches] Page 86: 秦可卿死封龙禁尉 …`），28,556 token / 3 loops；`retrieval_logs` 实证 `deep_file_extract source=paginated_outline pages=[…]`（#189 分页证据路径生效）；② 乱码查询触发空 RRF：HTTP 200（修复前 500）；③ 门控集成用例 `RAG_AGENTIC_INTEGRATION=1 pytest tests/e2e/test_agentic_mcp.py tests/e2e/test_chat_agentic_real_integration.py -v`：**6 passed / 2 failed**。2 例失败均实证为既有上游行为、非本分支回归（`b314e11..ebe50b4` diff 不含相关文件）：`test_real_sidecar_smoke` 失败于无 token `GET /api/v1/search/status` 的「401 被 `api/main.py` auth_middleware 包装成 500」（22 号冻结描述、§1.4 E4 明确生产继续存在的行为，带 token 即 200；测试未携带 token）；`test_agentic_deep_when_allowed` 失败于 doc 级直析路径 `_try_direct_doc_analysis → _summarize_documents → _llm_chunked_summarize → openai_chat._reserve_budget`（默认问题「这些文档主要讲了什么？」触发，5 文档 105,311 字符切块后单块 `estimated_prompt=57186` 超出剩余预算 27125，属 31 号 §1.2.3 #⑤ 同族的上游选页/预算既有问题，留作后续提案）。另实测一例 DEEP 大问题返回 `answer="No results found."` 时上游不构建回退簇（`search.py` 拒答分支），证据为空——同为上游既有行为，与 #189 证据记录无关。
 > - **SUP5**：§6 验收清单全勾、§7 回写完成；**冻结入 frozen/ 一步经用户裁决（2026-12-23）调整为本轮留在 `docs/specs/` 不冻结**，规格编号分配与 `git mv` 待用户后续指令触发（届时按 §2.4 清单执行）。
 
+### 5.1 本地 review 记录（2026-12-23）
+
+交付提交 `569e5a8` 后经四路并行审查（代码 / 文档 / 仓库规范 / additions 审计），代码组与 additions 审计零发现；文档层 4 条发现（无 P0 / P1），同日修复：
+
+| 编号 | 发现 | 严重度 | 处置 |
+|------|------|--------|------|
+| RV1 | MOC 谱系表 PSF 行回写时丢失列分隔符，6 列结构破坏为 5 列，晋升注记被并入「规格」单元格（违反 docs-governance §4.2 固定 6 列） | P2 | 已修复：补回 `\|` 分隔符 |
+| RV2 | 根 README 快速启动仍写「锁定上游 commit」，未随 SUP3 同步——`ebe50b4` 只存在于 fork，且缺 `fork` remote 时脚本 exit 1，全新环境按 README 指引会失败 | P2 | 已修复：README 注释改 fork 生产分支口径并补前置说明 |
+| RV3 | USAGE_GUIDE §4.2 rebase 摘要写「原地变基生产分支后快进」自相矛盾，与 §3.3 临时分支方案（`switchyard/prod-<日期>` 验证后快进）不一致 | P3 | 已修复：改写为与 §3.3 一致 |
+| RV4 | SDF 规格 G3 / D6 两行仍以已晋升台账为活体举例（纯文本提及，坏链测试拦不住）；D6 扫描输入「backlog 下所有派生台账」当前解析为零文件——D6 已内置例外路径（≥2 日期同异常可单独起草），不死锁，影响限于举例失效与 SDF2 run 只能走日志路径 | P3 | 已修复：两行补晋升去向注记 |
+
+合规核对（REVIEW.md 第 3 遍）：sirchmunk 上游源码修改发生在独立仓库 `chanity256/sirchmunk` 的 `switchyard/prod` 分支，属本规格 D2 明示交付物，非隐性违规；无红线白名单改动、无测试弱化，「至少记 P1」两类均未触发。
+
 ## 6. 验收清单
 
 - [x] `chanity256/sirchmunk` 上存在 `switchyard/prod`，相对 `b314e11` 只多 #188 / #189 的 4 个 commit。
@@ -180,6 +193,7 @@
 - [x] `scripts/sirchmunk/setup_venv.sh` 文件头注释：说明锁定的是 fork 生产分支 commit。
 - [x] MOC：本规格分区条目状态随任务回填；冻结时更新谱系表（本轮留 specs/，谱系表流转方式暂记「派生台账 → 单文件晋升」，冻结时再追加「→ 冻结（编号）」）。
 - [x] 22 号「401 包装成 500」描述：本规格不改（E4），仅在 §3.3 rebase 吸收上游修复时于届时载体记录失效时点。
+- [x] §5.1 本地 review 发现的全库引用漏同步项：根 README 快速启动注释（RV2）、SDF 规格 G3 / D6 举例注记（RV4）。
 
 ## 8. 隐私注记
 
