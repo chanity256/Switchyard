@@ -202,6 +202,7 @@ docs/ 文档分两类：
 | [retrieval-benchmark-webui_backlog.md](backlog/retrieval-benchmark-webui_backlog.md) | 检索性能 Benchmark 接入 Web UI Evaluation 提案（草案，会话调研 2026-12-16 待人工裁决）：四套 benchmark（SB/SBF/LB/RCB）流程已标准化但仅 CLI 批处理，UI 评估链路检索通道硬绑 `HybridSearch`、agentic/longdoc 无评估入口（三处白名单硬编码实证）；方案 A 评估链路加 `retrieval_mode` 与题集下拉（RBU1–RBU7，RBU6 = `data/eval_sets/` 题集注册表 + `GET /evaluations/test-sets` + 下拉，RBU7 = 长任务进度 / 熔断）；2026-12-18 代码审阅补充：agentic / longdoc 结果 id 与 chunk_id 不相交、非 hybrid 改用 source 级指标、longdoc 会外发第三方 LLM；全部取舍登记为 §7 待裁决 D1–D19（含 LB5「不改造 evaluate.py」先例） |
 | [benchmark-suite-webui_backlog.md](backlog/benchmark-suite-webui_backlog.md) | Benchmark 套件 Web 化提案（草案，2026-12-18 自 retrieval-benchmark-webui 方案 B 拆分，细节后置）：SB/SBF/LB/RCB 级完整对比评测搬进 Web UI（长时编排 `kind=benchmark`、题集选择/上传、多组对比视图）；盲审与人工抽检不可自动化；前置依赖方案 A（RBU）落地 |
 | [pageindex-sidecar-upstream-tracking_backlog.md](backlog/pageindex-sidecar-upstream-tracking_backlog.md) | PageIndex sidecar 上游跟踪台账（派生台账，2026-12-22 自 42 号 PSF 冻结规格 §10.2 转入）：sirchmunk PR #189（DEEP 模式 PDF 证据链修复）与 PR #188（空 RRF `ConfidenceDecision` 缺参；本机 `confidence.py` 补丁同步前不得丢弃）合入跟踪、pageindex 去重草稿（`0.8.13` 仍不去重，是否提交由用户逐次指示）、sirchmunk 生产检出同步时点记录；只跟踪记录，不代为向任何上游提交 |
+| [ai-native-sdlc-followups_backlog.md](backlog/ai-native-sdlc-followups_backlog.md) | AI-Native SDLC 遗留台账（派生台账，2026-12-23 自 [45 号 SD 冻结规格](frozen/45_AI_NATIVE_SDLC_SPEC_frozen.md) 收口裁决移入）：#1 SD1.4 Web UI 冒烟接 CI（可选未启动）、#2 SD4.4 `bands.yaml` 阈值（后置未执行，依赖 #3）、#3 automation 运行策略（两份周度 automation 12-21 后 paused，恢复与否由用户决定，含 fixture 基点漂移注意）；候选启动时按单文件晋升另起提案 |
 
 ## reference/ — 使用参考
 
