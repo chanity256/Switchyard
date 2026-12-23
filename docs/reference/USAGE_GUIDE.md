@@ -281,14 +281,17 @@ brew install ripgrep ripgrep-all
 
 ```bash
 git clone https://github.com/modelscope/sirchmunk.git ~/Desktop/Project/Job-Search/sirchmunk
+git -C ~/Desktop/Project/Job-Search/sirchmunk remote add fork git@github.com:chanity256/sirchmunk.git
 bash scripts/sirchmunk/setup_venv.sh
 ```
 
-脚本默认：仓库在 `~/Desktop/Project/Job-Search/sirchmunk`，venv 在本项目根的 `.venv-sirchmunk/`，Python 3.12（退回 3.11），并锁定上游 commit `b314e11`。两个路径都可以用参数覆盖：
+两条 remote 各司其职（SUP 规格 §3.1 拓扑）：`origin` 指上游 modelscope（只读，§3.3 rebase 的取码源），`fork` 指自有 fork（生产分支所在，可推）。脚本默认：仓库在 `~/Desktop/Project/Job-Search/sirchmunk`，venv 在本项目根的 `.venv-sirchmunk/`，Python 3.12（退回 3.11），并从 fork（`chanity256/sirchmunk`）取码，锁定生产分支 `switchyard/prod` 的头 commit（当前 `ebe50b4` = 上游 `b314e11` + PR #188 空 RRF 修复 + PR #189 DEEP PDF 证据修复；脚本内为全 40 位 SHA，取码后对分支头做漂移告警——分支前进属合法状态，确认后按 SUP3 更新锁定值）。两个路径都可以用参数覆盖：
 
 ```bash
 bash scripts/sirchmunk/setup_venv.sh <sirchmunk仓库目录> <venv目录>
 ```
+
+**生产分支与按需 rebase**：上游 modelscope/sirchmunk 不接受外部 PR，生产修复以 fork 上的 `switchyard/prod` 分支自维护（设计见 [SIDECAR_UPSTREAM_PATCHES_SPEC](../specs/SIDECAR_UPSTREAM_PATCHES_SPEC.md)）。需要上游新功能时按需 rebase：`git fetch origin` 后新建 `switchyard/prod-<日期>` 临时分支并变基到 `origin/main`（上游已含等价修复时按「以上游为准」丢弃本地对应 commit），在 sidecar venv 重跑三组离线单测并重启 sidecar 复验，通过后将 `switchyard/prod` 强推更新到新分支头（`git branch -f` + `git push --force-with-lease fork switchyard/prod`——rebase 改写了本地 commit，非强推会被拒），并同步更新 `setup_venv.sh` 的 `PINNED_COMMIT` 与本节锁定值（流程详见该规格 §3.3）。
 
 ### 4.3 配置环境变量
 

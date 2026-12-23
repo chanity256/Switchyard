@@ -231,7 +231,7 @@ Server 通过 stdin/stdout 收发 JSON-RPC（MCP 2025-06-18），暴露三个 to
 
 ```bash
 brew install ripgrep ripgrep-all                     # 必须预装 rg / rga（否则 sirchmunk 会自行从 GitHub 下载）
-bash scripts/sirchmunk/setup_venv.sh                 # 独立 venv + 锁定上游 commit
+bash scripts/sirchmunk/setup_venv.sh                 # 独立 venv + 锁定 fork 生产分支 switchyard/prod 头 commit（sirchmunk 检出需已配置 fork remote，缺失时脚本打印添加命令）
 cp scripts/sirchmunk/env.example .env-sirchmunk      # 填入 LLM_API_KEY / SIRCHMUNK_API_TOKEN 等
 bash scripts/sirchmunk/start_sidecar.sh              # 绑定 127.0.0.1:8584 + Bearer 鉴权
 bash scripts/sirchmunk/preflight.sh                  # 健康检查：rg / rga / /api/v1/search/status

@@ -213,7 +213,7 @@
 | # | 题目 | 难度 | 考察要点 | 参考答案要点 |
 |---|------|------|---------|------------|
 | 11-01 | G0 终裁的结论是什么？为什么不能把它外推为所有语料永久禁用 Agentic？ | ⭐ | 评估裁决 | G0（2026-10-06）在本仓库自指小语料上，裸 rg 6/6 优于 FAST/DEEP，证明当时默认开启无收益；代码缺省 `AgenticSearchConfig.enabled=false`，但配置可显式开启，后续已接入 MCP/Chat/Hybrid。结论只覆盖该语料与实验设置 |
-| 11-02 | sidecar 是什么形态？主项目为它加了哪些依赖？ | ⭐ | 架构形态 | 独立 venv 跑 `sirchmunk serve`（FastAPI，127.0.0.1 + Bearer Token），锁定上游 commit `b314e11`；主项目 `pyproject.toml` 零新增主依赖；sidecar 有独立 `LLM_*` 环境变量 |
+| 11-02 | sidecar 是什么形态？主项目为它加了哪些依赖？ | ⭐ | 架构形态 | 独立 venv 跑 `sirchmunk serve`（FastAPI，127.0.0.1 + Bearer Token），锁定 fork（`chanity256/sirchmunk`）生产分支 `switchyard/prod` 的头 commit（当前 `ebe50b4` = 上游 `b314e11` + PR #188/#189，随分支前进同步更新）；主项目 `pyproject.toml` 零新增主依赖；sidecar 有独立 `LLM_*` 环境变量 |
 | 11-03 | 「主 venv 永不 import sirchmunk」红线的四个实证原因是什么？ | ⭐⭐⭐ | 隔离红线 | ①构造期副作用（缺 rga 自动联网装、`reuse_knowledge=True` 构造即 import torch 下载模型）②DEEP 路径无条件 print 污染 MCP stdout ③`AsyncOpenAI` 连接池/信号量绑定首个事件循环，进程内反复 asyncio.run 不可行 ④torch/duckdb/igraph 等重依赖不进主 venv |
 | 11-04 | `SirchmunkHttpBackend` 的错误分型有哪些？ | ⭐⭐ | 错误处理 | `httpx.TimeoutException` → `AgenticSearchTimeoutError`；传输错误/HTTP 4xx/5xx/`success=false` → `AgenticSearchBackendError`；非 JSON/畸形结构 → `AgenticSearchResponseError`；恒带 `Authorization: Bearer ${SIRCHMUNK_API_TOKEN}` |
 | 11-05 | sidecar 请求的字段名有什么"静默失效"陷阱？ | ⭐⭐ | 接口陷阱 | 必须是 `include_patterns`/`exclude_patterns`；写错（如 `exclude`）FastAPI 对未知字段**静默丢弃**，过滤不生效还可能泄题（G0 曾因此踩坑） |
