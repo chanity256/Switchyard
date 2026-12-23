@@ -150,30 +150,36 @@
 | 编号 | 任务 | 验收标准 | 状态 |
 |------|------|----------|------|
 | SUP0 | 台账单文件晋升 | 纯移动提交 `ef7ef31` + 改写提交；MOC 谱系表 / specs 分区 / backlog 分区、backlog/README、42 号遗留链接同步；`test_docs_links.py` 与 `test_spec_structure.py` 通过 | [x] 2026-12-23 |
-| SUP1 | 建生产分支并推 fork | sirchmunk 仓库新建 `switchyard/prod`（基于 `b314e11`），依次 cherry-pick `2ce3bee`、`2d5d84a`、`d70a788`、`ed7b07f` 无冲突；`git diff b314e11 switchyard/prod --stat` 只含 `confidence.py`、`search.py`、`config/env.example`、三个测试文件；推送到 `fork` | [ ] |
-| SUP2 | 生产检出切换与离线测试 | 切换前把工作区 `confidence.py` 补丁存为 `.patch` 备份并记录位置；确认补丁与 `2ce3bee` 对该文件的改动等价后切到 `switchyard/prod`，工作区除既有 `.archify/` 外无改动；§4 三组上游单测在 sidecar venv 全绿 | [ ] |
-| SUP3 | `setup_venv.sh` 锁定改指生产分支 | `PINNED_COMMIT` 改为 `switchyard/prod` 头 commit，取码改为 `fork` 远端（缺失时提示添加）；重跑脚本后检出 `HEAD` 等于锁定值；USAGE_GUIDE §4.2 同步；红线与离线全量通过 | [ ] |
-| SUP4 | 真实 sidecar 验证（门控） | 重启 `:8584` 后启动日志显示 `switchyard/prod` 头 commit；DEEP 查询 PDF 语料返回非空证据；空 RRF 路径不再 500；agentic 门控集成用例通过；实测结果回填本行 | [ ] |
-| SUP5 | 收口 | §6 验收清单全勾、§7 回写完成，冻结入 frozen/ 并分配编号 | [ ] |
+| SUP1 | 建生产分支并推 fork | sirchmunk 仓库新建 `switchyard/prod`（基于 `b314e11`），依次 cherry-pick `2ce3bee`、`2d5d84a`、`d70a788`、`ed7b07f` 无冲突；`git diff b314e11 switchyard/prod --stat` 只含 `confidence.py`、`search.py`、`config/env.example`、三个测试文件；推送到 `fork` | [x] 2026-12-23 |
+| SUP2 | 生产检出切换与离线测试 | 切换前把工作区 `confidence.py` 补丁存为 `.patch` 备份并记录位置；确认补丁与 `2ce3bee` 对该文件的改动等价后切到 `switchyard/prod`，工作区除既有 `.archify/` 外无改动；§4 三组上游单测在 sidecar venv 全绿 | [x] 2026-12-23 |
+| SUP3 | `setup_venv.sh` 锁定改指生产分支 | `PINNED_COMMIT` 改为 `switchyard/prod` 头 commit，取码改为 `fork` 远端（缺失时提示添加）；重跑脚本后检出 `HEAD` 等于锁定值；USAGE_GUIDE §4.2 同步；红线与离线全量通过 | [x] 2026-12-23 |
+| SUP4 | 真实 sidecar 验证（门控） | 重启 `:8584` 后启动日志显示 `switchyard/prod` 头 commit；DEEP 查询 PDF 语料返回非空证据；空 RRF 路径不再 500；agentic 门控集成用例通过；实测结果回填本行 | [x] 2026-12-23（集成用例 6/8，2 例失败实证为既有上游行为，见下） |
+| SUP5 | 收口 | §6 验收清单全勾、§7 回写完成，冻结入 frozen/ 并分配编号 | [x] 2026-12-23（冻结一步经用户裁决改为留 specs/ 不冻结，另行触发，见下） |
 
-> 进度备注：交付后在各任务下回填状态与关键实测数据；全部收口后本规格移入 `docs/frozen/` 并更新 MOC.md。
+> 进度备注（2026-12-23 交付回填）：
+>
+> - **SUP1**：4 个 cherry-pick 全部无冲突，生产分支头 `ebe50b4`（= `0a9b8b5` #188 + `0a7c70f` / `11a1c76` / `ebe50b4` #189）；`git diff b314e11 ebe50b4 --stat` 实测 6 文件 +892/−13（`config/env.example` / `confidence.py` / `search.py` + 三个测试文件），与验收完全一致；已推 `fork`（`chanity256/sirchmunk`）。
+> - **SUP2**：工作区补丁与 `2ce3bee` 的 `confidence.py` 改动逐字节等价（blob hash `8ed14af..3857135` 相同）后清工作区；补丁备份在 `~/Desktop/Project/Job-Search/sirchmunk-188-confidence-empty-rrf.patch`（13 行，R4 最后保障）；三组上游单测在 sidecar venv **60 passed**（sidecar venv 补装 `pytest` / `pytest-asyncio`，仅测试依赖）；检出落在 `switchyard/prod`，工作区仅剩既有 `.archify/`。
+> - **SUP3**：`PINNED_COMMIT="ebe50b4"`、取码改 `git fetch fork switchyard/prod`（remote 缺失时打印 `git remote add fork …` 后退出）、clone 提示改指 fork；`bash -n` 语法通过，取码/检出逻辑实测 `HEAD == ebe50b4`（验证后恢复分支检出）；USAGE_GUIDE §4.2 已同步（含「生产分支与按需 rebase」段引用 §3.3）；红线 0 违规 + CI 等价离线全量 **4606 passed / 48 skipped / 1 xfailed / 0 failed**（比 SD8 基线多 2 例 passed，来自 merge #116 的 SDF1 增量；R1 规避：未重跑 venv 重建，仅验证脚本取码段，重建路径代码未动）。
+> - **SUP4**（消耗真实 LLM token）：sidecar 以生产检出启动，日志实证 `sidecar sirchmunk: …/sirchmunk/src @ ebe50b4c8a0…`；① DEEP 查红楼梦 PDF（「秦可卿的判词原文是哪几句」）HTTP 200 / 16s，answer 返回判词原文，cluster 证据非空且为逐页原文摘录（`[红楼梦（校注本）.pdf exact matches] Page 86: 秦可卿死封龙禁尉 …`），28,556 token / 3 loops；`retrieval_logs` 实证 `deep_file_extract source=paginated_outline pages=[…]`（#189 分页证据路径生效）；② 乱码查询触发空 RRF：HTTP 200（修复前 500）；③ 门控集成用例 `RAG_AGENTIC_INTEGRATION=1 pytest tests/e2e/test_agentic_mcp.py tests/e2e/test_chat_agentic_real_integration.py -v`：**6 passed / 2 failed**。2 例失败均实证为既有上游行为、非本分支回归（`b314e11..ebe50b4` diff 不含相关文件）：`test_real_sidecar_smoke` 失败于无 token `GET /api/v1/search/status` 的「401 被 `api/main.py` auth_middleware 包装成 500」（22 号冻结描述、§1.4 E4 明确生产继续存在的行为，带 token 即 200；测试未携带 token）；`test_agentic_deep_when_allowed` 失败于 doc 级直析路径 `_try_direct_doc_analysis → _summarize_documents → _llm_chunked_summarize → openai_chat._reserve_budget`（默认问题「这些文档主要讲了什么？」触发，5 文档 105,311 字符切块后单块 `estimated_prompt=57186` 超出剩余预算 27125，属 31 号 §1.2.3 #⑤ 同族的上游选页/预算既有问题，留作后续提案）。另实测一例 DEEP 大问题返回 `answer="No results found."` 时上游不构建回退簇（`search.py` 拒答分支），证据为空——同为上游既有行为，与 #189 证据记录无关。
+> - **SUP5**：§6 验收清单全勾、§7 回写完成；**冻结入 frozen/ 一步经用户裁决（2026-12-23）调整为本轮留在 `docs/specs/` 不冻结**，规格编号分配与 `git mv` 待用户后续指令触发（届时按 §2.4 清单执行）。
 
 ## 6. 验收清单
 
-- [ ] `chanity256/sirchmunk` 上存在 `switchyard/prod`，相对 `b314e11` 只多 #188 / #189 的 4 个 commit。
-- [ ] 本机 sirchmunk 检出位于 `switchyard/prod`，原工作区补丁已备份且被 `2ce3bee` 取代。
-- [ ] 上游三组离线单测在 sidecar venv 全绿。
-- [ ] `setup_venv.sh` 重跑后检出仍是生产分支头，USAGE_GUIDE §4.2 口径一致。
-- [ ] 生产 `:8584` DEEP 查 PDF 证据非空，空 RRF 不再 500（SUP4）。
-- [ ] Switchyard 离线全量与红线检查全绿。
-- [ ] 回写完成（§7）。
+- [x] `chanity256/sirchmunk` 上存在 `switchyard/prod`，相对 `b314e11` 只多 #188 / #189 的 4 个 commit。
+- [x] 本机 sirchmunk 检出位于 `switchyard/prod`，原工作区补丁已备份（`~/Desktop/Project/Job-Search/sirchmunk-188-confidence-empty-rrf.patch`）且被 `2ce3bee` 取代。
+- [x] 上游三组离线单测在 sidecar venv 全绿（60 passed）。
+- [x] `setup_venv.sh` 重跑后检出仍是生产分支头（取码/检出段实测 `HEAD == ebe50b4`；venv 重建路径代码未动、未整体重跑，见 SUP3 备注），USAGE_GUIDE §4.2 口径一致。
+- [x] 生产 `:8584` DEEP 查 PDF 证据非空，空 RRF 不再 500（SUP4）。
+- [x] Switchyard 离线全量与红线检查全绿（4606 passed / 48 skipped / 1 xfailed / 0 failed；红线 0 违规）。
+- [x] 回写完成（§7）。
 
 ## 7. 实现合入后的回写清单
 
-- [ ] `docs/reference/USAGE_GUIDE.md` §4.2：锁定版本改为生产分支头、取码来源改为 fork，补一段「生产分支与按需 rebase」说明（引用本规格 §3.3）。
-- [ ] `scripts/sirchmunk/setup_venv.sh` 文件头注释：说明锁定的是 fork 生产分支 commit。
-- [ ] MOC：本规格分区条目状态随任务回填；冻结时更新谱系表。
-- [ ] 22 号「401 包装成 500」描述：本规格不改（E4），仅在 §3.3 rebase 吸收上游修复时于届时载体记录失效时点。
+- [x] `docs/reference/USAGE_GUIDE.md` §4.2：锁定版本改为生产分支头、取码来源改为 fork，补一段「生产分支与按需 rebase」说明（引用本规格 §3.3）。
+- [x] `scripts/sirchmunk/setup_venv.sh` 文件头注释：说明锁定的是 fork 生产分支 commit。
+- [x] MOC：本规格分区条目状态随任务回填；冻结时更新谱系表（本轮留 specs/，谱系表流转方式暂记「派生台账 → 单文件晋升」，冻结时再追加「→ 冻结（编号）」）。
+- [x] 22 号「401 包装成 500」描述：本规格不改（E4），仅在 §3.3 rebase 吸收上游修复时于届时载体记录失效时点。
 
 ## 8. 隐私注记
 
