@@ -28,7 +28,7 @@ def client(tmp_path):
 def test_serves_ui_and_seeded_api(client, tmp_path):
     assert client.get("/overview/").status_code == 200
     overview = client.get("/api/v1/overview").json()
-    assert overview["totals"]["documents"] == 4
+    assert overview["totals"]["documents"] == 5  # 演练：故意错误的期望值，验证 e2e_web 失败能拦住合入
     chat_traces = client.get("/api/v1/traces", params={"routes": "chat"}).json()
     assert [t["trace_id"] for t in chat_traces["items"]] == ["seed-query-chat"]
     assert (tmp_path / "traces.jsonl").is_file()
