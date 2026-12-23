@@ -26,6 +26,19 @@ jobs:
           cache-dependency-path: pyproject.toml
       - name: Install
         run: pip install -e ".[dev,ingest-formats]"
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: frontend/.nvmrc
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      # SDF1：构建 frontend/out，让 tests/e2e_web 在 required check 中真实执行（未构建时 skipif）；
+      # NEXT_TELEMETRY_DISABLED：next build 默认向 telemetry.nextjs.org 发匿名事件，禁用以维持
+      # SDF 规格 §8 的外发边界（构建步骤只访问 npm registry）
+      - name: Build Web UI
+        working-directory: frontend
+        env:
+          NEXT_TELEMETRY_DISABLED: "1"
+        run: npm ci && npm run build
       # SD1.5：pytest-socket 只放行 loopback（e2e_web 假后端在本机起服务）；
       # NO_PROXY 防止经系统级本地代理（127.0.0.1）绕出外网。
       # TWI4（D2 方案 A）：CI 默认开启仓库 data/ 与 cache/ 写污染守卫；

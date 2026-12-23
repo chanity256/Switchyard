@@ -149,9 +149,12 @@ automation ②：paused（不变）
           node-version-file: frontend/.nvmrc
           cache: npm
           cache-dependency-path: frontend/package-lock.json
-      # SDF1：构建 frontend/out，让 tests/e2e_web 在 required check 中真实执行（未构建时 skipif）
+      # SDF1：构建 frontend/out，让 tests/e2e_web 在 required check 中真实执行（未构建时 skipif）；
+      # NEXT_TELEMETRY_DISABLED：next build 默认向 telemetry.nextjs.org 发匿名事件，禁用以维持 §8 外发边界
       - name: Build Web UI
         working-directory: frontend
+        env:
+          NEXT_TELEMETRY_DISABLED: "1"
         run: npm ci && npm run build
 ```
 
@@ -197,7 +200,7 @@ automation ②：paused（不变）
 | 编号 | 任务 | 验收标准 | 状态 |
 |------|------|----------|------|
 | SDF0 | 台账单文件晋升与引用同步 | 纯移动提交与改写提交分开；MOC 谱系表新增 SDF 行、SD 行「后续」改指本规格、specs/ 分区登记、backlog/ 分区移除；backlog/README「当前候选」移除；45 号冻结规格与参考手册指向台账的链接改指本规格；`test_docs_links.py` / `test_spec_structure.py` 通过 | [x] 2026-12-23（纯移动 `25f8c69` + 改写提交） |
-| SDF1 | Web UI 冒烟接 CI（原 SD1.4，D5） | `ci.yml` `python` job 按 §3.1 增加 setup-node 与构建步骤，pytest 命令逐字不变；PR 真实 run 中 `tests/e2e_web` 3 条 passed、`python` 与 `frontend` 全绿；演练 PR 中一条 e2e_web 断言失败时 `python` job 失败且合并状态 `BLOCKED`（演练 PR 关闭）；`python` job 时长增量记录于本行；AGENTS.md 未改动；经 PR 以 merge commit 合入（workflow 改动须 SSH 推送） | [ ] |
+| SDF1 | Web UI 冒烟接 CI（原 SD1.4，D5） | `ci.yml` `python` job 按 §3.1 增加 setup-node 与构建步骤，pytest 命令逐字不变；PR 真实 run 中 `tests/e2e_web` 3 条 passed、`python` 与 `frontend` 全绿；演练 PR 中一条 e2e_web 断言失败时 `python` job 失败且合并状态 `BLOCKED`（演练 PR 关闭）；`python` job 时长增量记录于本行；AGENTS.md 未改动；经 PR 以 merge commit 合入（workflow 改动须 SSH 推送） | [~] 2026-12-23：本地全新 clone 按 ci.yml 顺序试跑通过（`npm ci && npm run build` 成功 + CI 等价禁网全量 pytest exit 0，e2e_web 子集复跑 3 passed）；PR [#116](https://github.com/chanity256/Switchyard/pull/116) 真实 run：`tests/e2e_web` 3 条 passed（进度点计数 51 skips → 48 skips，总数 4671 不变）、`python` job 4m12s（Build Web UI 步骤实测 54s；改动前同基线 run 3m39s / 历史 3.3–4.0 分钟）；演练 PR 一条 e2e_web 断言失败（`assert 4 == 5`）→ `python` job fail 且合并状态 BLOCKED（演练 PR 已关闭、分支已删）；review 修复：Build 步骤加 `NEXT_TELEMETRY_DISABLED=1`（§8 外发边界，§3.1 片段已同步）；AGENTS.md 未改动；待 merge commit 合入 |
 | SDF2 | automation ① 修订与恢复（D3 / D6 / D7） | D6 / D7 经使用者确认后回填 §1.5；专用 worktree 已创建；prompt 按 §3.2 修订；① 状态恢复为 active、② 保持 paused；恢复后连续两次计划内 run（2026-12-28、2027-01-04）为 success，报告列出实际读取的台账与脱敏日志摘要，主工作树当前分支在 run 前后不变；如有起草，草案 PR 为 draft 且只改 `docs/backlog/`、backlog/README、MOC | [~] 2026-12-23：D6 / D7 已确认回填；worktree 已建于 `~/.factory/automation-worktrees/switchyard-followups`（首建于 detached `fork/main` `6c329d8`；同日按使用者指示删除重建，detached 于 `feat/sdf-followups` 当时 HEAD，即含本规格晋升与本行回填的版本；每次 run 第 1 步仍会切到 `fork/main`，见 §9 R7；`test_docs_links.py` 以主仓库 `.venv` 在其中 2 passed、运行后工作树干净）；① prompt 按 §3.2 修订并恢复为 active（cron `0 1 * * 1` 不变），② 仍为 paused；待 2026-12-28、2027-01-04 两次计划内 run 验收 |
 | SDF3 | 收口回写 | §7 回写清单全部勾选；`test_docs_links.py` / `test_spec_structure.py` 通过；CI 等价禁网全量 pytest 与 `check_redlines.py` 全绿，计数变化按 SDF1 说明；按治理流程冻结入 frozen/（编号 = 冻结时 frozen/ 最大编号 +1） | [ ] |
 
@@ -221,6 +224,7 @@ automation ②：paused（不变）
 - [ ] `docs/reference/AI_NATIVE_SDLC_REFERENCE.md`：SDF1 合入后在 CI 相关行注明 Web UI 冒烟已进 `python` job；SDF2 后更新定时闭环行（① 专用 worktree 运行、② paused）。
 - [ ] 冻结时：本规格移入 frozen/ 后，45 号冻结规格与 MOC 中指向 `specs/AI_NATIVE_SDLC_FOLLOWUPS_SPEC.md` 的链接改指冻结文件。
 - [ ] 冻结时：AGENTS.md SD 行「遗留见 `docs/backlog/ai-native-sdlc-followups_backlog.md`」改为指向冻结后的本规格（非链接提法，避开 evals 判据⑤；该改动触发一次付费 agent evals，与冻结 PR 合并执行）。
+- [ ] 冻结时：`.factory/skills/project-review/references/question_bank.md` Q14-01 的 `python` job 描述补 Node 22 setup 与 `frontend/out` 构建（SDF1 后与 `ci.yml` 漂移，review 发现）；改 `.factory/` 后运行 `python scripts/sync_skills.py` 生成镜像；与 AGENTS.md 指针改动同 PR 批量执行（steering 路径改动触发一次付费 agent evals，不重复烧）。
 
 ## 8. 隐私注记
 
