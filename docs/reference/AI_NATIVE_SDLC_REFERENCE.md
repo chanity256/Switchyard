@@ -116,7 +116,7 @@ flowchart LR
 | agent evals | `droid exec` + `agent-evals.yml` | steering 文件（skill / hook / AGENTS.md）变更时验证 agent 仍按纪律干活 | BYOK 模型配置 + `OPENCODE_API_KEY`（D5 终裁 OpenCode `custom:deepseek-v4.1-flash-0`，2026-11-24 CI / 2026-12-21 本机两次复裁；经 `apiKeyHelper` 读取，不进会话环境变量）；预算 = 用例数 × 3 次会话 + `timeout-minutes` + 账户额度三层兜底 |
 | 本地 agent | Droid CLI（`droid exec`）+ 桌面 App | 会话内开发 + 定时 automation 的本机运行位置 | 桌面 App 需常驻运行；机器休眠错过运行会补跑一次，连续 10 天错过自动暂停 |
 | 本地并行 review | `scripts/review_commits.py`（LMR 引擎）+ Rex CLI | review 收口闭环（§2.4）的归因引擎与编排：按任务聚合并行只读审查、报告裁决、修复复验 | 引擎契约见 35 号冻结规格，只调不改；`run` / `report --write-validation` 花 BYOK 额度（dry-run 免费）；无 Rex 的机器用 `--runner subprocess` 退路 |
-| 定时闭环 | Factory Automations × 2 | 每周 followups 扫描起草草案 PR、每周 QA 离线回归 | 注意 automation 会在共享工作树 `git checkout main`，运行时点前未提交的改动会致该 run 失败；两份 automation 于 2026-12-21 run 后转 paused，2026-12-23 裁决只恢复 ①（修订 prompt、改专用 worktree 后恢复）、② 维持 paused（[AI_NATIVE_SDLC_FOLLOWUPS_SPEC.md](../specs/AI_NATIVE_SDLC_FOLLOWUPS_SPEC.md) SDF2） |
+| 定时闭环 | Factory Automations × 2 | 每周 followups 扫描起草草案 PR、每周 QA 离线回归 | ① 自 2026-12-23 起在仓库外专用 worktree 运行（主工作树只读）；若日后恢复 ②，其按旧 prompt 仍会在共享工作树 `git checkout main`，运行时点前未提交的改动会致该 run 失败（恢复前置条件见 SDF 规格 §2.2）。两份 automation 于 2026-12-21 run 后转 paused，2026-12-23 裁决只恢复 ①（修订 prompt 后恢复）、② 维持 paused（[AI_NATIVE_SDLC_FOLLOWUPS_SPEC.md](../specs/AI_NATIVE_SDLC_FOLLOWUPS_SPEC.md) SDF2） |
 | skill 分发 | `scripts/sync_skills.py` | 从 `.factory/skills/` 单一来源生成 `.claude/` / `.github/` 镜像 | 只改来源目录，手改镜像会被 `test_skill_mirrors.py` 拦下；改 skill 后必须运行同步 |
 | 度量 | `scripts/measure_process.py` | 离线从 git 历史算 5 项过程指标 | 规格生命周期按文件路径推导，不按提交信息匹配 |
 

@@ -1,4 +1,4 @@
-<!-- 规格定位：45 号 AI-Native SDLC（SD 系列）冻结后的遗留收口——Web UI 冒烟接入 CI 必过门（原 SD1.4）、automation ① followups 扫描修订后恢复（原台账 #3）、`bands.yaml` 阈值止于分析（原 SD4.4）。基线：SD 系列已于 2026-12-23 冻结 45 号，CI 双 job（`python` / `frontend`）为 main 分支保护的 required checks，两份周度 automation 自 2026-12-21 run 后为 paused。本规格只动 `.github/workflows/ci.yml`、Factory 侧 automation 配置与 docs/，不改 `src/` 业务行为，不改 AGENTS.md「CI 等价命令」。 -->
+<!-- 规格定位：45 号 AI-Native SDLC（SD 系列）冻结后的遗留收口——Web UI 冒烟接入 CI 必过门（原 SD1.4）、automation ① followups 扫描修订后恢复（原台账 #3）、`bands.yaml` 阈值止于分析（原 SD4.4）。基线：SD 系列已于 2026-12-23 冻结 45 号，CI 双 job（`python` / `frontend`）为 main 分支保护的 required checks，两份周度 automation 自 2026-12-21 run 后为 paused。本规格只动 `.github/workflows/ci.yml`、Factory 侧 automation 配置与 docs/，不改 `src/` 业务行为，不改 AGENTS.md「CI 等价命令」；冻结时按 §7 一次性改 AGENTS.md 的 SD 行遗留指针（触发一次付费 agent evals）。 -->
 
 # AI-Native SDLC 遗留收口规格 (AI_NATIVE_SDLC_FOLLOWUPS_SPEC)
 
@@ -57,7 +57,7 @@
    - #3：automation ① 在 6 次 run 中起草 2 份提案，均经 triage 落地为修复 PR（#30 / #51），是 SD4 唯一被验证有产出的闭环；paused 后 `logs/app/` 异常与遗留台账无人定期扫描。prompt 已漂移三处（§1.2），原样恢复会登记已不存在的 README 导航、读到零个台账，并切走使用者的工作分支。
    - #2：**没有观察到的问题**。main 上 CI 失败为 0，PR 上的失败是正常开发迭代，测试通过率要求全绿、没有连续值可设阈值；阈值的消费方（两份 automation）一份维持暂停、一份是周度扫描而非由 CI 失败驱动。结论：止于分析（D4），分析结论记录于本节与 §2.2。
 2. **是否有更简单、改动更小的方案？**
-   - #1：在 `python` job 构建 `frontend/out` 是最小改动——pytest 命令不变（AGENTS.md「CI 等价命令」不动，不触发付费 evals），required checks 集合不变，`tests/e2e_web` 自动从 skip 转为执行。被否方案：在 `frontend` job 跑 pytest（需再装 Python 与全部依赖）；新建独立 job（需在 job 间传 `frontend/out` artifact，并要改分支保护的 required checks）；接 Playwright e2e（需装 chromium，耗时与维护成本高，45 号 §2.2 已将其定位为本地 opt-in）。
+   - #1：在 `python` job 构建 `frontend/out` 是最小改动——pytest 命令不变（AGENTS.md「CI 等价命令」不动，不触发付费 evals），required checks 集合不变，`tests/e2e_web` 自动从 skip 转为执行。被否方案：在 `frontend` job 跑 pytest（需再装 Python 与全部依赖）；新建独立 job（需在 job 间传 `frontend/out` artifact，并要改分支保护的 required checks）；接 Playwright e2e（需装 chromium，耗时与维护成本高；其本地 opt-in 定位见 06 号 WC9.5「默认 pytest/vitest 不触发」）。
    - #3：最简单是原样恢复，但会产生错误动作（上一条）；本规格只做最小 prompt 修订与运行位置调整。只恢复 ①、② 维持 paused：② 跑的就是 CI `python` job 的同一组检查，main 上 98 次 run 零失败，额外价值仅在于发现本机环境漂移。
    - #2：最简单的方案就是不做。
 3. **如何确认它确实有效？**
@@ -109,7 +109,7 @@
 
 - **`bands.yaml` 阈值（原 SD4.4，D4 止于分析）**：无已观察到的问题、无 junit 数据、触发设计不成立（§1.4 E4 / E5）。重开条件（满足任一即可另起提案）：main 上 CI 出现非偶发失败（如 4 周内 ≥2 次）；或 automation ② 恢复且需要按条件降频；或需要做 CI 趋势度量时——届时先让 CI 产出 junit 并上传 artifact，并在 Actions 日志过期（约 2027-02 起最早记录失效）前导出历史 run 结论。
 - **automation ② QA 回归恢复（D3）**：维持 paused。恢复前置条件：prompt 的 pytest 命令与 `ci.yml` 逐字对齐（补 `--forbid-repo-writes`）、删除硬编码基线改为读 AGENTS.md、改用 D7 同款专用 worktree。恢复由使用者另行指示，不在本规格内执行。
-- **Playwright e2e 进 CI**：`npm run e2e` 需装 chromium，维持本地 opt-in（45 号 §2.2 口径不变）。
+- **Playwright e2e 进 CI**：`npm run e2e` 需装 chromium，维持本地 opt-in（06 号 WC9.5「默认 pytest/vitest 不触发」口径不变）。
 - **新增 CI job、调整 required checks 或分支保护**：SDF1 在既有 `python` job 内完成。
 - **CI 产出 junit / 上传 artifact**：仅服务于已止于分析的阈值，不做。
 - **修改 AGENTS.md「CI 等价命令」或 evals fixture 基点**：SDF1 不改 pytest 命令；fixture re-pin 属 17 号 EJR 口径，本规格不触发。
@@ -175,7 +175,7 @@ automation ②：paused（不变）
 | 第 4 步 登记 | backlog/README + MOC 分区索引 + **根 README 开发文档导航** | backlog/README「当前候选」+ MOC backlog 分区；删除根 README 一项（docs-governance §4.1）；自检改用 `<REPO>/.venv/bin/python -m pytest tests/unit/test_docs_links.py`；推送后 WT 回到分离头 |
 | 第 5 步 报告 | 台账状态、日志摘要、PR 链接 | 另报实际读取的台账清单（含跳过原因）与主工作树当前分支（只读），作为 SDF2 验收证据 |
 | 硬边界 允许修改 | 含 `README.md` 登记行 | 去掉 `README.md` |
-| 暂停规则 | 「连续多周无可推进项属正常」 | 保留；另补 45 号 §3.4 的「起草的草案连续两次全被否决即暂停该 automation 并复盘 prompt」 |
+| 暂停规则 | 「连续多周无可推进项属正常」 | 保留；另补 45 号 §3.4 的「连续两周无产出或产出全被否决，就暂停该 automation 并复盘 prompt」 |
 
 修订、创建 worktree 与恢复均在 Factory 侧执行（`EditAutomation` 改 prompt，再把状态改回 active），由使用者授权后进行。
 
@@ -236,9 +236,9 @@ automation ②：paused（不变）
 | R2 | `next build` 拉长 `python` job 或因缓存失效变慢 | npm 缓存沿用 `frontend/package-lock.json`；实测增量记入 SDF1；`python` job 超过 15 分钟时按 45 号 §7 评估拆分 |
 | R3 | 构建期访问外部资源（如字体）在 CI 中失败 | 构建在 pytest 禁网之前执行，runner 有外网；若失败，SDF1 记录原因并评估离线构建配置，不放宽禁网 |
 | R4 | 专用 worktree 与主工作树共享对象库，automation 起草分支出现在主仓库分支列表 | 分支名固定前缀 `chore/sd4-followups-`，PR 合入或关闭后删除；worktree 路径在仓库外 |
-| R5 | ① 恢复后产出噪声或长期空产出 | 空产出属正常；草案连续两次全被否决即暂停并复盘 prompt（§3.2） |
+| R5 | ① 恢复后产出噪声或长期空产出 | 空产出属正常；连续两周无产出或产出全被否决即暂停并复盘 prompt（45 号 §3.4，§3.2） |
 | R6 | 机器休眠错过周一 run | Factory 恢复后补跑一次；连续 10 天错过自动暂停（45 号 §3.4）；SDF2 验收窗口顺延到下一个周一 |
-| R7 | 本规格的 PR 在 2026-12-28 前未合入：① 在 `fork/main` 上仍会读到 ai-native-sdlc-followups 台账（MOC 未标注已晋升），可能据其重复起草 | 2026-12-28 前合入本规格 PR；若未合入，triage 时关闭重复草案，不计入「连续两次全被否决」 |
+| R7 | 本规格的 PR 在 2026-12-28 前未合入：① 在 `fork/main` 上仍会读到 ai-native-sdlc-followups 台账（MOC 未标注已晋升），可能据其重复起草 | 2026-12-28 前合入本规格 PR；若未合入，triage 时关闭重复草案，不计入「产出全被否决」的连续计数 |
 
 ## 10. 附录：原台账条目去向
 
