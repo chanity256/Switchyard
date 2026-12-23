@@ -1,4 +1,4 @@
-<!-- 已收口冻结规格：AI-Native SDLC 流程升级（SD 系列，2026-12-23 收口冻结 45 号）。把现有「skill 建议性纪律」补强为「hook + CI 确定性门」，并补齐 review、evals、闭环自动化、过程度量。基线：frozen 01–10 已收口，docs/specs/ 此前为空，离线基线 2460 passed / 11 skipped。与其他规格的关系：独立的流程/工程化增量，不改业务代码行为；SD1 承接已存档的 ci-pipeline 提案。遗留见 [../backlog/ai-native-sdlc-followups_backlog.md](../backlog/ai-native-sdlc-followups_backlog.md)（SD1.4 / SD4.4 / automation 运行注意）。 -->
+<!-- 已收口冻结规格：AI-Native SDLC 流程升级（SD 系列，2026-12-23 收口冻结 45 号）。把现有「skill 建议性纪律」补强为「hook + CI 确定性门」，并补齐 review、evals、闭环自动化、过程度量。基线：frozen 01–10 已收口，docs/specs/ 此前为空，离线基线 2460 passed / 11 skipped。与其他规格的关系：独立的流程/工程化增量，不改业务代码行为；SD1 承接已存档的 ci-pipeline 提案。遗留见 [AI_NATIVE_SDLC_FOLLOWUPS_SPEC.md](../specs/AI_NATIVE_SDLC_FOLLOWUPS_SPEC.md)（原派生台账 ai-native-sdlc-followups，2026-12-23 单文件晋升为 SDF 规格；SD1.4 / SD4.4 / automation 运行注意）。 -->
 
 # AI-Native SDLC 流程升级规格（SD 系列）
 
@@ -6,7 +6,7 @@
 >
 > - 冻结时间：2026-12-23（编号按纪律取 frozen/ 现有最大 44 + 1 = 45；SD8 行原计划编号 11 系 2026-11-14 旧口径，作废）
 > - 完成概要：SD0–SD8 全部交付（验收清单 10/10）——CI 确定性门（`ci.yml` 双 job + 禁网 + `check_redlines.py` + 分支保护，故意违规 PR 三项中两项经演练实证 `BLOCKED`、第三项按 D1 降级「可见」）、AI PR review 回路（93 次成功 run，P1 修复实证）、QA 对照与 agent evals（5 用例判据①–⑥，`baseline.json` 2026-12-21 重跑 5/5 × 3/3）、定时闭环（两 automation 交付并连续成功运行，SD4.2 机器起草提案 2 份经人 triage 落地 PR #30 / #51）、过程度量（5 项指标基线 + `Fix-Rounds` 埋点）、skill 单一来源 + per-task plan + PR 化、规格结构校验。SD8 收口实测（2026-12-23，主工作树无未提交改动）：CI 等价禁网全量 **4604 passed / 48 skipped / 1 xfailed / 0 failed**（4653 项；xfail 为 QA N-05 已知缺陷）+ 红线 0 违规 + 前端三件套全绿（typecheck / lint / vitest 24 files · 302 tests）；§4 公式（2460 + SD 新增）系 2026-11-13 口径，其后 30+ 规格的用例增量使全库计数远超该式，差异按各冻结规格任务表归因，不再按旧公式重算。
-> - 遗留：见 [../backlog/ai-native-sdlc-followups_backlog.md](../backlog/ai-native-sdlc-followups_backlog.md)（SD1.4 Web UI 冒烟接 CI、SD4.4 bands.yaml 阈值、automation paused 运行注意；2026-12-23 经用户裁决移入）。
+> - 遗留：见 [AI_NATIVE_SDLC_FOLLOWUPS_SPEC.md](../specs/AI_NATIVE_SDLC_FOLLOWUPS_SPEC.md)（原派生台账 ai-native-sdlc-followups，2026-12-23 单文件晋升为 SDF 规格；SD1.4 Web UI 冒烟接 CI、SD4.4 bands.yaml 阈值、automation paused 运行注意；2026-12-23 经用户裁决移入）。
 
 
 > 本规格把项目的开发流程从「靠 agent 自律」升级为「确定性门兜底」：CI 门（含禁网测试、红线脚本、CODEOWNERS）、AI PR review、回归与 agent evals、定时闭环维护、过程度量、skill 单一来源与 PR 化提交、规格结构校验。范围只覆盖流程、脚本、workflow、skill 与文档，**不改动 `src/` 业务行为**。
@@ -673,7 +673,7 @@ AGENTS.md                           # SD1.8 CI 说明；SD6.3 docs-governance �
 | SD1.1 | 干净环境验证（原 CI-0） | 全新 clone + 新 venv 仅装 `.[dev,ingest-formats]`，`pytest tests -q` 复现 2460 passed / 11 skipped，或差异逐项解释并修复（修测试，不改业务语义） | [x] 2026-11-13，差异与修复见 §3.1 |
 | SD1.2 | `ci.yml` Python job（原 CI-1） | PR 与 push 默认分支自动触发；步骤与 AGENTS.md 本地命令逐字同源；首次真实 run 全绿 | [x] 2026-11-13：首次真实 run（PR #1）全绿，2481 passed / 14 skipped；main push run 全绿 |
 | SD1.3 | `ci.yml` 前端 job（原 CI-2） | 与 Python job 并行；`npm ci` + typecheck / lint / test 首次真实 run 全绿 | [x] 2026-11-13：首次真实 run（PR #1）全绿，262 tests |
-| SD1.4 | Web UI 冒烟接 CI（原 CI-3，可选） | 前端 job 追加 build 后 `pytest tests/e2e_web -q` 通过；不 build 时维持 skip 语义 | [~] 可选任务未启动；2026-12-23 收口经用户裁决移入派生台账 [ai-native-sdlc-followups_backlog.md](../backlog/ai-native-sdlc-followups_backlog.md) #1（frontend/out 构建进 CI 会明显拉长前端 job） |
+| SD1.4 | Web UI 冒烟接 CI（原 CI-3，可选） | 前端 job 追加 build 后 `pytest tests/e2e_web -q` 通过；不 build 时维持 skip 语义 | [~] 可选任务未启动；2026-12-23 收口经用户裁决移入派生台账 [AI_NATIVE_SDLC_FOLLOWUPS_SPEC.md](../specs/AI_NATIVE_SDLC_FOLLOWUPS_SPEC.md) #1（frontend/out 构建进 CI 会明显拉长前端 job） |
 | SD1.5 | 禁网测试（原 CI-5） | 方案 a/b 定稿并回填 §3.1；一个故意发真实 HTTP 请求的单测在 CI 中失败；loopback 的 e2e_web 不受影响 | [x] 方案 a 定稿；本地探针：外网 connect / httpx 被拦、loopback 放行；本地模拟 CI 演练 B 拦截；2026-11-13 GitHub 演练 PR #3 python job 失败（`SocketConnectBlockedError`）且合并状态 `BLOCKED`（§3.1）；2026-12-23 收口定稿 |
 | SD1.6 | `check_redlines.py` + 单测（原 CI-6） | 三条规则与白名单 / 豁免按 §3.1 实现，`test_check_redlines.py` 通过；对真实仓库零违规；故意 `import sirchmunk` 的 PR 被 CI 拦下 | [x] 脚本 + 14 条单测通过、真实仓库零违规；2026-11-13 GitHub 演练 PR #2 python job 失败且合并状态 `BLOCKED`（§3.1） |
 | SD1.7 | CODEOWNERS + 分支保护（原 CI-7） | `.github/CODEOWNERS` 覆盖 §3.1 所列路径；main 开启 required checks（python、frontend）与 Code Owners review；改白名单的 PR 未经 owner 审批无法合并 | [x] 按 D1 降级口径完成（2026-11-13）：CODEOWNERS 已建、分支保护已开（required checks + `enforce_admins`）；Code Owners review 因唯一 owner 无法自审而不强制，「未经 owner 审批无法合并」降级为「可见」，引入独立 bot 账号后可恢复（§3.1）；2026-12-23 收口定稿（降级为记录在案的既有限制，不构成未完成项） |
@@ -691,7 +691,7 @@ AGENTS.md                           # SD1.8 CI 说明；SD6.3 docs-governance �
 | SD4.1 | 核实 Automations 运行位置（门控入口） | 本机 / 云端结论回填 §3.4，并据此确定 automation ① 的日志输入方式 | [x] 2026-11-13：终裁本机执行（桌面 App 常驻），① 保留日志输入、外发限脱敏摘要，② 复用 `.venv`（§3.4 落地记录） |
 | SD4.2 | automation ① followups 扫描 | 连续两周无人干预，backlog 出现至少一条机器起草、经人 triage 的提案草案 PR | [x] automation 已建（2026-11-13，id `0b05417b`）；无人干预成功 run 6+ 次（11-16 / 11-23 / 11-30 / 12-07 / 12-18 / 12-21）；机器起草提案 2 份——`ingestion-empty-content-guard`（11-23）与 `ingestion-empty-text-chunk-guard`（11-30）均经人 triage 落地修复（PR #30 / #51 合入，2026-12-20 归档 [frozen/ingestion-empty-content-guard_backlog_frozen.md](../frozen/ingestion-empty-content-guard_backlog_frozen.md) 与 text-chunk 同批谱系存档）；2026-12-23 收口定稿。运行注意：automation 于 12-21 run 后转 paused（Factory 侧状态），恢复由用户决定（派生台账 #3 登记） |
 | SD4.3 | automation ② QA 回归 | 每周运行可离线回归段，失败项写回 QA 进度文件并标 🔧 | [x] automation 已建（2026-11-13，id `bc210885`）；每周 run 8 次全部成功（最近 2026-12-21 runCount 8：4293 passed / 0 failed / 41 skipped / 1 xfailed + 红线 0 违规，全绿不开 PR；计数与逐文件归因存 automation memory/weekly-counts.md）；「失败写回」路径因始终全绿未触发（按设计，条件路径无失败即无从演示）；2026-12-23 收口定稿。运行注意：automation 于 12-21 run 后转 paused（同上） |
-| SD4.4 | `bands.yaml` 阈值（后置） | SD1 运行满约 4 周后，基于 Actions 记录与 junit 设定阈值，超阈值才触发 ①/② | [~] 后置未执行：CI 4 周数据窗口（最早 2026-12-11）已过但阈值未设定；2026-12-23 收口经用户裁决移入派生台账 [ai-native-sdlc-followups_backlog.md](../backlog/ai-native-sdlc-followups_backlog.md) #2（阈值设定牵涉 automation 调度频率，当前 paused） |
+| SD4.4 | `bands.yaml` 阈值（后置） | SD1 运行满约 4 周后，基于 Actions 记录与 junit 设定阈值，超阈值才触发 ①/② | [~] 后置未执行：CI 4 周数据窗口（最早 2026-12-11）已过但阈值未设定；2026-12-23 收口经用户裁决移入派生台账 [AI_NATIVE_SDLC_FOLLOWUPS_SPEC.md](../specs/AI_NATIVE_SDLC_FOLLOWUPS_SPEC.md) #2（阈值设定牵涉 automation 调度频率，当前 paused） |
 | SD5.1 | `measure_process.py` + 单测 | 对当前仓库输出 5 项「✅ 能」指标基线，覆盖 SR、WS、WP、WC、LG 五个系列；`test_measure_process.py` 通过 | [x] 2026-11-13：5 项 = 立项→首任务、立项→冻结、修复轮数（SD5.2 埋点后可算）、QA 周转、revert/hotfix/fix；8 个规格中除 IR（提交无方括号前缀）外均有首任务样本；`test_measure_process.py` 8 条（§3.5 落地记录） |
 | SD5.2 | `Fix-Rounds` trailer 埋点（随 SD6） | auto-coder SKILL.md 含 trailer 规则；此后 auto-coder 提交带 `Fix-Rounds: N` | [x] 2026-11-14：`fork/main` 上 18 个提交带 `Fix-Rounds: N`（如 `456009b`、`8f5ed4c`、`eb40b1a` 为 1，`01761e0` 为 0）；`measure_process.py --json` 修复轮数已有样本 n=18（0 轮 13、1 轮 5） |
 | SD5.3 | `process-metrics.md` 基线文档 | `docs/analysis/process-metrics.md` 含口径与第一份基线；登记 MOC 与 README；`test_docs_links.py` 通过 | [x] 2026-11-13：1.0 版基线统计到 `d2a4e61`，目标值按 §3.5 从 1.1 版起设 |
@@ -701,7 +701,7 @@ AGENTS.md                           # SD1.8 CI 说明；SD6.3 docs-governance �
 | SD6.4 | per-task plan 规则 | auto-coder 第 4 步含复杂任务判定与 `.agents/plans/` 规则；下一次复杂任务按规则产出 plan | [x] 2026-11-14：`.agents/plans/` 下 `SD3.5.md`、`SD3.6.md`、`SD3.7.md` 按 README 格式产出；这三项不改 `src/`、不满足复杂任务判定，属按规则自愿编写，满足判定的 `src/` 复杂任务尚未出现 |
 | SD6.5 | Persist 步骤 PR 化 | auto-coder 提交走「分支 → 推送 → PR → 等 CI 与 review」；下一次复杂任务以 PR 合入 | [x] 2026-11-14：`feat/sd-*` 分支经 PR 以 merge commit 合入：#4 → `d2a4e61`、#6 → `3d9559c`、#7 → `c2018f8`（另 #5 `feat/sd` → `fa51326`），合并前 required checks `python` / `frontend` 均通过 |
 | SD7.1 | `test_spec_structure.py` + 豁免名单（可选） | 在途规格与编号 ≥10 的冻结规格通过；01–09 与无编号存档在豁免名单 | [x] 2026-11-13：豁免按文件名编号机器判定（不手写名单）；受约束 2 份违规数 0，单测 10 条（§3.7 落地记录） |
-| SD8 | 收口回归与回写 | `pytest tests -q` 全绿，实测计数按 §4 公式核对并说明差异；§8 回写清单全部勾选 | [x] 2026-12-23 收口执行（收口方案 A 的判定窗口 2026-11-23 已过，两 automation 连续成功运行后用户指令收口）：CI 等价禁网全量 **4604 passed / 48 skipped / 1 xfailed / 0 failed**（4653 项；xfail 为 QA N-05 已知缺陷）+ `check_redlines.py` 0 违规（主工作树无未提交改动实测）；§4 公式（2460 + SD 新增）系 2026-11-13 口径，其后 30+ 规格合入使全库计数远超该式，差异按各冻结规格任务表逐项归因、不按旧公式重算（AGENTS.md 基线同步更新）；未满足项 SD1.4 / SD4.4 经用户裁决移入新建派生台账 [ai-native-sdlc-followups_backlog.md](../backlog/ai-native-sdlc-followups_backlog.md)（原「三条失败 eval 用例的 steering 改进」已被 2026-12-21 baseline 重跑 5/5 × 3/3 解决）；冻结为 `frozen/45_AI_NATIVE_SDLC_SPEC_frozen.md`（原计划编号 11 系 2026-11-14 旧口径，按编号纪律取当时最大 44 + 1 = 45）；§8 回写随收口 PR 完成（README 导航表已无逐文档条目，仅需 MOC / AGENTS.md / backlog README） |
+| SD8 | 收口回归与回写 | `pytest tests -q` 全绿，实测计数按 §4 公式核对并说明差异；§8 回写清单全部勾选 | [x] 2026-12-23 收口执行（收口方案 A 的判定窗口 2026-11-23 已过，两 automation 连续成功运行后用户指令收口）：CI 等价禁网全量 **4604 passed / 48 skipped / 1 xfailed / 0 failed**（4653 项；xfail 为 QA N-05 已知缺陷）+ `check_redlines.py` 0 违规（主工作树无未提交改动实测）；§4 公式（2460 + SD 新增）系 2026-11-13 口径，其后 30+ 规格合入使全库计数远超该式，差异按各冻结规格任务表逐项归因、不按旧公式重算（AGENTS.md 基线同步更新）；未满足项 SD1.4 / SD4.4 经用户裁决移入新建派生台账 [AI_NATIVE_SDLC_FOLLOWUPS_SPEC.md](../specs/AI_NATIVE_SDLC_FOLLOWUPS_SPEC.md)（原「三条失败 eval 用例的 steering 改进」已被 2026-12-21 baseline 重跑 5/5 × 3/3 解决）；冻结为 `frozen/45_AI_NATIVE_SDLC_SPEC_frozen.md`（原计划编号 11 系 2026-11-14 旧口径，按编号纪律取当时最大 44 + 1 = 45）；§8 回写随收口 PR 完成（README 导航表已无逐文档条目，仅需 MOC / AGENTS.md / backlog README） |
 
 依赖顺序：SD0 → SD1.1 →（SD1.2–SD1.6）→ SD1.7 → SD1.8；SD2 在 SD0 后可与 SD1 并行，SD2.3 需 D2 仓库可用；SD6 →（SD3.1–SD3.3、SD5.2）；SD6 + SD3.4 → SD3.5 → SD3.6；SD4.1 → SD4.2 / SD4.3，SD4.4 需 SD1 运行 4 周；SD7 可在 SD1 后任意时间；SD8 最后。门控（SD3.4–SD3.7、SD4）与可选（SD1.4、SD3.7、SD7.1）任务若在收口时仍未满足门控条件，标注原因后移入派生台账，不阻塞冻结。
 
@@ -716,7 +716,7 @@ AGENTS.md                           # SD1.8 CI 说明；SD6.3 docs-governance �
 - [x] QA 计划无失效的 Dashboard 步骤；QA ↔ pytest 对照表完整，可离线缺口均已补测试。
 - [x] skill 镜像由单一来源同步，`test_skill_mirrors.py` 在 CI 中通过；auto-coder 含 plan 规则、PR 化 Persist 与 `Fix-Rounds` trailer。（2026-11-14：SD6.2 / SD5.2 / SD6.4 / SD6.5 均已验证，见 §5.2）
 - [x] `process-metrics.md` 含 5 项指标基线并登记 MOC。
-- [x] 门控项（SD3b、SD4）已交付，或门控未满足的原因已记录并移入派生台账。（SD4.4 / SD1.4 于 2026-12-23 经用户裁决移入 [ai-native-sdlc-followups_backlog.md](../backlog/ai-native-sdlc-followups_backlog.md)）
+- [x] 门控项（SD3b、SD4）已交付，或门控未满足的原因已记录并移入派生台账。（SD4.4 / SD1.4 于 2026-12-23 经用户裁决移入 [AI_NATIVE_SDLC_FOLLOWUPS_SPEC.md](../specs/AI_NATIVE_SDLC_FOLLOWUPS_SPEC.md)）
 - [x] `pytest tests -q`、`test_docs_links.py`、前端 typecheck / lint / test 全绿，计数变化已在 SD8 记录。（2026-12-23：禁网全量 4653 项全绿 + 红线 0；前端三件套见冻结记录）
 - [x] §8 回写完成；收口后按治理流程冻结入 `frozen/`（编号 = 冻结时 frozen/ 最大编号 +1 = 45），派生台账已建。（2026-12-23）
 
@@ -745,7 +745,7 @@ AGENTS.md                           # SD1.8 CI 说明；SD6.3 docs-governance �
 - [x] `requirements.txt`：已按 D3 补齐测试依赖（SD1.8，2026-11-13）。
 - [x] `docs/analysis/process-metrics.md`：新建并登记 MOC 分区索引与 README 导航表（SD5.3）。
 - [x] `docs/MOC.md`：冻结时规格列改为 frozen/45、分区描述改为「已收口冻结」，specs/ 表行移除，谱系表更新（2026-12-23）。
-- [x] `docs/backlog/README.md`：「当前候选」表移除 ci-pipeline（立项时已同步）；派生台账 [ai-native-sdlc-followups_backlog.md](../backlog/ai-native-sdlc-followups_backlog.md) 已随收口登记（2026-12-23）。
+- [x] `docs/backlog/README.md`：「当前候选」表移除 ci-pipeline（立项时已同步）；派生台账 [AI_NATIVE_SDLC_FOLLOWUPS_SPEC.md](../specs/AI_NATIVE_SDLC_FOLLOWUPS_SPEC.md) 已随收口登记（2026-12-23）。
 - [x] skill 镜像：SD6 单一来源完成后，qa-tester 正文与描述一致，QA 计划 / 进度 / 对照表位于来源目录。
 - [x] 冻结时：检查是否有绑定型分析需随之冻结（本规格由分析就地升级，无独立绑定分析；`process-metrics.md` 为通用型常驻分析，不随之冻结）。
 
