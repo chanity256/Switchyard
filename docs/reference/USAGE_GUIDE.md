@@ -291,7 +291,7 @@ bash scripts/sirchmunk/setup_venv.sh
 bash scripts/sirchmunk/setup_venv.sh <sirchmunk仓库目录> <venv目录>
 ```
 
-**生产分支与按需 rebase**：上游 modelscope/sirchmunk 不接受外部 PR，生产修复以 fork 上的 `switchyard/prod` 分支自维护（设计见 [SIDECAR_UPSTREAM_PATCHES_SPEC](../specs/SIDECAR_UPSTREAM_PATCHES_SPEC.md)）。需要上游新功能时按需 rebase：`git fetch origin` 后新建 `switchyard/prod-<日期>` 临时分支并变基到 `origin/main`（上游已含等价修复时按「以上游为准」丢弃本地对应 commit），在 sidecar venv 重跑三组离线单测并重启 sidecar 复验，通过后将 `switchyard/prod` 强推更新到新分支头（`git branch -f` + `git push --force-with-lease fork switchyard/prod`——rebase 改写了本地 commit，非强推会被拒），并同步更新 `setup_venv.sh` 的 `PINNED_COMMIT` 与本节锁定值（流程详见该规格 §3.3）。
+**生产分支与按需 rebase**：上游 modelscope/sirchmunk 不接受外部 PR，生产修复以 fork 上的 `switchyard/prod` 分支自维护（设计见 [46_SIDECAR_UPSTREAM_PATCHES_SPEC_frozen](../frozen/46_SIDECAR_UPSTREAM_PATCHES_SPEC_frozen.md)）。需要上游新功能时按需 rebase：`git fetch origin` 后新建 `switchyard/prod-<日期>` 临时分支并变基到 `origin/main`（上游已含等价修复时按「以上游为准」丢弃本地对应 commit），在 sidecar venv 重跑三组离线单测并重启 sidecar 复验，通过后将 `switchyard/prod` 强推更新到新分支头（`git branch -f` + `git push --force-with-lease fork switchyard/prod`——rebase 改写了本地 commit，非强推会被拒），并同步更新 `setup_venv.sh` 的 `PINNED_COMMIT` 与本节锁定值（流程详见该规格 §3.3）。
 
 ### 4.3 配置环境变量
 
